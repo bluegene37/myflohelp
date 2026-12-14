@@ -1,0 +1,123 @@
+// Gene - Dec 14, 2026: Runtime environment and Vercel staging banner state store
+import { defineStore } from 'pinia'
+import { computed, ref } from 'vue'
+import { apiRequest } from '@/services/api'
+
+const DISMISS_STORAGE_KEY = 'myflo_staging_banner_dismissed'
+
+function readBooleanFlag(raw) {
+  const val = String(raw ?? '').trim().toLowerCase()
+  if (['1', 'true', 'yes', 'on'].includes(val)) return true
+  if (['0', 'false', 'no', 'off'].includes(val)) return false
+  return null
+}
+
+function readSessionDismissed() {
+  try {
+    return typeof sessionStorage !== 'undefined' && sessionStorage.getItem(DISMISS_STORAGE_KEY) === '1'
+  } catch {
+    return false
+  }
+}
+
+export const useRuntimeStore = defineStore('runtime', () => {
+  const buildVercel = typeof __MYFLO_VERCEL__ !== 'undefined' ? Boolean(__MYFLO_VERCEL__) : false
+  const buildVercelEnv = typeof __MYFLO_VERCEL_ENV__ !== 'undefined' ? String(__MYFLO_VERCEL_ENV__ || '') : ''
+  const buildBranch = typeof __MYFLO_GIT_BRANCH__ !== 'undefined' ? String(__MYFLO_GIT_BRANCH__ || '') : ''
+  const buildSha = typeof __MYFLO_GIT_SHA__ !== 'undefined' ? String(__MYFLO_GIT_SHA__ || '') : ''
+  const hostIsVercel = typeof window !== 'undefined' && window.location.hostname.endsWith('.vercel.app')
+
+  const initialIsVercel = buildVercel || Boolean(buildVercelEnv) || hostIsVercel
+  const viteAppEnv = String(import.meta.env.VITE_APP_ENV || '').trim().toLowerCase()
+  const initialEnv = viteAppEnv || (buildVercelEnv.toLowerCase() === 'preview' ? 'preview' : (initialIsVercel ? 'staging' : 'development'))
+
+  const viteBannerOverride = readBooleanFlag(import.meta.env.VITE_STAGING_BANNER)
+  const initialBannerEnabled = viteBannerOverride !== null ? viteBannerOverride : initialEnv !== 'production'
+  const initialBannerLabel =
+    initialEnv === 'preview'
+      ? 'PREVIEW ENVIRONMENT'
+      : initialEnv === 'staging'
+        ? 'STAGING ENVIRONMENT'
+        : initialEnv === 'production'
+          ? 'PRODUCTION'
+          : 'STAGING / TEST MODE'
+  const initialBannerMsg =
+    String(import.meta.env.VITE_STAGING_BANNER_TEXT || '').trim() ||
+    (initialIsVercel
+      ? 'Vercel Testing Deployment — serverless /tmp storage is ephemeral and may reset between cold starts or redeploys.'
+      : 'Staging / Testing Environment — preview build for internal testing and verification.')
+
+  const loaded = ref(false)
+  const environment = ref(initialEnv)
+  const isVercel = ref(initialIsVercel)
+  const isServerless = ref(initialIsVercel)
+  const ephemeralStorage = ref(initialIsVercel)
+  const gitBranch = ref(buildBranch)
+  const gitSha = ref(buildSha)
+  const bannerEnabled = ref(initialBannerEnabled)
+  const bannerLabel = ref(initialBannerLabel)
+  const bannerMessage = ref(initialBannerMsg)
+  const bannerDismissed = ref(readSessionDismissed())
+  const capabilities = ref({
+    pdf_export: !initialIsVercel,
+    folder_scan: !initialIsVercel,
+    docx_export: true,
+    ai_configured: false
+  })
+
+  const showStagingBanner = computed(() => bannerEnabled.value && !bannerDismissed.value)
+
+  async function loadRuntime() {
+    try {
+      const res = await apiRequest('/api/v1/runtime')
+      if (res.environment) environment.value = res.environment
+      isVercel.value = Boolean(res.is_vercel)
+      isServerless.value = Boolean(res.is_serverless)
+      ephemeralStorage.value = Boolean(res.ephemeral_storage)
+      if (res.git_branch !== undefined) gitBranch.value = res.git_branch || ''
+      if (res.git_sha !== undefined) gitSha.value = res.git_sha || ''
+      if (res.staging_banner) {
+        if (viteBannerOverride === null) {
+          bannerEnabled.value = Boolean(res.staging_banner.enabled)
+        }
+        if (res.staging_banner.label) bannerLabel.value = res.staging_banner.label
+        if (res.staging_banner.message && !String(import.meta.env.VITE_STAGING_BANNER_TEXT || '').trim()) {
+          bannerMessage.value = res.staging_banner.message
+        }
+      }
+      if (res.capabilities) {
+        capabilities.value = { ...capabilities.value, ...res.capabilities }
+      }
+      loaded.value = true
+    } catch {
+      // Keep build-time/hostname defaults if runtime metadata endpoint is unavailable
+    }
+  }
+
+  function dismissBanner() {
+    bannerDismissed.value = true
+    try {
+      sessionStorage.setItem(DISMISS_STORAGE_KEY, '1')
+    } catch {
+      // Ignore storage errors in restricted contexts
+    }
+  }
+
+  return {
+    loaded,
+    environment,
+    isVercel,
+    isServerless,
+    ephemeralStorage,
+    gitBranch,
+    gitSha,
+    bannerEnabled,
+    bannerLabel,
+    bannerMessage,
+    bannerDismissed,
+    showStagingBanner,
+    capabilities,
+    loadRuntime,
+    dismissBanner
+  }
+})

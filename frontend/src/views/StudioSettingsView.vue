@@ -1,0 +1,158 @@
+<!-- Gene - Dec 12, 2026: Admin settings, Gemini AI configuration, RBAC staff users, and portable backup download -->
+<template>
+  <div class="space-y-6">
+    <div>
+      <h1 class="text-2xl font-extrabold text-[#10221B] dark:text-[#EDF5F0]">Settings, Users &amp; Portable Backup</h1>
+      <p class="text-xs text-[#4B6359]">Configure optional Google Gemini AI, manage staff accounts, or download a complete SQLite + media backup.</p>
+    </div>
+
+    <div
+      v-if="runtime.ephemeralStorage"
+      class="rounded-2xl border border-amber-300 bg-amber-50 p-4 text-xs text-amber-900 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-200"
+    >
+      <strong>Vercel Ephemeral Staging Storage:</strong> Changes made in this preview instance are stored in serverless <code class="font-mono">/tmp</code> and persist only for the active warm container. They reset on cold starts or redeploys — use <strong>Download Full Backup (.zip)</strong> below to export test data.
+    </div>
+
+    <div class="grid gap-6 lg:grid-cols-2 items-start">
+      <!-- Site & Gemini AI Settings -->
+      <form @submit.prevent="saveSettings" class="rounded-2xl border border-[#E2EDE7] bg-white p-6 space-y-4 text-xs dark:border-[#1E332B] dark:bg-[#121F1A]">
+        <h2 class="text-base font-bold">General &amp; Google Gemini AI Settings</h2>
+
+        <div>
+          <label class="block font-semibold mb-1">Help Center Name</label>
+          <input v-model="settings.site_name" type="text" class="w-full rounded-lg border border-[#DCEAE2] bg-[#F6FAF8] px-3 py-2 dark:border-[#1E332B] dark:bg-[#0B1411]" />
+        </div>
+        <div class="grid grid-cols-2 gap-3">
+          <div>
+            <label class="block font-semibold mb-1">Support Email</label>
+            <input v-model="settings.support_email" type="email" class="w-full rounded-lg border border-[#DCEAE2] bg-[#F6FAF8] px-3 py-2 dark:border-[#1E332B] dark:bg-[#0B1411]" />
+          </div>
+          <div>
+            <label class="block font-semibold mb-1">Support Phone</label>
+            <input v-model="settings.support_phone" type="text" class="w-full rounded-lg border border-[#DCEAE2] bg-[#F6FAF8] px-3 py-2 dark:border-[#1E332B] dark:bg-[#0B1411]" />
+          </div>
+        </div>
+        <div class="border-t border-[#E2EDE7] pt-3 space-y-3 dark:border-[#1E332B]">
+          <div class="flex items-center justify-between">
+            <span class="font-bold">Gemini AI Integration</span>
+            <span class="rounded-full px-2 py-0.5 font-semibold" :class="settings.gemini_configured ? 'bg-[#ECF7F1] text-[#0A8F5C]' : 'bg-slate-100 text-slate-600'">
+              {{ settings.gemini_configured ? `Active (${settings.gemini_key_masked})` : 'Not Configured' }}
+            </span>
+          </div>
+          <div>
+            <label class="block font-semibold mb-1">New Gemini API Key (leave blank to keep current)</label>
+            <input v-model="newGeminiKey" type="password" placeholder="AIza..." class="w-full rounded-lg border border-[#DCEAE2] bg-[#F6FAF8] px-3 py-2 font-mono dark:border-[#1E332B] dark:bg-[#0B1411]" />
+          </div>
+          <div>
+            <label class="block font-semibold mb-1">Gemini Model</label>
+            <input v-model="settings.gemini_model" type="text" class="w-full rounded-lg border border-[#DCEAE2] bg-[#F6FAF8] px-3 py-2 font-mono dark:border-[#1E332B] dark:bg-[#0B1411]" />
+          </div>
+        </div>
+        <button type="submit" class="myflo-btn-primary">Save Settings</button>
+      </form>
+
+      <!-- One-Click Portable Backup & Users -->
+      <div class="space-y-6">
+        <div class="rounded-2xl border border-[#A9DFC3] bg-[#ECF7F1] p-6 space-y-3 dark:border-[#1E332B] dark:bg-[#173026]">
+          <h2 class="text-base font-bold text-[#055C3A] dark:text-[#72CA9B]">Portable Server Migration &amp; Backup</h2>
+          <p class="text-xs text-[#354F44] dark:text-[#98B3A7]">
+            Downloads a consistent hot SQLite snapshot (<code class="font-mono">myflo_help.db</code>) and all deduplicated screenshots (<code class="font-mono">data/media/</code>) in a single ZIP archive ready to copy to any server.
+          </p>
+          <a href="/api/v1/studio/backup" class="myflo-btn-primary !text-xs">
+            Download Full Backup (.zip)
+          </a>
+        </div>
+
+        <div class="rounded-2xl border border-[#E2EDE7] bg-white p-6 space-y-4 text-xs dark:border-[#1E332B] dark:bg-[#121F1A]">
+          <h2 class="text-base font-bold">Staff Accounts (RBAC)</h2>
+          <form @submit.prevent="createUser" class="grid grid-cols-2 gap-2">
+            <input v-model="newUser.full_name" required type="text" placeholder="Full Name" class="rounded-lg border border-[#DCEAE2] bg-[#F6FAF8] px-2.5 py-2 dark:border-[#1E332B] dark:bg-[#0B1411]" />
+            <input v-model="newUser.email" required type="email" placeholder="Email" class="rounded-lg border border-[#DCEAE2] bg-[#F6FAF8] px-2.5 py-2 dark:border-[#1E332B] dark:bg-[#0B1411]" />
+            <input v-model="newUser.password" required minlength="6" type="password" placeholder="Temp Password" class="rounded-lg border border-[#DCEAE2] bg-[#F6FAF8] px-2.5 py-2 dark:border-[#1E332B] dark:bg-[#0B1411]" />
+            <div class="flex gap-1.5">
+              <select v-model="newUser.role" class="flex-1 rounded-lg border border-[#DCEAE2] bg-[#F6FAF8] px-2 py-2 dark:border-[#1E332B] dark:bg-[#0B1411]">
+                <option value="editor">Editor</option>
+                <option value="developer">Developer</option>
+                <option value="support">Support</option>
+                <option value="admin">Admin</option>
+              </select>
+              <button type="submit" class="myflo-btn-primary !px-3 !text-xs">Add</button>
+            </div>
+          </form>
+
+          <div class="divide-y divide-[#E2EDE7] dark:divide-[#1E332B]">
+            <div v-for="u in users" :key="u.id" class="flex items-center justify-between py-2">
+              <div>
+                <div class="font-bold">{{ u.full_name }}</div>
+                <div class="text-[#4B6359]">{{ u.email }}</div>
+              </div>
+              <span class="rounded-full bg-[#ECF7F1] px-2.5 py-0.5 text-[11px] font-bold uppercase text-[#0A8F5C]">{{ u.role }}</span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</template>
+
+<script setup>
+// Gene - Dec 12, 2026: Admin settings and user creation logic
+import { onMounted, reactive, ref } from 'vue'
+import { apiRequest } from '@/services/api'
+import { useRuntimeStore } from '@/stores/runtime'
+import { useSearchStore } from '@/stores/search'
+import { useUiStore } from '@/stores/ui'
+
+const runtime = useRuntimeStore()
+const ui = useUiStore()
+const searchStore = useSearchStore()
+
+const settings = reactive({
+  site_name: '',
+  support_email: '',
+  support_phone: '',
+  gemini_model: 'gemini-2.5-flash',
+  gemini_configured: false,
+  gemini_key_masked: ''
+})
+const newGeminiKey = ref('')
+const users = ref([])
+const newUser = reactive({ full_name: '', email: '', password: '', role: 'editor' })
+
+async function load() {
+  const [sRes, uRes] = await Promise.all([
+    apiRequest('/api/v1/settings'),
+    apiRequest('/api/v1/users')
+  ])
+  Object.assign(settings, sRes)
+  users.value = uRes.items || []
+}
+
+async function saveSettings() {
+  const body = {
+    site_name: settings.site_name,
+    support_email: settings.support_email,
+    support_phone: settings.support_phone,
+    gemini_model: settings.gemini_model
+  }
+  if (newGeminiKey.value.trim()) {
+    body.gemini_api_key = newGeminiKey.value.trim()
+  }
+  const updated = await apiRequest('/api/v1/settings', { method: 'PATCH', body })
+  Object.assign(settings, updated)
+  newGeminiKey.value = ''
+  searchStore.loadSearchIndex(true)
+  ui.notify('Settings saved')
+}
+
+async function createUser() {
+  await apiRequest('/api/v1/users', { method: 'POST', body: newUser })
+  newUser.full_name = ''
+  newUser.email = ''
+  newUser.password = ''
+  ui.notify('Staff user created')
+  await load()
+}
+
+onMounted(load)
+</script>

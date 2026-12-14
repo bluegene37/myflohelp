@@ -1,0 +1,91 @@
+<!-- Gene - Dec 12, 2026: Public top navigation bar with myFLO logo, Ctrl+K trigger, theme switch, and Staff Studio link -->
+<template>
+  <header class="no-print sticky top-[var(--myflo-banner-h,0px)] z-40 border-b border-[#E2EDE7] bg-white/90 backdrop-blur-md dark:border-[#1E332B] dark:bg-[#0B1411]/90">
+    <div class="h-1 w-full myflo-hero-gradient"></div>
+    <div class="mx-auto flex h-14 max-w-7xl items-center justify-between gap-3 px-4 sm:px-6">
+      <div class="flex items-center gap-3">
+        <RouterLink to="/" class="flex items-center gap-2.5 group">
+          <img src="/myflo-logo.png" alt="myFLO" class="h-7 w-auto transition group-hover:opacity-90" />
+          <span class="hidden sm:inline-flex items-center rounded-full bg-[#ECF7F1] px-2.5 py-0.5 text-xs font-semibold text-[#0A8F5C] border border-[#C8E9D7] dark:bg-[#122920] dark:border-[#1E332B] dark:text-[#52B667]">
+            Help Center
+          </span>
+        </RouterLink>
+      </div>
+
+      <!-- Ctrl+K Trigger Pill -->
+      <button
+        type="button"
+        @click="search.openPalette('search')"
+        class="flex flex-1 max-w-md items-center justify-between gap-3 rounded-xl border border-[#DCEAE2] bg-[#F6FAF8] px-3.5 py-1.5 text-sm text-[#4B6359] transition hover:border-[#0A8F5C] hover:bg-white dark:border-[#1E332B] dark:bg-[#121F1A] dark:text-[#98B3A7] dark:hover:border-[#52B667]"
+      >
+        <span class="flex items-center gap-2 truncate">
+          <Search class="h-4 w-4 text-[#0A8F5C]" />
+          <span class="truncate">Search manuals, screens, release notes...</span>
+        </span>
+        <kbd class="hidden sm:inline-flex items-center rounded border border-[#DCEAE2] bg-white px-1.5 py-0.5 font-mono text-[11px] font-medium text-[#4B6359] dark:border-[#2A4238] dark:bg-[#0B1411] dark:text-[#98B3A7]">
+          Ctrl K
+        </kbd>
+      </button>
+
+      <div class="flex items-center gap-2">
+        <button
+          v-if="search.aiConfigured"
+          type="button"
+          @click="search.openPalette('ai')"
+          class="hidden md:inline-flex items-center gap-1.5 rounded-lg border border-[#A9DFC3] bg-[#ECF7F1] px-2.5 py-1.5 text-xs font-semibold text-[#077349] transition hover:bg-[#D4EFE0] dark:border-[#1E332B] dark:bg-[#122920] dark:text-[#52B667]"
+        >
+          <Sparkles class="h-3.5 w-3.5" />
+          Ask AI
+        </button>
+
+        <RouterLink
+          to="/search"
+          class="hidden lg:inline-flex items-center rounded-lg px-2.5 py-1.5 text-sm font-medium text-[#4B6359] hover:bg-[#ECF7F1] hover:text-[#0A8F5C] dark:text-[#98B3A7] dark:hover:bg-[#121F1A]"
+        >
+          Browse All
+        </RouterLink>
+
+        <button
+          type="button"
+          @click="ui.toggleDark()"
+          :title="ui.dark ? 'Switch to light mode' : 'Switch to dark mode'"
+          class="rounded-lg p-2 text-[#4B6359] hover:bg-[#ECF7F1] hover:text-[#0A8F5C] dark:text-[#98B3A7] dark:hover:bg-[#121F1A]"
+        >
+          <Sun v-if="ui.dark" class="h-4 w-4" />
+          <Moon v-else class="h-4 w-4" />
+        </button>
+
+        <template v-if="auth.isAuthenticated">
+          <RouterLink
+            to="/studio"
+            class="myflo-btn-primary !px-3 !py-1.5 !text-xs"
+          >
+            <LayoutDashboard class="h-3.5 w-3.5" />
+            <span class="hidden sm:inline">Studio</span>
+          </RouterLink>
+        </template>
+        <template v-else>
+          <RouterLink
+            to="/login"
+            class="myflo-btn-secondary !px-3 !py-1.5 !text-xs"
+          >
+            <LogIn class="h-3.5 w-3.5" />
+            <span class="hidden sm:inline">Staff Login</span>
+          </RouterLink>
+        </template>
+      </div>
+    </div>
+  </header>
+</template>
+
+<script setup>
+// Gene - Dec 12, 2026: TopNav logic
+import { LayoutDashboard, LogIn, Moon, Search, Sparkles, Sun } from 'lucide-vue-next'
+import { useAuthStore } from '@/stores/auth'
+import { useSearchStore } from '@/stores/search'
+import { useUiStore } from '@/stores/ui'
+
+const auth = useAuthStore()
+const search = useSearchStore()
+const ui = useUiStore()
+</script>

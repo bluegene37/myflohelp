@@ -1,0 +1,131 @@
+/* Gene - Dec 12, 2026: myFLO Help Center brand CSS variables, article typography, callouts, and print styles */
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  --myflo-banner-h: 0px;
+  --myflo-primary: #0A8F5C;
+  --myflo-primary-hover: #077349;
+  --myflo-mid: #0E945D;
+  --myflo-accent: #52B667;
+  --myflo-gradient: linear-gradient(135deg, #0A8F5C 0%, #1CA362 55%, #52B667 100%);
+  --myflo-surface: #FFFFFF;
+  --myflo-canvas: #F6FAF8;
+  --myflo-border: #E2EDE7;
+  --myflo-ink: #10221B;
+  --myflo-muted: #4B6359;
+}
+
+html.dark {
+  --myflo-surface: #121F1A;
+  --myflo-canvas: #0B1411;
+  --myflo-border: #1E332B;
+  --myflo-ink: #EDF5F0;
+  --myflo-muted: #98B3A7;
+}
+
+.myflo-hero-gradient {
+  background: var(--myflo-gradient);
+}
+
+.myflo-btn-primary {
+  @apply inline-flex items-center justify-center gap-2 rounded-lg bg-[#0A8F5C] px-4 py-2 text-sm font-semibold text-white shadow-sm transition hover:bg-[#077349] focus:outline-none focus:ring-2 focus:ring-[#0A8F5C]/40 disabled:opacity-50;
+}
+
+.myflo-btn-secondary {
+  @apply inline-flex items-center justify-center gap-2 rounded-lg border border-[#DCEAE2] bg-white px-4 py-2 text-sm font-medium text-[#10221B] transition hover:bg-[#ECF7F1] dark:border-[#1E332B] dark:bg-[#121F1A] dark:text-[#EDF5F0] dark:hover:bg-[#1A2D26];
+}
+
+/* Article reading styles */
+.myflo-article-body h1:first-child {
+  display: none;
+}
+
+.myflo-article-body h2 {
+  scroll-margin-top: calc(var(--myflo-banner-h, 0px) + 84px);
+  padding-bottom: 0.45rem;
+  border-bottom: 1px solid var(--myflo-border);
+}
+
+.myflo-article-body h3,
+.myflo-article-body h4 {
+  scroll-margin-top: calc(var(--myflo-banner-h, 0px) + 84px);
+}
+
+.myflo-article-body figure.myflo-figure {
+  @apply my-6 rounded-xl border border-[#E2EDE7] bg-[#F6FAF8] p-3 text-center dark:border-[#1E332B] dark:bg-[#0F1B17];
+}
+
+.myflo-article-body figure.myflo-figure img,
+.myflo-article-body img {
+  @apply mx-auto max-h-[540px] w-auto cursor-zoom-in rounded-lg border border-[#E2EDE7] shadow-sm transition hover:shadow-md dark:border-[#1E332B];
+}
+
+.myflo-article-body figure.myflo-figure figcaption {
+  @apply mt-2 text-xs italic text-[#4B6359] dark:text-[#98B3A7];
+}
+
+.myflo-callout {
+  @apply my-5 rounded-r-xl border-l-4 border-[#0A8F5C] bg-[#ECF7F1] px-4 py-3 text-sm dark:bg-[#112A20];
+}
+
+.myflo-callout-warning {
+  @apply border-l-amber-500 bg-amber-50 dark:bg-amber-950/30;
+}
+
+.myflo-callout-important {
+  @apply border-l-emerald-700 bg-emerald-50 dark:bg-emerald-950/30;
+}
+
+.myflo-callout-title {
+  @apply mb-1 text-xs font-bold uppercase tracking-wider text-[#077349] dark:text-[#52B667];
+}
+
+.myflo-callout-warning .myflo-callout-title {
+  @apply text-amber-700 dark:text-amber-300;
+}
+
+.myflo-article-body table {
+  @apply my-5 w-full overflow-hidden rounded-lg border border-[#E2EDE7] text-sm dark:border-[#1E332B];
+}
+
+.myflo-article-body thead th {
+  @apply bg-[#0A8F5C] px-3 py-2 text-left font-semibold text-white;
+}
+
+.myflo-article-body tbody td {
+  @apply border-t border-[#E2EDE7] px-3 py-2 dark:border-[#1E332B];
+}
+
+.myflo-article-body tbody tr:nth-child(even) {
+  @apply bg-[#F6FAF8]/70 dark:bg-[#0F1B17];
+}
+
+mark {
+  @apply rounded bg-[#52B667]/30 px-0.5 font-semibold text-[#055C3A] dark:text-[#A9DFC3];
+}
+
+/* TipTap editor styling */
+.ProseMirror {
+  outline: none;
+  min-height: 440px;
+}
+
+.ProseMirror p.is-editor-empty:first-child::before {
+  content: attr(data-placeholder);
+  float: left;
+  color: #94a3b8;
+  pointer-events: none;
+  height: 0;
+}
+
+@media print {
+  .no-print {
+    display: none !important;
+  }
+  body {
+    background: #ffffff !important;
+    color: #10221b !important;
+  }
+}

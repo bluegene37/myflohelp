@@ -1,0 +1,195 @@
+# Gene - Dec 12, 2026: Markdown rendering, TOC extraction, callout blocks, and HTML sanitization
+import json
+import re
+from typing import Any
+import bleach
+import markdown as md_lib
+from bs4 import BeautifulSoup
+
+# Gene - Dec 12, 2026: Allowed HTML tags and attributes for safe knowledge base rendering
+ALLOWED_TAGS = [
+    "h1", "h2", "h3", "h4", "h5", "h6",
+    "p", "br", "hr", "blockquote", "pre", "code",
+    "ul", "ol", "li", "dl", "dt", "dd",
+    "strong", "b", "em", "i", "u", "s", "del", "mark", "sup", "sub", "kbd",
+    "a", "img", "figure", "figcaption",
+    "table", "thead", "tbody", "tfoot", "tr", "th", "td",
+    "div", "span", "details", "summary",
+]
+
+ALLOWED_ATTRIBUTES = {
+    "*": ["class", "id"],
+    "a": ["href", "title", "target", "rel"],
+    "img": ["src", "alt", "title", "loading", "width", "height"],
+    "td": ["colspan", "rowspan", "align"],
+    "th": ["colspan", "rowspan", "align"],
+    "div": ["data-callout"],
+    "pre": ["data-lang"],
+}
+
+CALLOUT_RE = re.compile(
+    r"^\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\]\s*(.*)$",
+    re.IGNORECASE,
+)
+
+
+def slugify(text: str) -> str:
+    """Create a URL/anchor-safe slug from text."""
+    s = text.lower().strip()
+    s = re.sub(r"[^a-z0-9\s-]", "", s)
+    s = re.sub(r"[\s_-]+", "-", s)
+    return s.strip("-") or "section"
+
+
+def _preprocess_mermaid_and_callouts(md_text: str) -> str:
+    """Normalize fenced mermaid blocks and GitHub-style callout blockquotes."""
+    lines = md_text.splitlines()
+    out: list[str] = []
+    i = 0
+    in_fence = False
+    fence_lang = ""
+
+    while i < len(lines):
+        line = lines[i]
+        stripped = line.strip()
+
+        if stripped.startswith("```"):
+            if not in_fence:
+                in_fence = True
+                fence_lang = stripped[3:].strip().lower()
+                if fence_lang == "mermaid":
+                    out.append('<pre class="mermaid">')
+                    i += 1
+                    continue
+            else:
+                in_fence = False
+                if fence_lang == "mermaid":
+                    out.append("</pre>")
+                    fence_lang = ""
+                    i += 1
+                    continue
+                fence_lang = ""
+            out.append(line)
+            i += 1
+            continue
+
+        if in_fence:
+            if fence_lang == "mermaid":
+                # Gene - Dec 12, 2026: Escape HTML brackets inside mermaid diagram source
+                safe = line.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+                out.append(safe)
+            else:
+                out.append(line)
+            i += 1
+            continue
+
+        # Gene - Dec 12, 2026: Group consecutive blockquote lines to convert [!NOTE]/[TIP]/[WARNING]/[IMPORTANT]
+        if line.lstrip().startswith(">"):
+            bq_lines: list[str] = []
+            while i < len(lines) and lines[i].lstrip().startswith(">"):
+                content = lines[i].lstrip()[1:]
+                if content.startswith(" "):
+                    content = content[1:]
+                bq_lines.append(content)
+                i += 1
+
+            first_match = CALLOUT_RE.match(bq_lines[0].strip()) if bq_lines else None
+            if first_match:
+                kind = first_match.group(1).lower()
+                if kind == "caution":
+                    kind = "warning"
+                first_rest = first_match.group(2).strip()
+                body_lines = ([first_rest] if first_rest else []) + bq_lines[1:]
+                inner_md = "\n".join(body_lines).strip()
+                inner_html = md_lib.markdown(
+                    inner_md,
+                    extensions=["tables", "fenced_code", "nl2br"],
+                )
+                label = kind.capitalize()
+                out.append(
+                    f'<div class="myflo-callout myflo-callout-{kind}" data-callout="{kind}">'
+                    f'<div class="myflo-callout-title">{label}</div>'
+                    f'<div class="myflo-callout-body">{inner_html}</div>'
+                    f"</div>"
+                )
+            else:
+                for bl in bq_lines:
+                    out.append(f"> {bl}")
+            continue
+
+        out.append(line)
+        i += 1
+
+    return "\n".join(out)
+
+
+def render_markdown_to_html_and_toc(md_text: str) -> tuple[str, list[dict[str, Any]], str]:
+    """
+    Render Markdown into sanitized HTML, extract heading TOC entries, and return plain text for FTS indexing.
+    """
+    raw_md = md_text or ""
+    preprocessed = _preprocess_mermaid_and_callouts(raw_md)
+    raw_html = md_lib.markdown(
+        preprocessed,
+        extensions=["tables", "fenced_code", "sane_lists", "nl2br"],
+    )
+
+    clean_html = bleach.clean(
+        raw_html,
+        tags=ALLOWED_TAGS,
+        attributes=ALLOWED_ATTRIBUTES,
+        protocols=["http", "https", "mailto", "data"],
+        strip=True,
+    )
+
+    soup = BeautifulSoup(clean_html, "lxml")
+    toc: list[dict[str, Any]] = []
+    used_ids: dict[str, int] = {}
+
+    for tag in soup.find_all(["h1", "h2", "h3", "h4"]):
+        text = tag.get_text(" ", strip=True)
+        if not text:
+            continue
+        base_id = slugify(text)
+        count = used_ids.get(base_id, 0)
+        used_ids[base_id] = count + 1
+        anchor_id = base_id if count == 0 else f"{base_id}-{count + 1}"
+        tag["id"] = anchor_id
+        level = int(tag.name[1])
+        if level in (2, 3):
+            toc.append({"id": anchor_id, "text": text, "level": level})
+
+    # Gene - Dec 12, 2026: Upgrade standalone image paragraphs to figures with captions
+    for img in soup.find_all("img"):
+        alt = (img.get("alt") or "").strip()
+        img["loading"] = "lazy"
+        parent = img.parent
+        if parent and parent.name == "p" and len(list(parent.children)) == 1 and alt:
+            fig = soup.new_tag("figure", attrs={"class": "myflo-figure"})
+            img_copy = soup.new_tag("img", attrs=dict(img.attrs))
+            fig.append(img_copy)
+            cap = soup.new_tag("figcaption")
+            cap.string = alt
+            fig.append(cap)
+            parent.replace_with(fig)
+
+    # Gene - Dec 12, 2026: Open external links safely in new tab while keeping internal/anchor links same-tab
+    for a in soup.find_all("a"):
+        href = (a.get("href") or "").strip()
+        if href.startswith("http://") or href.startswith("https://"):
+            a["target"] = "_blank"
+            a["rel"] = "noopener noreferrer"
+
+    body_el = soup.body
+    final_html = "".join(str(child) for child in body_el.contents) if body_el else str(soup)
+    plain_text = soup.get_text(" ", strip=True)
+    return final_html, toc, plain_text
+
+
+def extract_headings_text(toc: list[dict[str, Any]]) -> str:
+    """Join TOC heading strings for weighted FTS indexing."""
+    return " ".join(item.get("text", "") for item in toc)
+
+
+def toc_to_json(toc: list[dict[str, Any]]) -> str:
+    return json.dumps(toc, ensure_ascii=False)

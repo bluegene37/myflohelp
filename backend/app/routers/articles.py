@@ -1,0 +1,451 @@
+# Gene - Dec 12, 2026: Article CRUD, workflow status transitions, revisions, diff, and media uploads
+import json
+import sqlite3
+from typing import Any
+from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile, status
+from ..auth import (
+    allowed_audiences_for_user,
+    can_view_article,
+    get_current_user_optional,
+    require_staff,
+)
+from ..database import get_db, save_article_content_and_sync, sync_article_fts, utc_now_iso
+from ..markdown_utils import slugify
+from ..models.schemas import (
+    ArticleCreateRequest,
+    ArticleStatusRequest,
+    ArticleUpdateRequest,
+    ScreenKeyItem,
+)
+from ..services.media_store import save_image_bytes
+
+router = APIRouter(prefix="/api/v1", tags=["articles"])
+
+
+def _unique_slug(conn: sqlite3.Connection, desired: str, exclude_id: int | None = None) -> str:
+    base = slugify(desired)[:85]
+    candidate = base
+    idx = 2
+    while True:
+        row = conn.execute("SELECT id FROM articles WHERE slug = ?", (candidate,)).fetchone()
+        if not row or (exclude_id is not None and row["id"] == exclude_id):
+            return candidate
+        candidate = f"{base}-{idx}"
+        idx += 1
+
+
+def _replace_screen_keys(conn: sqlite3.Connection, article_id: int, items: list[ScreenKeyItem]) -> None:
+    conn.execute("DELETE FROM article_screen_keys WHERE article_id = ?", (article_id,))
+    for item in items:
+        sk = item.screen_key.strip().upper()
+        if not sk and not item.legacy_doc_id.strip():
+            continue
+        conn.execute(
+            """
+            INSERT INTO article_screen_keys (article_id, screen_key, legacy_doc_id, is_primary)
+            VALUES (?, ?, ?, ?)
+            """,
+            (article_id, sk, item.legacy_doc_id.strip(), 1 if item.is_primary else 0),
+        )
+
+
+def serialize_article(
+    conn: sqlite3.Connection,
+    row: sqlite3.Row,
+    user: dict[str, Any] | None,
+    include_content: bool = True,
+) -> dict[str, Any]:
+    """Serialize an article row along with category info, screen keys, and safe companion/superseded links."""
+    sk_rows = conn.execute(
+        "SELECT screen_key, legacy_doc_id, is_primary FROM article_screen_keys WHERE article_id = ? ORDER BY is_primary DESC, id ASC",
+        (row["id"],),
+    ).fetchall()
+
+    try:
+        tags = json.loads(row["tags_json"] or "[]")
+    except json.JSONDecodeError:
+        tags = []
+    try:
+        toc = json.loads(row["toc_json"] or "[]")
+    except json.JSONDecodeError:
+        toc = []
+
+    superseded_by = None
+    if row["superseded_by_id"]:
+        sup_row = conn.execute(
+            "SELECT * FROM articles WHERE id = ?", (row["superseded_by_id"],)
+        ).fetchone()
+        if sup_row and can_view_article(user, sup_row):
+            superseded_by = {"id": sup_row["id"], "slug": sup_row["slug"], "title": sup_row["title"]}
+
+    companion = None
+    if row["companion_article_id"]:
+        comp_row = conn.execute(
+            "SELECT * FROM articles WHERE id = ?", (row["companion_article_id"],)
+        ).fetchone()
+        if comp_row and can_view_article(user, comp_row):
+            companion = {
+                "id": comp_row["id"],
+                "slug": comp_row["slug"],
+                "title": comp_row["title"],
+                "audience": comp_row["audience"],
+                "doc_type": comp_row["doc_type"],
+            }
+
+    fb_row = conn.execute(
+        "SELECT COUNT(*) AS cnt, COALESCE(AVG(rating), 0) AS avg_rating FROM article_feedback WHERE article_id = ?",
+        (row["id"],),
+    ).fetchone()
+
+    data: dict[str, Any] = {
+        "id": row["id"],
+        "slug": row["slug"],
+        "title": row["title"],
+        "summary": row["summary"],
+        "category_id": row["category_id"],
+        "category_name": row["category_name"] if "category_name" in row.keys() else None,
+        "category_slug": row["category_slug"] if "category_slug" in row.keys() else None,
+        "audience": row["audience"],
+        "doc_type": row["doc_type"],
+        "status": row["status"],
+        "tags": tags,
+        "toc": toc,
+        "version_label": row["version_label"],
+        "source_year": row["source_year"],
+        "source_path": row["source_path"] if user else "",
+        "published_at": row["published_at"],
+        "created_at": row["created_at"],
+        "updated_at": row["updated_at"],
+        "view_count": row["view_count"],
+        "screen_keys": [dict(s) for s in sk_rows],
+        "superseded_by_id": row["superseded_by_id"],
+        "superseded_by": superseded_by,
+        "companion_article_id": companion["id"] if companion else None,
+        "companion_article": companion,
+        "feedback_count": fb_row["cnt"] if fb_row else 0,
+        "avg_rating": round(float(fb_row["avg_rating"]), 2) if fb_row and fb_row["cnt"] else 0.0,
+    }
+    if include_content:
+        data["content_md"] = row["content_md"]
+        data["content_html"] = row["content_html"]
+    return data
+
+
+def get_article_row(conn: sqlite3.Connection, slug_or_id: str) -> sqlite3.Row | None:
+    if slug_or_id.isdigit():
+        cond = "a.id = ?"
+        param: Any = int(slug_or_id)
+    else:
+        cond = "a.slug = ?"
+        param = slug_or_id
+    return conn.execute(
+        f"""
+        SELECT a.*, c.name AS category_name, c.slug AS category_slug
+        FROM articles a
+        LEFT JOIN categories c ON c.id = a.category_id
+        WHERE {cond}
+        """,
+        (param,),
+    ).fetchone()
+
+
+@router.get("/articles")
+def list_articles(
+    category: str | None = None,
+    doc_type: str | None = None,
+    audience: str | None = None,
+    status_filter: str | None = Query(default=None, alias="status"),
+    year: int | None = None,
+    sort: str = "updated",
+    page: int = Query(default=1, ge=1),
+    limit: int = Query(default=24, ge=1, le=200),
+    user=Depends(get_current_user_optional),
+    conn=Depends(get_db),
+):
+    allowed = allowed_audiences_for_user(user)
+    where_clauses = [f"a.audience IN ({','.join('?' for _ in allowed)})"]
+    params: list[Any] = [*allowed]
+
+    if user and status_filter:
+        if status_filter != "all":
+            where_clauses.append("a.status = ?")
+            params.append(status_filter)
+    else:
+        where_clauses.append("a.status = 'published'")
+
+    if audience:
+        if audience not in allowed:
+            return {"items": [], "total": 0, "page": page, "limit": limit}
+        where_clauses.append("a.audience = ?")
+        params.append(audience)
+
+    if category:
+        where_clauses.append("(c.slug = ? OR CAST(a.category_id AS TEXT) = ?)")
+        params.extend([category, category])
+
+    if doc_type:
+        where_clauses.append("a.doc_type = ?")
+        params.append(doc_type)
+
+    if year:
+        where_clauses.append("a.source_year = ?")
+        params.append(year)
+
+    where_sql = " AND ".join(where_clauses)
+    order_sql = "a.view_count DESC, a.updated_at DESC" if sort == "popular" else "a.updated_at DESC, a.id DESC"
+
+    total = conn.execute(
+        f"SELECT COUNT(*) FROM articles a LEFT JOIN categories c ON c.id = a.category_id WHERE {where_sql}",
+        params,
+    ).fetchone()[0]
+
+    offset = (page - 1) * limit
+    rows = conn.execute(
+        f"""
+        SELECT a.*, c.name AS category_name, c.slug AS category_slug
+        FROM articles a
+        LEFT JOIN categories c ON c.id = a.category_id
+        WHERE {where_sql}
+        ORDER BY {order_sql}
+        LIMIT ? OFFSET ?
+        """,
+        (*params, limit, offset),
+    ).fetchall()
+
+    return {
+        "items": [serialize_article(conn, r, user, include_content=False) for r in rows],
+        "total": total,
+        "page": page,
+        "limit": limit,
+    }
+
+
+@router.get("/articles/{slug_or_id}")
+def get_article(
+    slug_or_id: str,
+    track_view: bool = True,
+    user=Depends(get_current_user_optional),
+    conn=Depends(get_db),
+):
+    row = get_article_row(conn, slug_or_id)
+    if not row:
+        raise HTTPException(status_code=404, detail="Article not found")
+    if not can_view_article(user, row):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN if user else status.HTTP_401_UNAUTHORIZED,
+            detail="Authentication required to view this document",
+        )
+    if track_view and row["status"] == "published":
+        conn.execute("UPDATE articles SET view_count = view_count + 1 WHERE id = ?", (row["id"],))
+        row = get_article_row(conn, str(row["id"]))
+    return serialize_article(conn, row, user, include_content=True)
+
+
+@router.post("/articles", status_code=201)
+def create_article(body: ArticleCreateRequest, user=Depends(require_staff), conn=Depends(get_db)):
+    now = utc_now_iso()
+    slug = _unique_slug(conn, body.slug or body.title)
+    pub_at = now if body.status == "published" else None
+
+    cur = conn.execute(
+        """
+        INSERT INTO articles (
+            slug, title, summary, category_id, audience, doc_type, status,
+            superseded_by_id, companion_article_id, content_md, tags_json,
+            version_label, source_year, author_id, updated_by_id,
+            published_at, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """,
+        (
+            slug,
+            body.title.strip(),
+            body.summary.strip(),
+            body.category_id,
+            body.audience,
+            body.doc_type,
+            body.status,
+            body.superseded_by_id,
+            body.companion_article_id,
+            body.content_md,
+            json.dumps(body.tags),
+            body.version_label,
+            body.source_year,
+            user["id"],
+            user["id"],
+            pub_at,
+            now,
+            now,
+        ),
+    )
+    art_id = cur.lastrowid
+    _replace_screen_keys(conn, art_id, body.screen_keys)
+    save_article_content_and_sync(conn, art_id, body.content_md)
+
+    conn.execute(
+        """
+        INSERT INTO article_revisions (
+            article_id, revision_number, title, content_md,
+            change_note, change_source, created_by, created_at
+        ) VALUES (?, 1, ?, ?, ?, 'manual', ?, ?)
+        """,
+        (art_id, body.title.strip(), body.content_md, body.change_note or "Created article", user["id"], now),
+    )
+    row = get_article_row(conn, str(art_id))
+    return serialize_article(conn, row, user, include_content=True)
+
+
+@router.patch("/articles/{article_id}")
+def update_article(article_id: int, body: ArticleUpdateRequest, user=Depends(require_staff), conn=Depends(get_db)):
+    existing = conn.execute("SELECT * FROM articles WHERE id = ?", (article_id,)).fetchone()
+    if not existing:
+        raise HTTPException(status_code=404, detail="Article not found")
+
+    now = utc_now_iso()
+    title = body.title.strip() if body.title is not None else existing["title"]
+    slug = _unique_slug(conn, body.slug, exclude_id=article_id) if body.slug else existing["slug"]
+    summary = body.summary.strip() if body.summary is not None else existing["summary"]
+    category_id = body.category_id if body.category_id is not None else existing["category_id"]
+    audience = body.audience if body.audience is not None else existing["audience"]
+    doc_type = body.doc_type if body.doc_type is not None else existing["doc_type"]
+    new_status = body.status if body.status is not None else existing["status"]
+    content_md = body.content_md if body.content_md is not None else existing["content_md"]
+    tags_json = json.dumps(body.tags) if body.tags is not None else existing["tags_json"]
+    version_label = body.version_label if body.version_label is not None else existing["version_label"]
+    source_year = body.source_year if body.source_year is not None else existing["source_year"]
+    companion_id = body.companion_article_id if body.companion_article_id is not None else existing["companion_article_id"]
+    superseded_id = body.superseded_by_id if body.superseded_by_id is not None else existing["superseded_by_id"]
+
+    pub_at = existing["published_at"]
+    if new_status == "published" and not pub_at:
+        pub_at = now
+
+    conn.execute(
+        """
+        UPDATE articles
+        SET slug = ?, title = ?, summary = ?, category_id = ?, audience = ?, doc_type = ?,
+            status = ?, superseded_by_id = ?, companion_article_id = ?, tags_json = ?,
+            version_label = ?, source_year = ?, updated_by_id = ?, published_at = ?, updated_at = ?
+        WHERE id = ?
+        """,
+        (
+            slug, title, summary, category_id, audience, doc_type,
+            new_status, superseded_id, companion_id, tags_json,
+            version_label, source_year, user["id"], pub_at, now, article_id,
+        ),
+    )
+
+    if body.screen_keys is not None:
+        _replace_screen_keys(conn, article_id, body.screen_keys)
+
+    save_article_content_and_sync(conn, article_id, content_md)
+
+    # Gene - Dec 12, 2026: Record new revision whenever title or content changes
+    if title != existing["title"] or content_md != existing["content_md"] or body.change_source != "manual":
+        max_rev = conn.execute(
+            "SELECT COALESCE(MAX(revision_number), 0) FROM article_revisions WHERE article_id = ?",
+            (article_id,),
+        ).fetchone()[0]
+        conn.execute(
+            """
+            INSERT INTO article_revisions (
+                article_id, revision_number, title, content_md,
+                change_note, change_source, created_by, created_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (article_id, max_rev + 1, title, content_md, body.change_note or "Updated", body.change_source, user["id"], now),
+        )
+
+    row = get_article_row(conn, str(article_id))
+    return serialize_article(conn, row, user, include_content=True)
+
+
+@router.post("/articles/{article_id}/status")
+def transition_article_status(article_id: int, body: ArticleStatusRequest, user=Depends(require_staff), conn=Depends(get_db)):
+    existing = conn.execute("SELECT * FROM articles WHERE id = ?", (article_id,)).fetchone()
+    if not existing:
+        raise HTTPException(status_code=404, detail="Article not found")
+    now = utc_now_iso()
+    pub_at = existing["published_at"] or (now if body.status == "published" else None)
+    sup_id = body.superseded_by_id if body.status == "archived" else existing["superseded_by_id"]
+
+    conn.execute(
+        "UPDATE articles SET status = ?, superseded_by_id = ?, published_at = ?, updated_by_id = ?, updated_at = ? WHERE id = ?",
+        (body.status, sup_id, pub_at, user["id"], now, article_id),
+    )
+    sync_article_fts(conn, article_id)
+    row = get_article_row(conn, str(article_id))
+    return serialize_article(conn, row, user, include_content=False)
+
+
+@router.delete("/articles/{article_id}")
+def delete_article(article_id: int, user=Depends(require_staff), conn=Depends(get_db)):
+    res = conn.execute("DELETE FROM articles WHERE id = ?", (article_id,))
+    conn.execute("DELETE FROM articles_fts WHERE article_id = ?", (str(article_id),))
+    if res.rowcount == 0:
+        raise HTTPException(status_code=404, detail="Article not found")
+    return {"ok": True}
+
+
+@router.get("/articles/{article_id}/revisions")
+def list_revisions(article_id: int, user=Depends(require_staff), conn=Depends(get_db)):
+    rows = conn.execute(
+        """
+        SELECT r.*, u.full_name AS author_name, u.email AS author_email
+        FROM article_revisions r
+        LEFT JOIN users u ON u.id = r.created_by
+        WHERE r.article_id = ?
+        ORDER BY r.revision_number DESC
+        """,
+        (article_id,),
+    ).fetchall()
+    return {"items": [dict(r) for r in rows]}
+
+
+@router.post("/articles/{article_id}/revisions/{revision_id}/rollback")
+def rollback_revision(article_id: int, revision_id: int, user=Depends(require_staff), conn=Depends(get_db)):
+    rev = conn.execute(
+        "SELECT * FROM article_revisions WHERE id = ? AND article_id = ?",
+        (revision_id, article_id),
+    ).fetchone()
+    if not rev:
+        raise HTTPException(status_code=404, detail="Revision not found")
+
+    now = utc_now_iso()
+    conn.execute(
+        "UPDATE articles SET title = ?, updated_by_id = ?, updated_at = ? WHERE id = ?",
+        (rev["title"], user["id"], now, article_id),
+    )
+    save_article_content_and_sync(conn, article_id, rev["content_md"])
+
+    max_rev = conn.execute(
+        "SELECT COALESCE(MAX(revision_number), 0) FROM article_revisions WHERE article_id = ?",
+        (article_id,),
+    ).fetchone()[0]
+    conn.execute(
+        """
+        INSERT INTO article_revisions (
+            article_id, revision_number, title, content_md,
+            change_note, change_source, created_by, created_at
+        ) VALUES (?, ?, ?, ?, ?, 'rollback', ?, ?)
+        """,
+        (
+            article_id,
+            max_rev + 1,
+            rev["title"],
+            rev["content_md"],
+            f"Rolled back to revision #{rev['revision_number']}",
+            user["id"],
+            now,
+        ),
+    )
+    row = get_article_row(conn, str(article_id))
+    return serialize_article(conn, row, user, include_content=True)
+
+
+@router.post("/media/upload")
+async def upload_media(file: UploadFile = File(...), user=Depends(require_staff), conn=Depends(get_db)):
+    raw = await file.read()
+    if not raw:
+        raise HTTPException(status_code=400, detail="Empty file")
+    url = save_image_bytes(conn, raw, file.filename or "screenshot.png", file.filename or "Screenshot")
+    return {"url": url}

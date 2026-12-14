@@ -1,0 +1,171 @@
+# Gene - Dec 12, 2026: Portable path and environment configuration for myFLO Help Center
+from functools import lru_cache
+from pathlib import Path
+import os
+import secrets
+from pydantic import model_validator
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+def resolve_base_dir() -> Path:
+    """Resolve the portable application root directory without hardcoded paths."""
+    env_home = os.environ.get("MYFLO_HELP_HOME")
+    if env_home:
+        return Path(env_home).resolve()
+    return Path(__file__).resolve().parents[2]
+
+
+BASE_DIR: Path = resolve_base_dir()
+
+
+class Settings(BaseSettings):
+    """Application settings loaded from .env or environment variables."""
+
+    # Gene - Dec 12, 2026: Server & portable storage settings
+    myflo_help_port: int = 8088
+    myflo_help_host: str = "0.0.0.0"
+    myflo_help_data_dir: str = "./data"
+    myflo_jwt_secret: str = ""
+    myflo_jwt_algorithm: str = "HS256"
+    myflo_jwt_expire_hours: int = 24 * 7
+    myflo_cookie_name: str = "myflo_help_token"
+    myflo_default_admin_email: str = ""
+    myflo_default_admin_password: str = ""
+    myflo_allowed_origins: str = "*"
+    gemini_api_key: str = ""
+    gemini_model: str = "gemini-2.5-flash"
+    # Gene - Dec 14, 2026: Vercel staging and banner configuration flags
+    myflo_app_env: str = ""
+    myflo_staging_banner: str = ""
+    myflo_staging_banner_text: str = ""
+    myflo_seed_demo_data: str = ""
+
+    model_config = SettingsConfigDict(
+        env_file=str(BASE_DIR / ".env"),
+        env_file_encoding="utf-8",
+        extra="ignore",
+    )
+
+    @model_validator(mode="after")
+    def _ensure_jwt_secret(self) -> "Settings":
+        """Generate an ephemeral random JWT signing key if none is configured."""
+        if not self.myflo_jwt_secret.strip():
+            # Gene - Dec 14, 2026: Avoid hardcoded fallback secrets in version control
+            self.myflo_jwt_secret = secrets.token_hex(32)
+        return self
+
+    @property
+    def is_vercel(self) -> bool:
+        """Detect whether the application is running inside Vercel's serverless runtime."""
+        return bool(os.environ.get("VERCEL") or os.environ.get("VERCEL_ENV"))
+
+    @property
+    def resolved_app_env(self) -> str:
+        """Resolve effective deployment environment name (preview, staging, development, production)."""
+        explicit = self.myflo_app_env.strip().lower()
+        if explicit:
+            return explicit
+        vercel_env = (os.environ.get("VERCEL_ENV") or "").strip().lower()
+        if vercel_env == "preview":
+            return "preview"
+        if self.is_vercel:
+            return "staging"
+        return "development"
+
+    @property
+    def staging_banner_enabled(self) -> bool:
+        """Determine whether the global staging banner should be shown."""
+        raw = self.myflo_staging_banner.strip().lower()
+        if raw in ("1", "true", "yes", "on"):
+            return True
+        if raw in ("0", "false", "no", "off"):
+            return False
+        return self.resolved_app_env != "production"
+
+    @property
+    def staging_banner_message(self) -> str:
+        """Return banner notice text customized for Vercel ephemeral storage or general staging."""
+        custom = self.myflo_staging_banner_text.strip()
+        if custom:
+            return custom
+        if self.is_vercel:
+            return "Vercel Testing Deployment — serverless /tmp storage is ephemeral and may reset between cold starts or redeploys."
+        return "Staging / Testing Environment — preview build for internal testing and verification."
+
+    @property
+    def seed_demo_data_enabled(self) -> bool:
+        """Determine whether extra starter sample guides should be seeded on empty databases."""
+        raw = self.myflo_seed_demo_data.strip().lower()
+        if raw in ("1", "true", "yes", "on"):
+            return True
+        if raw in ("0", "false", "no", "off"):
+            return False
+        return self.is_vercel
+
+    @property
+    def git_branch(self) -> str:
+        """Return Vercel Git branch name when available."""
+        return (os.environ.get("VERCEL_GIT_COMMIT_REF") or "").strip()
+
+    @property
+    def git_sha(self) -> str:
+        """Return short Vercel Git commit SHA when available."""
+        return (os.environ.get("VERCEL_GIT_COMMIT_SHA") or "").strip()[:7]
+
+    @property
+    def data_dir(self) -> Path:
+        """Resolve data directory relative to BASE_DIR or use Vercel ephemeral /tmp storage."""
+        if self.is_vercel and (self.myflo_help_data_dir or "").strip() in ("", "./data", "data"):
+            # Gene - Dec 14, 2026: Vercel function root is read-only; persist ephemeral SQLite + media in /tmp
+            return Path("/tmp/myflo-help-data")
+        p = Path(self.myflo_help_data_dir)
+        if not p.is_absolute():
+            p = (BASE_DIR / p).resolve()
+        return p
+
+    @property
+    def db_path(self) -> Path:
+        return self.data_dir / "myflo_help.db"
+
+    @property
+    def media_dir(self) -> Path:
+        return self.data_dir / "media"
+
+    @property
+    def originals_dir(self) -> Path:
+        return self.data_dir / "originals"
+
+    @property
+    def backups_dir(self) -> Path:
+        if self.is_vercel:
+            return Path("/tmp/myflo-help-backups")
+        return BASE_DIR / "backups"
+
+    @property
+    def assets_dir(self) -> Path:
+        return BASE_DIR / "backend" / "assets"
+
+    @property
+    def frontend_dist_dir(self) -> Path:
+        return BASE_DIR / "frontend" / "dist"
+
+    @property
+    def allowed_origins_list(self) -> list[str]:
+        raw = self.myflo_allowed_origins.strip()
+        if not raw or raw == "*":
+            return ["*"]
+        return [o.strip() for o in raw.split(",") if o.strip()]
+
+    def ensure_directories(self) -> None:
+        """Ensure runtime storage directories exist."""
+        self.data_dir.mkdir(parents=True, exist_ok=True)
+        self.media_dir.mkdir(parents=True, exist_ok=True)
+        self.originals_dir.mkdir(parents=True, exist_ok=True)
+
+
+@lru_cache(maxsize=1)
+def get_settings() -> Settings:
+    """Return cached settings instance and ensure data folders exist."""
+    settings = Settings()
+    settings.ensure_directories()
+    return settings

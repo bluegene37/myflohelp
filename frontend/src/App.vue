@@ -1,0 +1,86 @@
+<!-- Gene - Dec 12, 2026: Root application shell with global Ctrl+K listener and toast notifications -->
+<template>
+  <div class="min-h-screen flex flex-col">
+    <StagingBanner v-if="!route.meta.chromeless" />
+    <TopNav v-if="!route.meta.chromeless && !isStudioRoute" />
+    <main class="flex-1">
+      <RouterView />
+    </main>
+
+    <footer
+      v-if="!route.meta.chromeless && !isStudioRoute"
+      class="no-print border-t border-[#E2EDE7] bg-white/80 py-6 text-xs text-[#4B6359] dark:border-[#1E332B] dark:bg-[#0B1411] dark:text-[#98B3A7]"
+    >
+      <div class="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-4 px-4 sm:px-6">
+        <div class="flex items-center gap-3">
+          <img src="/myflo-logo.png" alt="myFLO" class="h-5 w-auto" />
+          <span>&bull; Copyright e-Net Solutions</span>
+        </div>
+        <div class="flex flex-wrap items-center gap-4">
+          <a href="mailto:support@myflo.com.au" class="hover:text-[#0A8F5C]">support@myflo.com.au</a>
+          <span>&bull; 02 9146 6210</span>
+          <RouterLink v-if="!auth.isAuthenticated" to="/login" class="hover:text-[#0A8F5C]">Staff Login</RouterLink>
+          <RouterLink v-else to="/studio" class="font-medium text-[#0A8F5C] hover:underline">Authoring Studio</RouterLink>
+        </div>
+      </div>
+    </footer>
+
+    <CommandPalette v-if="!route.meta.chromeless" />
+
+    <!-- Toast Container -->
+    <div class="no-print fixed bottom-4 right-4 z-[90] flex flex-col gap-2">
+      <div
+        v-for="t in ui.toasts"
+        :key="t.id"
+        class="rounded-xl border px-4 py-2.5 text-sm font-medium shadow-lg backdrop-blur transition"
+        :class="t.type === 'error'
+          ? 'border-red-200 bg-red-50/95 text-red-800 dark:border-red-900 dark:bg-red-950/90 dark:text-red-200'
+          : 'border-[#A9DFC3] bg-white/95 text-[#055C3A] dark:border-[#1E332B] dark:bg-[#121F1A]/95 dark:text-[#72CA9B]'"
+      >
+        {{ t.message }}
+      </div>
+    </div>
+  </div>
+</template>
+
+<script setup>
+// Gene - Dec 12, 2026: Global Ctrl+K shortcut handler and layout state
+import { computed, onBeforeUnmount, onMounted } from 'vue'
+import { useRoute } from 'vue-router'
+import { useAuthStore } from '@/stores/auth'
+import { useRuntimeStore } from '@/stores/runtime'
+import { useSearchStore } from '@/stores/search'
+import { useUiStore } from '@/stores/ui'
+import StagingBanner from '@/components/layout/StagingBanner.vue'
+import TopNav from '@/components/layout/TopNav.vue'
+import CommandPalette from '@/components/search/CommandPalette.vue'
+
+const route = useRoute()
+const auth = useAuthStore()
+const runtime = useRuntimeStore()
+const search = useSearchStore()
+const ui = useUiStore()
+
+const isStudioRoute = computed(() => route.path.startsWith('/studio'))
+
+function handleGlobalKeydown(e) {
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+    e.preventDefault()
+    if (search.paletteOpen) {
+      search.closePalette()
+    } else {
+      search.openPalette('search')
+    }
+  }
+}
+
+onMounted(() => {
+  window.addEventListener('keydown', handleGlobalKeydown)
+  runtime.loadRuntime()
+  search.loadSearchIndex()
+})
+
+onBeforeUnmount(() => {
+  window.removeEventListener('keydown', handleGlobalKeydown)
+})
+</script>

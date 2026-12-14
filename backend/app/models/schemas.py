@@ -1,0 +1,140 @@
+# Gene - Dec 12, 2026: Pydantic v2 request/response models for myFLO Help Center API
+from typing import Literal
+from pydantic import BaseModel, Field
+
+RoleType = Literal["admin", "editor", "developer", "support"]
+AudienceType = Literal["public", "internal", "developer"]
+DocType = Literal["user_guide", "release_note", "how_to", "dev_doc", "internal_sop"]
+StatusType = Literal["triage", "draft", "in_review", "published", "archived"]
+
+
+class LoginRequest(BaseModel):
+    email: str
+    password: str
+
+
+class UserCreateRequest(BaseModel):
+    email: str
+    full_name: str
+    password: str = Field(min_length=6)
+    role: RoleType = "editor"
+
+
+class UserUpdateRequest(BaseModel):
+    full_name: str | None = None
+    role: RoleType | None = None
+    is_active: bool | None = None
+    password: str | None = Field(default=None, min_length=6)
+
+
+class CategoryCreateRequest(BaseModel):
+    name: str = Field(min_length=1, max_length=120)
+    slug: str | None = None
+    icon: str = "BookOpen"
+    description: str = ""
+    sort_order: int = 100
+    default_audience: AudienceType = "public"
+    parent_id: int | None = None
+
+
+class CategoryUpdateRequest(BaseModel):
+    name: str | None = None
+    slug: str | None = None
+    icon: str | None = None
+    description: str | None = None
+    sort_order: int | None = None
+    default_audience: AudienceType | None = None
+    parent_id: int | None = None
+
+
+class ScreenKeyItem(BaseModel):
+    screen_key: str
+    legacy_doc_id: str = ""
+    is_primary: bool = False
+
+
+class ArticleCreateRequest(BaseModel):
+    title: str = Field(min_length=1, max_length=250)
+    slug: str | None = None
+    summary: str = ""
+    category_id: int | None = None
+    audience: AudienceType = "public"
+    doc_type: DocType = "user_guide"
+    status: StatusType = "draft"
+    content_md: str = ""
+    tags: list[str] = Field(default_factory=list)
+    version_label: str = "1.0"
+    source_year: int | None = None
+    companion_article_id: int | None = None
+    superseded_by_id: int | None = None
+    screen_keys: list[ScreenKeyItem] = Field(default_factory=list)
+    change_note: str = "Created article"
+
+
+class ArticleUpdateRequest(BaseModel):
+    title: str | None = None
+    slug: str | None = None
+    summary: str | None = None
+    category_id: int | None = None
+    audience: AudienceType | None = None
+    doc_type: DocType | None = None
+    status: StatusType | None = None
+    content_md: str | None = None
+    tags: list[str] | None = None
+    version_label: str | None = None
+    source_year: int | None = None
+    companion_article_id: int | None = None
+    superseded_by_id: int | None = None
+    screen_keys: list[ScreenKeyItem] | None = None
+    change_note: str = "Updated article"
+    change_source: Literal["import", "manual", "ai_standardize", "rollback"] = "manual"
+
+
+class ArticleStatusRequest(BaseModel):
+    status: StatusType
+    superseded_by_id: int | None = None
+    change_note: str = ""
+
+
+class ScanFolderRequest(BaseModel):
+    folder_path: str
+    batch_name: str | None = None
+    limit: int = Field(default=100, ge=1, le=1000)
+    include_subfolders: bool = True
+
+
+class TriageBulkActionRequest(BaseModel):
+    article_ids: list[int] = Field(min_length=1)
+    action: Literal["approve_draft", "publish", "archive", "supersede", "set_metadata", "delete"]
+    superseded_by_id: int | None = None
+    audience: AudienceType | None = None
+    category_id: int | None = None
+    doc_type: DocType | None = None
+
+
+class AskAiRequest(BaseModel):
+    question: str = Field(min_length=2, max_length=1000)
+
+
+class AiStandardizeRequest(BaseModel):
+    apply_revision: bool = False
+
+
+class AiStandardizeBatchRequest(BaseModel):
+    article_ids: list[int] = Field(min_length=1, max_length=50)
+    apply_revision: bool = True
+
+
+class FeedbackCreateRequest(BaseModel):
+    rating: int = Field(ge=1, le=5)
+    helpful: bool = True
+    comment: str = Field(default="", max_length=2000)
+    screen_key: str = Field(default="", max_length=120)
+
+
+class SettingsUpdateRequest(BaseModel):
+    site_name: str | None = None
+    support_email: str | None = None
+    support_phone: str | None = None
+    gemini_api_key: str | None = None
+    gemini_model: str | None = None

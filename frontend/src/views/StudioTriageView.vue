@@ -1,0 +1,197 @@
+<!-- Gene - Dec 12, 2026: Import Triage Queue for deduplicating, classifying, AI-standardizing, and publishing imported docs -->
+<template>
+  <div class="space-y-5">
+    <div class="flex flex-wrap items-center justify-between gap-3">
+      <div>
+        <h1 class="text-2xl font-extrabold text-[#10221B] dark:text-[#EDF5F0]">Import Triage Queue</h1>
+        <p class="text-xs text-[#4B6359] dark:text-[#98B3A7]">
+          Review converted docs grouped by duplicate cluster &amp; year before approving to Draft or Publishing.
+        </p>
+      </div>
+      <RouterLink to="/studio/import" class="myflo-btn-secondary !text-xs">+ Import More</RouterLink>
+    </div>
+
+    <!-- Filters -->
+    <div class="flex flex-wrap items-center gap-3 rounded-2xl border border-[#E2EDE7] bg-white p-4 text-xs dark:border-[#1E332B] dark:bg-[#121F1A]">
+      <input
+        v-model="filters.q"
+        @input="loadTriage"
+        type="text"
+        placeholder="Search title, filename, cluster..."
+        class="rounded-lg border border-[#DCEAE2] bg-[#F6FAF8] px-3 py-1.5 w-56 dark:border-[#1E332B] dark:bg-[#0B1411]"
+      />
+      <input
+        v-model="filters.year"
+        @change="loadTriage"
+        type="number"
+        placeholder="Year (e.g. 2026)"
+        class="rounded-lg border border-[#DCEAE2] bg-[#F6FAF8] px-3 py-1.5 w-32 dark:border-[#1E332B] dark:bg-[#0B1411]"
+      />
+      <select v-model="filters.audience" @change="loadTriage" class="rounded-lg border border-[#DCEAE2] bg-[#F6FAF8] px-3 py-1.5 dark:border-[#1E332B] dark:bg-[#0B1411]">
+        <option value="">All Audiences</option>
+        <option value="public">Public (Customer)</option>
+        <option value="internal">Internal Support</option>
+        <option value="developer">Developer Docs</option>
+      </select>
+      <label class="flex items-center gap-1.5 font-medium">
+        <input v-model="filters.duplicates_only" @change="loadTriage" type="checkbox" class="rounded text-[#0A8F5C]" />
+        Duplicates / Clusters Only
+      </label>
+      <label class="flex items-center gap-1.5 font-medium">
+        <input v-model="filters.sent_only" @change="loadTriage" type="checkbox" class="rounded text-[#0A8F5C]" />
+        \Sent\ Copies Only
+      </label>
+    </div>
+
+    <!-- Bulk Action Bar -->
+    <div
+      v-if="selectedIds.length > 0"
+      class="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#0A8F5C] bg-[#ECF7F1] px-4 py-2.5 text-xs dark:bg-[#173026]"
+    >
+      <span class="font-bold text-[#077349] dark:text-[#52B667]">{{ selectedIds.length }} selected</span>
+      <div class="flex flex-wrap items-center gap-2">
+        <button type="button" @click="bulkAction('approve_draft')" class="myflo-btn-secondary !py-1 !text-xs">Move to Draft</button>
+        <button type="button" @click="bulkAction('publish')" class="myflo-btn-primary !py-1 !text-xs">Publish Selected</button>
+        <button v-if="aiConfigured" type="button" @click="batchAiStandardize" :disabled="aiRunning" class="myflo-btn-secondary !py-1 !text-xs">
+          {{ aiRunning ? 'AI Polishing...' : 'AI Standardize' }}
+        </button>
+        <button type="button" @click="bulkAction('archive')" class="myflo-btn-secondary !py-1 !text-xs">Archive</button>
+        <button type="button" @click="bulkAction('delete')" class="rounded-lg bg-red-600 px-3 py-1 text-xs font-semibold text-white hover:bg-red-700">Delete</button>
+      </div>
+    </div>
+
+    <!-- Triage Table -->
+    <div class="rounded-2xl border border-[#E2EDE7] bg-white overflow-hidden dark:border-[#1E332B] dark:bg-[#121F1A]">
+      <div class="overflow-x-auto">
+        <table class="w-full text-left text-xs">
+          <thead class="border-b border-[#E2EDE7] bg-[#F6FAF8] text-[#4B6359] dark:border-[#1E332B] dark:bg-[#0F1B17]">
+            <tr>
+              <th class="p-3 w-8"><input type="checkbox" :checked="allSelected" @change="toggleAll" /></th>
+              <th class="p-3">Title &amp; Source File</th>
+              <th class="p-3">Year / Flags</th>
+              <th class="p-3">Suggested Audience</th>
+              <th class="p-3">Cluster / Duplicate</th>
+              <th class="p-3">Images</th>
+              <th class="p-3 text-right">Actions</th>
+            </tr>
+          </thead>
+          <tbody class="divide-y divide-[#E2EDE7] dark:divide-[#1E332B]">
+            <tr v-if="items.length === 0">
+              <td colspan="7" class="p-8 text-center text-[#4B6359]">No items in Triage Queue matching filters.</td>
+            </tr>
+            <tr v-for="item in items" :key="item.article_id" class="hover:bg-[#F6FAF8]/60 dark:hover:bg-[#172821]">
+              <td class="p-3">
+                <input type="checkbox" :value="item.article_id" v-model="selectedIds" />
+              </td>
+              <td class="p-3 max-w-sm">
+                <div class="font-bold text-[#10221B] dark:text-[#EDF5F0] truncate">{{ item.title }}</div>
+                <div class="text-[11px] text-[#4B6359] font-mono truncate">{{ item.relative_path || item.original_filename }}</div>
+              </td>
+              <td class="p-3">
+                <span v-if="item.source_year" class="rounded bg-slate-100 px-1.5 py-0.5 font-semibold dark:bg-slate-800">{{ item.source_year }}</span>
+                <span v-if="item.is_sent_copy" class="ml-1 rounded bg-blue-100 px-1.5 py-0.5 text-[10px] font-bold text-blue-800">Sent</span>
+              </td>
+              <td class="p-3">
+                <span
+                  class="rounded-full px-2 py-0.5 text-[11px] font-semibold uppercase"
+                  :class="item.audience === 'public' ? 'bg-[#ECF7F1] text-[#0A8F5C]' : 'bg-amber-100 text-amber-800'"
+                >
+                  {{ item.audience }}
+                </span>
+              </td>
+              <td class="p-3 max-w-xs">
+                <div v-if="item.cluster_count > 1" class="text-amber-700 font-semibold dark:text-amber-300">
+                  Cluster ({{ item.cluster_count }}): {{ item.cluster_key }}
+                </div>
+                <div v-if="item.similar_article_id" class="text-[11px] text-[#4B6359] truncate">
+                  {{ Math.round(item.similarity_score * 100) }}% match &rarr; {{ item.similar_article_title }}
+                </div>
+                <span v-if="item.cluster_count <= 1 && !item.similar_article_id" class="text-[#4B6359]">Unique</span>
+              </td>
+              <td class="p-3 font-mono">{{ item.image_count || 0 }}</td>
+              <td class="p-3 text-right whitespace-nowrap space-x-2">
+                <RouterLink :to="`/docs/${item.slug}`" target="_blank" class="text-[#4B6359] hover:text-[#0A8F5C] font-semibold">Preview</RouterLink>
+                <RouterLink :to="`/studio/editor/${item.article_id}`" class="text-[#0A8F5C] font-semibold hover:underline">Edit</RouterLink>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+</template>
+
+<script setup>
+// Gene - Dec 12, 2026: Triage queue filtering and bulk action controller
+import { computed, onMounted, reactive, ref } from 'vue'
+import { apiRequest } from '@/services/api'
+import { useSearchStore } from '@/stores/search'
+import { useUiStore } from '@/stores/ui'
+
+const emit = defineEmits(['refresh-counts'])
+const ui = useUiStore()
+const searchStore = useSearchStore()
+
+const items = ref([])
+const selectedIds = ref([])
+const aiRunning = ref(false)
+const aiConfigured = computed(() => searchStore.aiConfigured)
+
+const filters = reactive({
+  q: '',
+  year: '',
+  audience: '',
+  duplicates_only: false,
+  sent_only: false
+})
+
+const allSelected = computed(() => items.value.length > 0 && selectedIds.value.length === items.value.length)
+
+function toggleAll(e) {
+  selectedIds.value = e.target.checked ? items.value.map((i) => i.article_id) : []
+}
+
+async function loadTriage() {
+  const qs = new URLSearchParams({ limit: '100' })
+  if (filters.q.trim()) qs.set('q', filters.q.trim())
+  if (filters.year) qs.set('year', String(filters.year))
+  if (filters.audience) qs.set('audience', filters.audience)
+  if (filters.duplicates_only) qs.set('duplicates_only', 'true')
+  if (filters.sent_only) qs.set('sent_only', 'true')
+  const res = await apiRequest(`/api/v1/imports/triage?${qs.toString()}`)
+  items.value = res.items || []
+}
+
+async function bulkAction(action) {
+  if (!selectedIds.value.length) return
+  if (action === 'delete' && !confirm(`Delete ${selectedIds.value.length} triage item(s)?`)) return
+  await apiRequest('/api/v1/imports/triage/bulk-action', {
+    method: 'POST',
+    body: { article_ids: selectedIds.value, action }
+  })
+  ui.notify(`Updated ${selectedIds.value.length} item(s)`)
+  selectedIds.value = []
+  emit('refresh-counts')
+  searchStore.loadSearchIndex(true)
+  await loadTriage()
+}
+
+async function batchAiStandardize() {
+  aiRunning.value = true
+  try {
+    const res = await apiRequest('/api/v1/ai/standardize-batch', {
+      method: 'POST',
+      body: { article_ids: selectedIds.value, apply_revision: true }
+    })
+    const okCount = (res.results || []).filter((r) => r.ok).length
+    ui.notify(`AI standardized ${okCount} of ${selectedIds.value.length} article(s)`)
+    await loadTriage()
+  } catch (err) {
+    ui.notify(err.message, 'error')
+  } finally {
+    aiRunning.value = false
+  }
+}
+
+onMounted(loadTriage)
+</script>

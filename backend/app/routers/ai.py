@@ -1,0 +1,125 @@
+# Gene - Dec 12, 2026: Optional Google Gemini AI standardization and grounded Q&A endpoints
+from fastapi import APIRouter, Depends, HTTPException
+from ..auth import allowed_audiences_for_user, get_current_user_optional, require_staff
+from ..database import get_db, save_article_content_and_sync, utc_now_iso
+from ..models.schemas import AiStandardizeBatchRequest, AiStandardizeRequest, AskAiRequest
+from ..services.gemini_service import (
+    ask_knowledge_base_with_ai,
+    get_gemini_config,
+    is_ai_configured,
+    standardize_article_with_ai,
+)
+
+router = APIRouter(prefix="/api/v1/ai", tags=["ai"])
+
+
+@router.get("/status")
+def ai_status(conn=Depends(get_db)):
+    _, model = get_gemini_config(conn)
+    return {"configured": is_ai_configured(conn), "model": model}
+
+
+@router.post("/ask")
+def ai_ask(body: AskAiRequest, user=Depends(get_current_user_optional), conn=Depends(get_db)):
+    if not is_ai_configured(conn):
+        raise HTTPException(status_code=503, detail="AI assistant is not configured yet.")
+    allowed = allowed_audiences_for_user(user)
+    try:
+        return ask_knowledge_base_with_ai(conn, body.question, allowed)
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f"AI request failed: {exc}")
+
+
+@router.post("/standardize/{article_id}")
+def ai_standardize_article(
+    article_id: int,
+    body: AiStandardizeRequest,
+    user=Depends(require_staff),
+    conn=Depends(get_db),
+):
+    if not is_ai_configured(conn):
+        raise HTTPException(status_code=503, detail="Gemini API key is not configured in Settings.")
+
+    row = conn.execute("SELECT * FROM articles WHERE id = ?", (article_id,)).fetchone()
+    if not row:
+        raise HTTPException(status_code=404, detail="Article not found")
+
+    try:
+        proposal = standardize_article_with_ai(conn, row["title"], row["content_md"], row["audience"])
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f"AI standardization failed: {exc}")
+
+    if body.apply_revision:
+        now = utc_now_iso()
+        conn.execute(
+            """
+            UPDATE articles
+            SET title = ?, summary = ?, doc_type = ?, audience = ?, updated_by_id = ?, updated_at = ?
+            WHERE id = ?
+            """,
+            (
+                proposal["title"],
+                proposal["summary"],
+                proposal["suggested_doc_type"],
+                proposal["suggested_audience"],
+                user["id"],
+                now,
+                article_id,
+            ),
+        )
+        save_article_content_and_sync(conn, article_id, proposal["content_md"])
+        max_rev = conn.execute(
+            "SELECT COALESCE(MAX(revision_number), 0) FROM article_revisions WHERE article_id = ?",
+            (article_id,),
+        ).fetchone()[0]
+        conn.execute(
+            """
+            INSERT INTO article_revisions (
+                article_id, revision_number, title, content_md,
+                change_note, change_source, created_by, created_at
+            ) VALUES (?, ?, ?, ?, 'Standardized with Gemini AI', 'ai_standardize', ?, ?)
+            """,
+            (article_id, max_rev + 1, proposal["title"], proposal["content_md"], user["id"], now),
+        )
+
+    return {"article_id": article_id, "applied": body.apply_revision, "proposal": proposal}
+
+
+@router.post("/standardize-batch")
+def ai_standardize_batch(body: AiStandardizeBatchRequest, user=Depends(require_staff), conn=Depends(get_db)):
+    if not is_ai_configured(conn):
+        raise HTTPException(status_code=503, detail="Gemini API key is not configured in Settings.")
+
+    results = []
+    for aid in body.article_ids:
+        row = conn.execute("SELECT * FROM articles WHERE id = ?", (aid,)).fetchone()
+        if not row:
+            results.append({"article_id": aid, "ok": False, "error": "Not found"})
+            continue
+        try:
+            proposal = standardize_article_with_ai(conn, row["title"], row["content_md"], row["audience"])
+            if body.apply_revision:
+                now = utc_now_iso()
+                conn.execute(
+                    "UPDATE articles SET title = ?, summary = ?, updated_by_id = ?, updated_at = ? WHERE id = ?",
+                    (proposal["title"], proposal["summary"], user["id"], now, aid),
+                )
+                save_article_content_and_sync(conn, aid, proposal["content_md"])
+                max_rev = conn.execute(
+                    "SELECT COALESCE(MAX(revision_number), 0) FROM article_revisions WHERE article_id = ?",
+                    (aid,),
+                ).fetchone()[0]
+                conn.execute(
+                    """
+                    INSERT INTO article_revisions (
+                        article_id, revision_number, title, content_md,
+                        change_note, change_source, created_by, created_at
+                    ) VALUES (?, ?, ?, ?, 'Batch AI standardization', 'ai_standardize', ?, ?)
+                    """,
+                    (aid, max_rev + 1, proposal["title"], proposal["content_md"], user["id"], now),
+                )
+            results.append({"article_id": aid, "ok": True})
+        except Exception as exc:
+            results.append({"article_id": aid, "ok": False, "error": str(exc)})
+
+    return {"results": results}

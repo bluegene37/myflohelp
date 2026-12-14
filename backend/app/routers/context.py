@@ -1,0 +1,83 @@
+# Gene - Dec 12, 2026: Context-sensitive MyFlo / Chips integration lookup endpoint
+from fastapi import APIRouter, Depends, Query
+from ..auth import allowed_audiences_for_user, get_current_user_optional
+from ..database import get_db
+from .articles import serialize_article
+
+router = APIRouter(prefix="/api/v1/context", tags=["context"])
+
+
+@router.get("")
+def lookup_screen_context(
+    screen: str = Query(default="", max_length=120),
+    legacyDocId: str = Query(default="", max_length=64),
+    q: str = Query(default="", max_length=150),
+    user=Depends(get_current_user_optional),
+    conn=Depends(get_db),
+):
+    """
+    Resolve a MyFlo screen key (PageID / PRGNAME) or legacy Chips Doc ID into the primary
+    help article and related guides, strictly respecting caller audience permissions.
+    """
+    allowed = allowed_audiences_for_user(user)
+    placeholders = ",".join("?" for _ in allowed)
+
+    rows = []
+    if screen.strip():
+        sk_upper = screen.strip().upper()
+        rows = conn.execute(
+            f"""
+            SELECT a.*, c.name AS category_name, c.slug AS category_slug, sk.is_primary
+            FROM article_screen_keys sk
+            JOIN articles a ON a.id = sk.article_id
+            LEFT JOIN categories c ON c.id = a.category_id
+            WHERE UPPER(sk.screen_key) = ?
+              AND a.status = 'published'
+              AND a.audience IN ({placeholders})
+            ORDER BY sk.is_primary DESC, a.updated_at DESC
+            """,
+            (sk_upper, *allowed),
+        ).fetchall()
+
+    if not rows and legacyDocId.strip():
+        rows = conn.execute(
+            f"""
+            SELECT a.*, c.name AS category_name, c.slug AS category_slug, sk.is_primary
+            FROM article_screen_keys sk
+            JOIN articles a ON a.id = sk.article_id
+            LEFT JOIN categories c ON c.id = a.category_id
+            WHERE sk.legacy_doc_id = ?
+              AND a.status = 'published'
+              AND a.audience IN ({placeholders})
+            ORDER BY sk.is_primary DESC, a.updated_at DESC
+            """,
+            (legacyDocId.strip(), *allowed),
+        ).fetchall()
+
+    # Optional keyword fallback if no explicit screen mapping matches yet
+    if not rows and (q.strip() or screen.strip()):
+        probe = q.strip() or screen.strip()
+        rows = conn.execute(
+            f"""
+            SELECT a.*, c.name AS category_name, c.slug AS category_slug, 0 AS is_primary
+            FROM articles_fts f
+            JOIN articles a ON a.id = CAST(f.article_id AS INTEGER)
+            LEFT JOIN categories c ON c.id = a.category_id
+            WHERE articles_fts MATCH ?
+              AND a.status = 'published'
+              AND a.audience IN ({placeholders})
+            ORDER BY bm25(articles_fts, 0.0, 10.0, 5.0, 4.0, 6.0, 6.0, 1.0)
+            LIMIT 5
+            """,
+            (f'"{probe}"*', *allowed),
+        ).fetchall()
+
+    primary = serialize_article(conn, rows[0], user, include_content=True) if rows else None
+    related = [serialize_article(conn, r, user, include_content=False) for r in rows[1:6]]
+
+    return {
+        "screen": screen.strip(),
+        "legacyDocId": legacyDocId.strip(),
+        "primaryArticle": primary,
+        "relatedArticles": related,
+    }

@@ -1,0 +1,17 @@
+# Gene - Dec 14, 2026: Exclude local dev, test, data, and build artifacts from Vercel uploads
+.venv/
+venv/
+data/
+backups/
+dist-portable/
+frontend/node_modules/
+frontend/dist/
+backend/tests/
+backend/scripts/
+deploy/
+.pytest_cache/
+**/__pycache__/
+*.py[cod]
+.env
+*.bat
+.git/

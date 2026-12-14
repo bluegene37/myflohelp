@@ -1,0 +1,262 @@
+# Gene - Dec 12, 2026: Single/bulk upload, local folder archive scanner, and Triage Queue endpoints
+import os
+from pathlib import Path
+from typing import Any
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile
+from ..auth import require_roles, require_staff
+from ..config import get_settings
+from ..database import get_db, sync_article_fts, utc_now_iso
+from ..models.schemas import ScanFolderRequest, TriageBulkActionRequest
+from ..services.import_pipeline import SUPPORTED_EXTENSIONS, ingest_files_into_triage
+
+router = APIRouter(prefix="/api/v1/imports", tags=["imports"])
+
+
+@router.post("/upload")
+async def upload_documents(
+    files: list[UploadFile] = File(...),
+    batch_name: str = Form(default=""),
+    fallback_year: int | None = Form(default=None),
+    user=Depends(require_staff),
+    conn=Depends(get_db),
+):
+    payload: list[tuple[str, bytes]] = []
+    for f in files:
+        raw = await f.read()
+        if raw and f.filename:
+            payload.append((f.filename, raw))
+    if not payload:
+        raise HTTPException(status_code=400, detail="No valid files uploaded")
+
+    name = batch_name.strip() or f"Upload ({len(payload)} file{'s' if len(payload) != 1 else ''})"
+    result = ingest_files_into_triage(
+        conn=conn,
+        files_payload=payload,
+        batch_name=name,
+        source_type="upload",
+        user_id=user["id"],
+        fallback_year=fallback_year,
+    )
+    return result
+
+
+@router.post("/scan-folder")
+def scan_local_folder(
+    body: ScanFolderRequest,
+    user=Depends(require_roles("admin", "editor")),
+    conn=Depends(get_db),
+):
+    if get_settings().is_vercel:
+        # Gene - Dec 14, 2026: Serverless deployment has no access to local host folders
+        raise HTTPException(
+            status_code=400,
+            detail="Local server folder scanning is unavailable in serverless staging. Upload individual files or a .zip archive instead.",
+        )
+    root = Path(body.folder_path).expanduser().resolve()
+    if not root.exists() or not root.is_dir():
+        raise HTTPException(status_code=400, detail="Folder path does not exist or is not a directory")
+
+    iterator = root.rglob("*") if body.include_subfolders else root.glob("*")
+    payload: list[tuple[str, bytes]] = []
+    for p in iterator:
+        if not p.is_file():
+            continue
+        if p.name.startswith("~$"):
+            continue
+        if p.suffix.lower() not in SUPPORTED_EXTENSIONS:
+            continue
+        rel = os.path.relpath(p, root)
+        # Preserve parent year folder name if scanning a specific year folder like ...\2026
+        if root.name.isdigit() and len(root.name) == 4:
+            rel = os.path.join(root.name, rel)
+        payload.append((rel, p.read_bytes()))
+        if len(payload) >= body.limit:
+            break
+
+    if not payload:
+        raise HTTPException(status_code=400, detail="No supported documents (.docx, .md, .pdf, .html) found in folder")
+
+    batch_name = (body.batch_name or "").strip() or f"Folder Scan: {root.name}"
+    return ingest_files_into_triage(
+        conn=conn,
+        files_payload=payload,
+        batch_name=batch_name,
+        source_type="folder_scan",
+        user_id=user["id"],
+    )
+
+
+@router.get("/batches")
+def list_import_batches(user=Depends(require_staff), conn=Depends(get_db)):
+    rows = conn.execute(
+        """
+        SELECT b.*, u.full_name AS created_by_name
+        FROM import_batches b
+        LEFT JOIN users u ON u.id = b.created_by
+        ORDER BY b.id DESC LIMIT 50
+        """
+    ).fetchall()
+    return {"items": [dict(r) for r in rows]}
+
+
+@router.get("/triage")
+def list_triage_items(
+    year: int | None = None,
+    sent_only: bool = False,
+    duplicates_only: bool = False,
+    audience: str | None = None,
+    batch_id: int | None = None,
+    q: str = Query(default=""),
+    page: int = Query(default=1, ge=1),
+    limit: int = Query(default=50, ge=1, le=200),
+    user=Depends(require_staff),
+    conn=Depends(get_db),
+):
+    where = ["a.status = 'triage'"]
+    params: list[Any] = []
+
+    if year:
+        where.append("COALESCE(ii.source_year, a.source_year) = ?")
+        params.append(year)
+    if sent_only:
+        where.append("ii.is_sent_copy = 1")
+    if duplicates_only:
+        where.append("(ii.similar_article_id IS NOT NULL OR ii.cluster_key IN (SELECT cluster_key FROM import_items GROUP BY cluster_key HAVING COUNT(*) > 1))")
+    if audience:
+        where.append("a.audience = ?")
+        params.append(audience)
+    if batch_id:
+        where.append("ii.batch_id = ?")
+        params.append(batch_id)
+    if q.strip():
+        like = f"%{q.strip()}%"
+        where.append("(a.title LIKE ? OR ii.original_filename LIKE ? OR ii.cluster_key LIKE ?)")
+        params.extend([like, like, like])
+
+    where_sql = " AND ".join(where)
+    total = conn.execute(
+        f"""
+        SELECT COUNT(*)
+        FROM articles a
+        LEFT JOIN import_items ii ON ii.article_id = a.id
+        WHERE {where_sql}
+        """,
+        params,
+    ).fetchone()[0]
+
+    offset = (page - 1) * limit
+    rows = conn.execute(
+        f"""
+        SELECT a.id AS article_id, a.slug, a.title, a.summary, a.audience, a.doc_type,
+               a.category_id, COALESCE(c.name, 'General') AS category_name,
+               COALESCE(ii.source_year, a.source_year) AS source_year,
+               ii.id AS import_item_id, ii.batch_id, ii.original_filename, ii.relative_path,
+               ii.is_sent_copy, ii.cluster_key, ii.similarity_score, ii.similar_article_id,
+               ii.image_count, ii.created_at,
+               sim.title AS similar_article_title, sim.slug AS similar_article_slug, sim.status AS similar_article_status
+        FROM articles a
+        LEFT JOIN import_items ii ON ii.article_id = a.id
+        LEFT JOIN categories c ON c.id = a.category_id
+        LEFT JOIN articles sim ON sim.id = ii.similar_article_id
+        WHERE {where_sql}
+        ORDER BY ii.cluster_key ASC, COALESCE(ii.source_year, a.source_year) DESC, a.id DESC
+        LIMIT ? OFFSET ?
+        """,
+        (*params, limit, offset),
+    ).fetchall()
+
+    # Include cluster sizes so UI can show "3 variants in cluster" badge
+    cluster_counts_rows = conn.execute(
+        """
+        SELECT ii.cluster_key, COUNT(*) AS cnt
+        FROM import_items ii
+        JOIN articles a ON a.id = ii.article_id
+        WHERE a.status = 'triage' AND ii.cluster_key != ''
+        GROUP BY ii.cluster_key
+        """
+    ).fetchall()
+    cluster_counts = {r["cluster_key"]: r["cnt"] for r in cluster_counts_rows}
+
+    items = []
+    for r in rows:
+        d = dict(r)
+        d["cluster_count"] = cluster_counts.get(d.get("cluster_key") or "", 1)
+        items.append(d)
+
+    return {"items": items, "total": total, "page": page, "limit": limit}
+
+
+@router.post("/triage/bulk-action")
+def triage_bulk_action(body: TriageBulkActionRequest, user=Depends(require_staff), conn=Depends(get_db)):
+    now = utc_now_iso()
+    placeholders = ",".join("?" for _ in body.article_ids)
+
+    if body.action == "delete":
+        conn.execute(f"DELETE FROM articles WHERE id IN ({placeholders})", body.article_ids)
+        for aid in body.article_ids:
+            conn.execute("DELETE FROM articles_fts WHERE article_id = ?", (str(aid),))
+        return {"ok": True, "affected": len(body.article_ids)}
+
+    if body.action == "approve_draft":
+        conn.execute(
+            f"UPDATE articles SET status = 'draft', updated_by_id = ?, updated_at = ? WHERE id IN ({placeholders})",
+            (user["id"], now, *body.article_ids),
+        )
+        conn.execute(
+            f"UPDATE import_items SET status = 'triaged' WHERE article_id IN ({placeholders})",
+            body.article_ids,
+        )
+    elif body.action == "publish":
+        conn.execute(
+            f"""
+            UPDATE articles
+            SET status = 'published', published_at = COALESCE(published_at, ?), updated_by_id = ?, updated_at = ?
+            WHERE id IN ({placeholders})
+            """,
+            (now, user["id"], now, *body.article_ids),
+        )
+        conn.execute(
+            f"UPDATE import_items SET status = 'triaged' WHERE article_id IN ({placeholders})",
+            body.article_ids,
+        )
+    elif body.action == "archive":
+        conn.execute(
+            f"UPDATE articles SET status = 'archived', updated_by_id = ?, updated_at = ? WHERE id IN ({placeholders})",
+            (user["id"], now, *body.article_ids),
+        )
+        conn.execute(
+            f"UPDATE import_items SET status = 'triaged' WHERE article_id IN ({placeholders})",
+            body.article_ids,
+        )
+    elif body.action == "supersede":
+        if not body.superseded_by_id:
+            raise HTTPException(status_code=400, detail="superseded_by_id is required for supersede action")
+        conn.execute(
+            f"UPDATE articles SET status = 'archived', superseded_by_id = ?, updated_by_id = ?, updated_at = ? WHERE id IN ({placeholders})",
+            (body.superseded_by_id, user["id"], now, *body.article_ids),
+        )
+        conn.execute(
+            f"UPDATE import_items SET status = 'triaged' WHERE article_id IN ({placeholders})",
+            body.article_ids,
+        )
+    elif body.action == "set_metadata":
+        sets = ["updated_by_id = ?", "updated_at = ?"]
+        vals: list[Any] = [user["id"], now]
+        if body.audience:
+            sets.append("audience = ?")
+            vals.append(body.audience)
+        if body.category_id is not None:
+            sets.append("category_id = ?")
+            vals.append(body.category_id)
+        if body.doc_type:
+            sets.append("doc_type = ?")
+            vals.append(body.doc_type)
+        conn.execute(
+            f"UPDATE articles SET {', '.join(sets)} WHERE id IN ({placeholders})",
+            (*vals, *body.article_ids),
+        )
+
+    for aid in body.article_ids:
+        sync_article_fts(conn, aid)
+
+    return {"ok": True, "affected": len(body.article_ids)}

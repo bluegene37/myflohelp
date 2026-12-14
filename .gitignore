@@ -1,0 +1,14 @@
+# Gene - Dec 12, 2026: Ignore runtime environments, local databases, media uploads, and build artifacts
+.venv/
+venv/
+data/
+backups/
+dist-portable/
+node_modules/
+frontend/dist/
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.env
+*.log

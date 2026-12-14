@@ -1,0 +1,134 @@
+<!-- Gene - Dec 12, 2026: Staff Authoring Studio layout with emerald sidebar navigation and triage count badge -->
+<template>
+  <div class="min-h-[calc(100vh-var(--myflo-banner-h,0px))] flex bg-[#F6FAF8] dark:bg-[#0B1411]">
+    <aside class="w-64 shrink-0 border-r border-[#E2EDE7] bg-white flex flex-col dark:border-[#1E332B] dark:bg-[#121F1A]">
+      <div class="h-1 w-full myflo-hero-gradient"></div>
+      <div class="flex items-center justify-between border-b border-[#E2EDE7] px-4 py-3.5 dark:border-[#1E332B]">
+        <RouterLink to="/" class="flex items-center gap-2">
+          <img src="/myflo-logo.png" alt="myFLO" class="h-6 w-auto" />
+          <span class="rounded bg-[#ECF7F1] px-1.5 py-0.5 text-[10px] font-bold uppercase text-[#0A8F5C] dark:bg-[#1A2D26] dark:text-[#52B667]">
+            Studio
+          </span>
+        </RouterLink>
+      </div>
+
+      <nav class="flex-1 space-y-1 p-3 text-sm">
+        <RouterLink
+          v-for="item in navItems"
+          :key="item.to"
+          :to="item.to"
+          exact-active-class="bg-[#ECF7F1] text-[#0A8F5C] font-semibold dark:bg-[#1A2D26] dark:text-[#52B667]"
+          class="flex items-center justify-between rounded-xl px-3 py-2.5 text-[#4B6359] transition hover:bg-[#F6FAF8] hover:text-[#10221B] dark:text-[#98B3A7] dark:hover:bg-[#172821]"
+        >
+          <span class="flex items-center gap-2.5">
+            <component :is="item.icon" class="h-4 w-4" />
+            <span>{{ item.label }}</span>
+          </span>
+          <span
+            v-if="item.badge !== undefined && item.badge > 0"
+            class="rounded-full bg-[#0A8F5C] px-2 py-0.5 text-[11px] font-bold text-white"
+          >
+            {{ item.badge }}
+          </span>
+        </RouterLink>
+
+        <div class="pt-4 mt-4 border-t border-[#E2EDE7] dark:border-[#1E332B]">
+          <RouterLink
+            to="/studio/editor"
+            class="myflo-btn-primary w-full"
+          >
+            <PlusCircle class="h-4 w-4" />
+            New Article
+          </RouterLink>
+        </div>
+      </nav>
+
+      <div class="border-t border-[#E2EDE7] p-3 space-y-2 text-xs dark:border-[#1E332B]">
+        <div class="flex items-center justify-between px-2">
+          <div class="truncate">
+            <div class="font-semibold text-[#10221B] dark:text-[#EDF5F0] truncate">{{ auth.user?.full_name }}</div>
+            <div class="text-[11px] uppercase text-[#0A8F5C] font-bold">{{ auth.user?.role }}</div>
+          </div>
+          <button
+            type="button"
+            @click="ui.toggleDark()"
+            class="rounded-lg p-1.5 text-[#4B6359] hover:bg-[#ECF7F1] dark:text-[#98B3A7]"
+          >
+            <Sun v-if="ui.dark" class="h-4 w-4" />
+            <Moon v-else class="h-4 w-4" />
+          </button>
+        </div>
+        <div class="flex gap-2">
+          <RouterLink to="/" class="myflo-btn-secondary flex-1 !py-1.5 !text-xs">
+            <ExternalLink class="h-3.5 w-3.5" />
+            Public Site
+          </RouterLink>
+          <button type="button" @click="handleLogout" class="myflo-btn-secondary !px-2.5 !py-1.5 !text-xs text-red-600">
+            <LogOut class="h-3.5 w-3.5" />
+          </button>
+        </div>
+      </div>
+    </aside>
+
+    <div class="flex-1 min-w-0 p-6 lg:p-8">
+      <RouterView @refresh-counts="loadTriageCount" />
+    </div>
+  </div>
+</template>
+
+<script setup>
+// Gene - Dec 12, 2026: Studio navigation items and triage badge loading
+import { computed, onMounted, ref } from 'vue'
+import { useRouter } from 'vue-router'
+import {
+  BarChart3,
+  ExternalLink,
+  FileText,
+  FolderTree,
+  Inbox,
+  LogOut,
+  Moon,
+  PlusCircle,
+  Settings,
+  Sun,
+  UploadCloud
+} from 'lucide-vue-next'
+import { apiRequest } from '@/services/api'
+import { useAuthStore } from '@/stores/auth'
+import { useUiStore } from '@/stores/ui'
+
+const auth = useAuthStore()
+const ui = useUiStore()
+const router = useRouter()
+const triageCount = ref(0)
+
+const navItems = computed(() => {
+  const base = [
+    { to: '/studio', label: 'Dashboard', icon: BarChart3 },
+    { to: '/studio/import', label: 'Upload & Scan', icon: UploadCloud },
+    { to: '/studio/triage', label: 'Import Triage', icon: Inbox, badge: triageCount.value },
+    { to: '/studio/articles', label: 'All Articles', icon: FileText },
+    { to: '/studio/categories', label: 'Categories', icon: FolderTree }
+  ]
+  if (auth.isAdmin) {
+    base.push({ to: '/studio/settings', label: 'Settings & Backup', icon: Settings })
+  }
+  return base
+})
+
+async function loadTriageCount() {
+  try {
+    const res = await apiRequest('/api/v1/studio/analytics')
+    triageCount.value = res.status_counts?.triage || 0
+  } catch {
+    triageCount.value = 0
+  }
+}
+
+async function handleLogout() {
+  await auth.logout()
+  router.push('/')
+}
+
+onMounted(loadTriageCount)
+</script>

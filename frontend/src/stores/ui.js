@@ -1,0 +1,31 @@
+// Gene - Dec 12, 2026: Pinia store for UI theme, notifications, and sidebar toggles
+import { defineStore } from 'pinia'
+import { ref } from 'vue'
+
+export const useUiStore = defineStore('ui', () => {
+  const dark = ref(localStorage.getItem('myflo_help_theme') === 'dark')
+  const toasts = ref([])
+  const mobileSidebarOpen = ref(false)
+
+  function applyTheme() {
+    document.documentElement.classList.toggle('dark', dark.value)
+  }
+
+  function toggleDark() {
+    dark.value = !dark.value
+    localStorage.setItem('myflo_help_theme', dark.value ? 'dark' : 'light')
+    applyTheme()
+  }
+
+  function notify(message, type = 'success', timeoutMs = 3800) {
+    const id = Date.now() + Math.random()
+    toasts.value.push({ id, message, type })
+    setTimeout(() => {
+      toasts.value = toasts.value.filter((t) => t.id !== id)
+    }, timeoutMs)
+  }
+
+  applyTheme()
+
+  return { dark, toasts, mobileSidebarOpen, toggleDark, notify }
+})

@@ -1,0 +1,322 @@
+# Gene - Dec 12, 2026: SQLite WAL + FTS5 database connection, schema, and search index sync
+from contextlib import contextmanager
+from datetime import datetime, timezone
+import json
+import sqlite3
+import threading
+from typing import Iterator
+from .config import get_settings
+from .markdown_utils import (
+    extract_headings_text,
+    render_markdown_to_html_and_toc,
+    toc_to_json,
+)
+
+
+def utc_now_iso() -> str:
+    """Return current UTC ISO-8601 timestamp string."""
+    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+_db_init_lock = threading.Lock()
+
+
+def ensure_database_ready() -> None:
+    """Lazily initialize schema and seed data if the SQLite database file does not yet exist."""
+    settings = get_settings()
+    settings.ensure_directories()
+    if settings.db_path.exists():
+        return
+    with _db_init_lock:
+        if settings.db_path.exists():
+            return
+        # Gene - Dec 14, 2026: Lazy import avoids circular dependency with init_db during cold starts
+        from .init_db import initialize_database
+
+        initialize_database(seed_welcome=True)
+
+
+def open_connection(db_path=None) -> sqlite3.Connection:
+    """Open a configured SQLite connection with WAL mode and foreign keys enabled."""
+    settings = get_settings()
+    path = db_path or settings.db_path
+    conn = sqlite3.connect(str(path), check_same_thread=False, timeout=15.0)
+    conn.row_factory = sqlite3.Row
+    try:
+        conn.execute("PRAGMA journal_mode=WAL")
+    except sqlite3.OperationalError:
+        # Gene - Dec 14, 2026: Fallback cleanly if ephemeral/container filesystem disallows WAL
+        pass
+    conn.execute("PRAGMA foreign_keys=ON")
+    conn.execute("PRAGMA synchronous=NORMAL")
+    conn.execute("PRAGMA busy_timeout=5000")
+    return conn
+
+
+@contextmanager
+def db_session(db_path=None) -> Iterator[sqlite3.Connection]:
+    """Context manager yielding a SQLite connection that commits on success or rolls back."""
+    conn = open_connection(db_path)
+    try:
+        yield conn
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
+
+
+def get_db() -> Iterator[sqlite3.Connection]:
+    """FastAPI dependency providing a per-request SQLite connection."""
+    ensure_database_ready()
+    conn = open_connection()
+    try:
+        yield conn
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
+
+
+SCHEMA_SQL = """
+-- Gene - Dec 12, 2026: Core schema for myFLO Help Center (SQLite WAL + FTS5)
+CREATE TABLE IF NOT EXISTS users (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    email TEXT NOT NULL UNIQUE,
+    full_name TEXT NOT NULL,
+    password_hash TEXT NOT NULL,
+    role TEXT NOT NULL DEFAULT 'editor' CHECK(role IN ('admin','editor','developer','support')),
+    is_active INTEGER NOT NULL DEFAULT 1,
+    created_at TEXT NOT NULL,
+    last_login_at TEXT
+);
+
+CREATE TABLE IF NOT EXISTS categories (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    parent_id INTEGER REFERENCES categories(id) ON DELETE SET NULL,
+    name TEXT NOT NULL,
+    slug TEXT NOT NULL UNIQUE,
+    icon TEXT NOT NULL DEFAULT 'BookOpen',
+    description TEXT NOT NULL DEFAULT '',
+    sort_order INTEGER NOT NULL DEFAULT 0,
+    default_audience TEXT NOT NULL DEFAULT 'public' CHECK(default_audience IN ('public','internal','developer')),
+    created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS articles (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    slug TEXT NOT NULL UNIQUE,
+    title TEXT NOT NULL,
+    summary TEXT NOT NULL DEFAULT '',
+    category_id INTEGER REFERENCES categories(id) ON DELETE SET NULL,
+    audience TEXT NOT NULL DEFAULT 'public' CHECK(audience IN ('public','internal','developer')),
+    doc_type TEXT NOT NULL DEFAULT 'user_guide' CHECK(doc_type IN ('user_guide','release_note','how_to','dev_doc','internal_sop')),
+    status TEXT NOT NULL DEFAULT 'draft' CHECK(status IN ('triage','draft','in_review','published','archived')),
+    superseded_by_id INTEGER REFERENCES articles(id) ON DELETE SET NULL,
+    companion_article_id INTEGER REFERENCES articles(id) ON DELETE SET NULL,
+    content_md TEXT NOT NULL DEFAULT '',
+    content_html TEXT NOT NULL DEFAULT '',
+    toc_json TEXT NOT NULL DEFAULT '[]',
+    tags_json TEXT NOT NULL DEFAULT '[]',
+    version_label TEXT NOT NULL DEFAULT '1.0',
+    source_year INTEGER,
+    source_path TEXT NOT NULL DEFAULT '',
+    author_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    updated_by_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    published_at TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    view_count INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE INDEX IF NOT EXISTS idx_articles_status_audience ON articles(status, audience);
+CREATE INDEX IF NOT EXISTS idx_articles_category ON articles(category_id);
+CREATE INDEX IF NOT EXISTS idx_articles_updated ON articles(updated_at DESC);
+
+CREATE TABLE IF NOT EXISTS article_revisions (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    article_id INTEGER NOT NULL REFERENCES articles(id) ON DELETE CASCADE,
+    revision_number INTEGER NOT NULL,
+    title TEXT NOT NULL,
+    content_md TEXT NOT NULL,
+    change_note TEXT NOT NULL DEFAULT '',
+    change_source TEXT NOT NULL DEFAULT 'manual' CHECK(change_source IN ('import','manual','ai_standardize','rollback')),
+    created_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    created_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_revisions_article ON article_revisions(article_id, revision_number DESC);
+
+CREATE TABLE IF NOT EXISTS article_screen_keys (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    article_id INTEGER NOT NULL REFERENCES articles(id) ON DELETE CASCADE,
+    screen_key TEXT NOT NULL,
+    legacy_doc_id TEXT NOT NULL DEFAULT '',
+    is_primary INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE INDEX IF NOT EXISTS idx_screen_keys_key ON article_screen_keys(screen_key);
+CREATE INDEX IF NOT EXISTS idx_screen_keys_legacy ON article_screen_keys(legacy_doc_id);
+CREATE INDEX IF NOT EXISTS idx_screen_keys_article ON article_screen_keys(article_id);
+
+CREATE TABLE IF NOT EXISTS media_assets (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    sha256 TEXT NOT NULL UNIQUE,
+    filename TEXT NOT NULL,
+    mime_type TEXT NOT NULL,
+    width INTEGER NOT NULL DEFAULT 0,
+    height INTEGER NOT NULL DEFAULT 0,
+    size_bytes INTEGER NOT NULL DEFAULT 0,
+    storage_path TEXT NOT NULL,
+    alt_text TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS import_batches (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL,
+    source_type TEXT NOT NULL DEFAULT 'upload',
+    total_files INTEGER NOT NULL DEFAULT 0,
+    processed_files INTEGER NOT NULL DEFAULT 0,
+    failed_files INTEGER NOT NULL DEFAULT 0,
+    created_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS import_items (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    batch_id INTEGER NOT NULL REFERENCES import_batches(id) ON DELETE CASCADE,
+    original_filename TEXT NOT NULL,
+    relative_path TEXT NOT NULL DEFAULT '',
+    source_year INTEGER,
+    is_sent_copy INTEGER NOT NULL DEFAULT 0,
+    suggested_audience TEXT NOT NULL DEFAULT 'public',
+    suggested_category_slug TEXT NOT NULL DEFAULT '',
+    suggested_doc_type TEXT NOT NULL DEFAULT 'user_guide',
+    cluster_key TEXT NOT NULL DEFAULT '',
+    similarity_score REAL NOT NULL DEFAULT 0.0,
+    similar_article_id INTEGER REFERENCES articles(id) ON DELETE SET NULL,
+    status TEXT NOT NULL DEFAULT 'imported' CHECK(status IN ('imported','failed','triaged')),
+    error_message TEXT NOT NULL DEFAULT '',
+    article_id INTEGER REFERENCES articles(id) ON DELETE CASCADE,
+    image_count INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_import_items_batch ON import_items(batch_id);
+CREATE INDEX IF NOT EXISTS idx_import_items_cluster ON import_items(cluster_key);
+CREATE INDEX IF NOT EXISTS idx_import_items_article ON import_items(article_id);
+
+CREATE TABLE IF NOT EXISTS article_feedback (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    article_id INTEGER NOT NULL REFERENCES articles(id) ON DELETE CASCADE,
+    rating INTEGER NOT NULL CHECK(rating BETWEEN 1 AND 5),
+    helpful INTEGER NOT NULL DEFAULT 1,
+    comment TEXT NOT NULL DEFAULT '',
+    screen_key TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_feedback_article ON article_feedback(article_id);
+
+CREATE TABLE IF NOT EXISTS search_logs (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    query TEXT NOT NULL,
+    result_count INTEGER NOT NULL DEFAULT 0,
+    audience_scope TEXT NOT NULL DEFAULT 'public',
+    created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS app_settings (
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL DEFAULT '',
+    updated_at TEXT NOT NULL
+);
+
+CREATE VIRTUAL TABLE IF NOT EXISTS articles_fts USING fts5(
+    article_id UNINDEXED,
+    title,
+    headings,
+    summary,
+    tags,
+    screen_keys,
+    body,
+    tokenize='porter unicode61'
+);
+"""
+
+
+def init_schema(conn: sqlite3.Connection) -> None:
+    """Create all tables, indexes, and FTS5 virtual table if missing."""
+    conn.executescript(SCHEMA_SQL)
+
+
+def sync_article_fts(conn: sqlite3.Connection, article_id: int) -> None:
+    """Refresh FTS5 search entry for an article from its current content, tags, and screen keys."""
+    row = conn.execute(
+        """
+        SELECT id, title, summary, content_md, toc_json, tags_json
+        FROM articles WHERE id = ?
+        """,
+        (article_id,),
+    ).fetchone()
+
+    conn.execute("DELETE FROM articles_fts WHERE article_id = ?", (str(article_id),))
+    if not row:
+        return
+
+    try:
+        toc = json.loads(row["toc_json"] or "[]")
+    except json.JSONDecodeError:
+        toc = []
+    try:
+        tags = json.loads(row["tags_json"] or "[]")
+    except json.JSONDecodeError:
+        tags = []
+
+    _, computed_toc, plain_body = render_markdown_to_html_and_toc(row["content_md"] or "")
+    headings = extract_headings_text(toc or computed_toc)
+
+    sk_rows = conn.execute(
+        "SELECT screen_key, legacy_doc_id FROM article_screen_keys WHERE article_id = ?",
+        (article_id,),
+    ).fetchall()
+    screen_keys_text = " ".join(
+        filter(None, [*(r["screen_key"] for r in sk_rows), *(r["legacy_doc_id"] for r in sk_rows)])
+    )
+    tags_text = " ".join(str(t) for t in tags)
+
+    conn.execute(
+        """
+        INSERT INTO articles_fts (article_id, title, headings, summary, tags, screen_keys, body)
+        VALUES (?, ?, ?, ?, ?, ?, ?)
+        """,
+        (
+            str(article_id),
+            row["title"] or "",
+            headings,
+            row["summary"] or "",
+            tags_text,
+            screen_keys_text,
+            plain_body,
+        ),
+    )
+
+
+def save_article_content_and_sync(
+    conn: sqlite3.Connection,
+    article_id: int,
+    content_md: str,
+) -> tuple[str, list[dict]]:
+    """Render Markdown to HTML & TOC, persist on article row, and sync FTS5."""
+    html, toc, _ = render_markdown_to_html_and_toc(content_md)
+    toc_str = toc_to_json(toc)
+    conn.execute(
+        "UPDATE articles SET content_md = ?, content_html = ?, toc_json = ? WHERE id = ?",
+        (content_md, html, toc_str, article_id),
+    )
+    sync_article_fts(conn, article_id)
+    return html, toc
