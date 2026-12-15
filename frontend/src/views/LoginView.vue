@@ -12,12 +12,13 @@
 
       <form @submit.prevent="submit" class="space-y-4">
         <div>
-          <label class="block text-xs font-semibold mb-1">Email</label>
+          <label class="block text-xs font-semibold mb-1">Username or Email</label>
+          <!-- Gene - Dec 15, 2026: Allow both plain usernames and email addresses on login -->
           <input
             v-model="email"
-            type="email"
+            type="text"
             required
-            placeholder="you@yourdomain.com"
+            placeholder="Username or email"
             class="w-full rounded-xl border border-[#DCEAE2] bg-[#F6FAF8] px-3.5 py-2.5 text-sm focus:border-[#0A8F5C] focus:outline-none dark:border-[#1E332B] dark:bg-[#0B1411]"
           />
         </div>

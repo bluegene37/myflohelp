@@ -67,7 +67,8 @@
           <h2 class="text-base font-bold">Staff Accounts (RBAC)</h2>
           <form @submit.prevent="createUser" class="grid grid-cols-2 gap-2">
             <input v-model="newUser.full_name" required type="text" placeholder="Full Name" class="rounded-lg border border-[#DCEAE2] bg-[#F6FAF8] px-2.5 py-2 dark:border-[#1E332B] dark:bg-[#0B1411]" />
-            <input v-model="newUser.email" required type="email" placeholder="Email" class="rounded-lg border border-[#DCEAE2] bg-[#F6FAF8] px-2.5 py-2 dark:border-[#1E332B] dark:bg-[#0B1411]" />
+            <!-- Gene - Dec 15, 2026: Allow usernames or email addresses when creating staff accounts -->
+            <input v-model="newUser.email" required type="text" placeholder="Username or Email" class="rounded-lg border border-[#DCEAE2] bg-[#F6FAF8] px-2.5 py-2 dark:border-[#1E332B] dark:bg-[#0B1411]" />
             <input v-model="newUser.password" required minlength="6" type="password" placeholder="Temp Password" class="rounded-lg border border-[#DCEAE2] bg-[#F6FAF8] px-2.5 py-2 dark:border-[#1E332B] dark:bg-[#0B1411]" />
             <div class="flex gap-1.5">
               <select v-model="newUser.role" class="flex-1 rounded-lg border border-[#DCEAE2] bg-[#F6FAF8] px-2 py-2 dark:border-[#1E332B] dark:bg-[#0B1411]">
