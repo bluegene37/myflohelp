@@ -1,6 +1,8 @@
 # Gene - Dec 12, 2026: Hot online SQLite WAL backup + media ZIP utility
 param(
-    [string]$OutputDir = ""
+    [string]$OutputDir = "",
+    # Gene - Dec 15, 2026: Automatically prune backup archives older than RetentionDays
+    [int]$RetentionDays = 14
 )
 
 $ErrorActionPreference = "Stop"
@@ -49,3 +51,13 @@ print('Backup created:', zip_path)
 "@
 
 & $VenvPy -c $PyScript
+
+if ($RetentionDays -gt 0) {
+    $Cutoff = (Get-Date).AddDays(-$RetentionDays)
+    Get-ChildItem -Path $OutputDir -Filter "myflo-help-backup-*.zip" -File |
+        Where-Object { $_.LastWriteTime -lt $Cutoff } |
+        ForEach-Object {
+            Remove-Item $_.FullName -Force
+            Write-Host "Pruned old backup: $($_.Name)"
+        }
+}

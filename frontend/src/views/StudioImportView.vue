@@ -60,7 +60,13 @@
           v-if="!runtime.capabilities.folder_scan"
           class="rounded-xl border border-amber-300 bg-amber-50 p-3 text-xs text-amber-900 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-200"
         >
-          Server folder scanning is disabled in Vercel serverless staging because cloud functions cannot browse local workstation drives. Use file or <code>.zip</code> upload instead.
+          <!-- Gene - Dec 15, 2026: Explain disabled server folder scanning in production as well as serverless -->
+          <template v-if="runtime.isServerless">
+            Server folder scanning is disabled in Vercel serverless staging because cloud functions cannot browse local workstation drives. Use file or <code>.zip</code> upload instead.
+          </template>
+          <template v-else>
+            Server folder scanning is disabled in production for security. Use file or <code>.zip</code> upload instead.
+          </template>
         </div>
 
         <div class="space-y-3">

@@ -23,9 +23,15 @@ if ($Nssm) {
     Write-Host "Service '$ServiceName' started." -ForegroundColor Green
 } else {
     Write-Host "NSSM not found; registering auto-start Windows Scheduled Task '$ServiceName'..."
+    # Gene - Dec 15, 2026: Stop existing task if active and configure unlimited runtime (PT0S) with high restart resilience
+    $existingTask = Get-ScheduledTask -TaskName $ServiceName -ErrorAction SilentlyContinue
+    if ($existingTask -and $existingTask.State -eq "Running") {
+        Stop-ScheduledTask -TaskName $ServiceName -ErrorAction SilentlyContinue
+        Start-Sleep -Seconds 2
+    }
     $Action = New-ScheduledTaskAction -Execute $UvicornExe -Argument "app.main:app --host 127.0.0.1 --port $Port" -WorkingDirectory $BackendDir
     $Trigger = New-ScheduledTaskTrigger -AtStartup
-    $Settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -RestartCount 3 -RestartInterval (New-TimeSpan -Minutes 1)
+    $Settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable -ExecutionTimeLimit (New-TimeSpan -Seconds 0) -RestartCount 999 -RestartInterval (New-TimeSpan -Minutes 1)
     Register-ScheduledTask -TaskName $ServiceName -Action $Action -Trigger $Trigger -Settings $Settings -User "SYSTEM" -RunLevel Highest -Force | Out-Null
     Start-ScheduledTask -TaskName $ServiceName
     Write-Host "Scheduled Task '$ServiceName' registered and started." -ForegroundColor Green

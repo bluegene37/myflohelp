@@ -11,12 +11,15 @@ from ..auth import (
 )
 from ..database import get_db, utc_now_iso
 from ..models.schemas import LoginRequest, UserCreateRequest, UserUpdateRequest
+from ..rate_limit import login_limiter
 
 router = APIRouter(prefix="/api/v1", tags=["auth"])
 
 
 @router.post("/auth/login")
 def login(body: LoginRequest, request: Request, response: Response, conn=Depends(get_db)):
+    # Gene - Dec 15, 2026: Rate-limit login attempts per client IP
+    login_limiter.check(request)
     email = body.email.lower().strip()
     row = conn.execute("SELECT * FROM users WHERE email = ?", (email,)).fetchone()
     if not row or not row["is_active"] or not verify_password(body.password, row["password_hash"]):
@@ -83,6 +86,11 @@ def update_user(user_id: int, body: UserUpdateRequest, current_user=Depends(requ
     existing = conn.execute("SELECT * FROM users WHERE id = ?", (user_id,)).fetchone()
     if not existing:
         raise HTTPException(status_code=404, detail="User not found")
+
+    # Gene - Dec 15, 2026: Prevent active admin from accidentally locking out or demoting themselves
+    if user_id == current_user["id"]:
+        if body.is_active is False or (body.role is not None and body.role != "admin"):
+            raise HTTPException(status_code=400, detail="Cannot deactivate or demote your own active admin account")
 
     full_name = body.full_name.strip() if body.full_name is not None else existing["full_name"]
     role = body.role if body.role is not None else existing["role"]

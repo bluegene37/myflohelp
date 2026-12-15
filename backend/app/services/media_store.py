@@ -74,7 +74,6 @@ def save_image_bytes(
             (".jpeg", "image/jpeg"),
             (".gif", "image/gif"),
             (".webp", "image/webp"),
-            (".svg", "image/svg+xml"),
         ):
             if low_name.endswith(candidate):
                 ext = candidate.lstrip(".")

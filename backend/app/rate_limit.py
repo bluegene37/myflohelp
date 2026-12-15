@@ -1,0 +1,77 @@
+# Gene - Dec 15, 2026: Thread-safe sliding-window in-memory rate limiter for sensitive endpoints
+from collections import defaultdict, deque
+import math
+import threading
+import time
+from fastapi import HTTPException, Request, status
+
+
+def get_client_ip(request: Request) -> str:
+    """Resolve client IP from X-Forwarded-For (behind IIS/HAProxy) or direct socket."""
+    xff = (request.headers.get("x-forwarded-for") or "").strip()
+    if xff:
+        first_ip = xff.split(",")[0].strip()
+        if first_ip:
+            return first_ip
+    xri = (request.headers.get("x-real-ip") or "").strip()
+    if xri:
+        return xri
+    return request.client.host if request.client and request.client.host else "unknown"
+
+
+class RateLimiter:
+    """Thread-safe sliding-window rate limiter keyed by client IP."""
+
+    def __init__(self, max_requests: int, window_seconds: int, name: str = "endpoint") -> None:
+        self.max_requests = max_requests
+        self.window_seconds = window_seconds
+        self.name = name
+        self._lock = threading.Lock()
+        self._hits: dict[str, deque[float]] = defaultdict(deque)
+        self._checks = 0
+
+    def check(self, request: Request) -> None:
+        """Record a request hit and raise HTTP 429 if the window quota is exceeded."""
+        ip = get_client_ip(request)
+        now = time.monotonic()
+        cutoff = now - self.window_seconds
+
+        with self._lock:
+            self._checks += 1
+            if self._checks % 256 == 0:
+                self._prune_locked(cutoff)
+
+            q = self._hits[ip]
+            while q and q[0] <= cutoff:
+                q.popleft()
+
+            if len(q) >= self.max_requests:
+                retry_after = max(1, math.ceil(q[0] + self.window_seconds - now))
+                raise HTTPException(
+                    status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                    detail="Too many requests. Please wait a moment and try again.",
+                    headers={"Retry-After": str(retry_after)},
+                )
+            q.append(now)
+
+    def _prune_locked(self, cutoff: float) -> None:
+        stale = [key for key, q in self._hits.items() if not q or q[-1] <= cutoff]
+        for key in stale:
+            del self._hits[key]
+
+    def reset(self) -> None:
+        """Clear all recorded hits (used by automated tests)."""
+        with self._lock:
+            self._hits.clear()
+
+
+# Gene - Dec 15, 2026: Endpoint-specific rate limiters for auth, public AI, and feedback
+login_limiter = RateLimiter(max_requests=15, window_seconds=300, name="login")
+ai_ask_limiter = RateLimiter(max_requests=15, window_seconds=60, name="ai_ask")
+feedback_limiter = RateLimiter(max_requests=20, window_seconds=300, name="feedback")
+
+
+def reset_all_rate_limiters() -> None:
+    """Reset all rate limiter buckets (used in test fixtures)."""
+    for limiter in (login_limiter, ai_ask_limiter, feedback_limiter):
+        limiter.reset()

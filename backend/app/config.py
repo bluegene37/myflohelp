@@ -39,6 +39,8 @@ class Settings(BaseSettings):
     myflo_staging_banner: str = ""
     myflo_staging_banner_text: str = ""
     myflo_seed_demo_data: str = ""
+    # Gene - Dec 15, 2026: Optional restricted folder root for production server scans
+    myflo_import_scan_root: str = ""
 
     model_config = SettingsConfigDict(
         env_file=str(BASE_DIR / ".env"),
@@ -101,6 +103,20 @@ class Settings(BaseSettings):
         if raw in ("0", "false", "no", "off"):
             return False
         return self.is_vercel
+
+    @property
+    def is_production(self) -> bool:
+        """Return True when running in production mode."""
+        return self.resolved_app_env == "production"
+
+    @property
+    def folder_scan_enabled(self) -> bool:
+        """Disable arbitrary server folder scanning in serverless or unconfigured production."""
+        if self.is_vercel:
+            return False
+        if self.is_production:
+            return bool(self.myflo_import_scan_root.strip())
+        return True
 
     @property
     def git_branch(self) -> str:

@@ -18,16 +18,27 @@ EDGE_CANDIDATES = [
 ]
 
 
+def find_browser_executables() -> list[str]:
+    """Return all available Edge/Chrome executables in priority order."""
+    # Gene - Dec 15, 2026: Allow fallback across installed browsers if one fails in Session 0
+    found: list[str] = []
+    seen: set[str] = set()
+    for p in EDGE_CANDIDATES:
+        if os.path.exists(p) and p.lower() not in seen:
+            found.append(p)
+            seen.add(p.lower())
+    for cmd in ("msedge", "google-chrome", "chromium", "chromium-browser"):
+        w = shutil.which(cmd)
+        if w and w.lower() not in seen:
+            found.append(w)
+            seen.add(w.lower())
+    return found
+
+
 def find_browser_executable() -> str | None:
     """Locate Microsoft Edge or Google Chrome executable cleanly across Windows/Linux."""
-    for p in EDGE_CANDIDATES:
-        if os.path.exists(p):
-            return p
-    for cmd in ("msedge", "google-chrome", "chromium", "chromium-browser"):
-        found = shutil.which(cmd)
-        if found:
-            return found
-    return None
+    browsers = find_browser_executables()
+    return browsers[0] if browsers else None
 
 
 def _file_to_data_uri(path: Path, mime_hint: str = "image/png") -> str:
@@ -247,49 +258,79 @@ def build_branded_print_html(article: dict[str, Any], autoprint: bool = False) -
 
 def export_article_to_pdf_bytes(article: dict[str, Any]) -> bytes:
     """Render an article to branded PDF bytes using headless Microsoft Edge/Chrome."""
-    browser = find_browser_executable()
-    if not browser:
+    browsers = find_browser_executables()
+    if not browsers:
         raise RuntimeError(
             "No Chromium/Microsoft Edge executable found on this server for PDF export."
         )
 
+    settings = get_settings()
     html_str = build_branded_print_html(article)
+    # Gene - Dec 15, 2026: Use writable app data temp dir and isolated profile env so headless browsers work under SYSTEM Session 0
+    base_tmp: str | None = None
+    if not settings.is_vercel:
+        candidate_tmp = settings.data_dir / "_pdf_tmp"
+        try:
+            candidate_tmp.mkdir(parents=True, exist_ok=True)
+            base_tmp = str(candidate_tmp)
+        except OSError:
+            base_tmp = None
+
     # Gene - Dec 14, 2026: Ignore cleanup errors from Windows Edge CrashpadMetrics locks
-    with tempfile.TemporaryDirectory(prefix="myflo_pdf_", ignore_cleanup_errors=True) as tmp_dir:
+    with tempfile.TemporaryDirectory(dir=base_tmp, prefix="myflo_pdf_", ignore_cleanup_errors=True) as tmp_dir:
         tmp_path = Path(tmp_dir)
         html_file = tmp_path / "article.html"
         pdf_file = tmp_path / "article.pdf"
         user_data = tmp_path / "profile"
+        local_app_data = tmp_path / "localappdata"
+        user_data.mkdir(parents=True, exist_ok=True)
+        local_app_data.mkdir(parents=True, exist_ok=True)
         html_file.write_text(html_str, encoding="utf-8")
 
-        file_url = html_file.resolve().as_uri()
-        flags_variants = [
-            [
-                browser,
-                "--headless=new",
-                "--disable-gpu",
-                "--no-sandbox",
-                "--no-pdf-header-footer",
-                f"--user-data-dir={user_data}",
-                f"--print-to-pdf={pdf_file}",
-                file_url,
-            ],
-            [
-                browser,
-                "--headless",
-                "--disable-gpu",
-                "--no-pdf-header-footer",
-                f"--user-data-dir={user_data}",
-                f"--print-to-pdf={pdf_file}",
-                file_url,
-            ],
-        ]
+        env = os.environ.copy()
+        env["HOME"] = str(tmp_path)
+        env["USERPROFILE"] = str(tmp_path)
+        env["LOCALAPPDATA"] = str(local_app_data)
+        env["APPDATA"] = str(local_app_data)
+        env["TEMP"] = str(tmp_path)
+        env["TMP"] = str(tmp_path)
 
+        file_url = html_file.resolve().as_uri()
         last_err = ""
-        for cmd in flags_variants:
-            proc = subprocess.run(cmd, capture_output=True, text=True, timeout=45)
-            if pdf_file.exists() and pdf_file.stat().st_size > 100:
-                return pdf_file.read_bytes()
-            last_err = (proc.stderr or proc.stdout or f"exit={proc.returncode}")[:400]
+        for browser in browsers:
+            flags_variants = [
+                [
+                    browser,
+                    "--headless=new",
+                    "--disable-gpu",
+                    "--no-sandbox",
+                    "--disable-crash-reporter",
+                    "--no-first-run",
+                    "--disable-extensions",
+                    "--no-pdf-header-footer",
+                    f"--user-data-dir={user_data}",
+                    f"--print-to-pdf={pdf_file}",
+                    file_url,
+                ],
+                [
+                    browser,
+                    "--headless",
+                    "--disable-gpu",
+                    "--no-sandbox",
+                    "--disable-crash-reporter",
+                    "--no-first-run",
+                    "--disable-extensions",
+                    "--no-pdf-header-footer",
+                    f"--user-data-dir={user_data}",
+                    f"--print-to-pdf={pdf_file}",
+                    file_url,
+                ],
+            ]
+
+            for cmd in flags_variants:
+                proc = subprocess.run(cmd, capture_output=True, text=True, env=env, timeout=45)
+                if pdf_file.exists() and pdf_file.stat().st_size > 100:
+                    return pdf_file.read_bytes()
+                last_err = (proc.stderr or proc.stdout or f"exit={proc.returncode}")[:400]
 
         raise RuntimeError(f"Headless PDF generation failed: {last_err}")

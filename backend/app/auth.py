@@ -156,6 +156,16 @@ def allowed_audiences_for_user(user: dict[str, Any] | None) -> list[str]:
     return ["public"]
 
 
+def ensure_can_access_audience(user: dict[str, Any], audience: str) -> None:
+    """Enforce audience RBAC on staff mutations and non-public reads."""
+    # Gene - Dec 15, 2026: Prevent lower-privileged staff roles (e.g. support) from editing/viewing restricted audiences
+    if audience not in allowed_audiences_for_user(user):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Insufficient permissions for this document audience",
+        )
+
+
 def can_view_article(user: dict[str, Any] | None, article_row: Any) -> bool:
     """Enforce strict audience and workflow status visibility rules."""
     audience = article_row["audience"]

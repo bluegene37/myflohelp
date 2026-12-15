@@ -86,8 +86,9 @@ def search_articles(
                    a.updated_at, a.toc_json, a.tags_json,
                    c.name AS category_name, c.slug AS category_slug,
                    snippet(articles_fts, 6, '<mark>', '</mark>', ' ... ', 28) AS body_snippet,
-                   snippet(articles_fts, 0, '<mark>', '</mark>', '', 16) AS title_highlight,
-                   bm25(articles_fts, 10.0, 5.0, 4.0, 6.0, 6.0, 1.0) AS rank_score
+                   -- Gene - Dec 15, 2026: Match primary query column indices and 7 bm25 weights (article_id is col 0)
+                   snippet(articles_fts, 1, '<mark>', '</mark>', '', 16) AS title_highlight,
+                   bm25(articles_fts, 0.0, 10.0, 5.0, 4.0, 6.0, 6.0, 1.0) AS rank_score
             FROM articles_fts
             JOIN articles a ON a.id = CAST(articles_fts.article_id AS INTEGER)
             LEFT JOIN categories c ON c.id = a.category_id

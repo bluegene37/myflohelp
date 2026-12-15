@@ -3,7 +3,7 @@ import os
 from pathlib import Path
 from typing import Any
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile
-from ..auth import require_roles, require_staff
+from ..auth import allowed_audiences_for_user, ensure_can_access_audience, require_roles, require_staff
 from ..config import get_settings
 from ..database import get_db, sync_article_fts, utc_now_iso
 from ..models.schemas import ScanFolderRequest, TriageBulkActionRequest
@@ -46,13 +46,25 @@ def scan_local_folder(
     user=Depends(require_roles("admin", "editor")),
     conn=Depends(get_db),
 ):
-    if get_settings().is_vercel:
+    settings = get_settings()
+    if settings.is_vercel:
         # Gene - Dec 14, 2026: Serverless deployment has no access to local host folders
         raise HTTPException(
             status_code=400,
             detail="Local server folder scanning is unavailable in serverless staging. Upload individual files or a .zip archive instead.",
         )
+    # Gene - Dec 15, 2026: Disable arbitrary server filesystem scanning in production unless allowlisted root is configured
+    if not settings.folder_scan_enabled:
+        raise HTTPException(
+            status_code=403,
+            detail="Local server folder scanning is disabled in production. Upload individual files or a .zip archive instead.",
+        )
     root = Path(body.folder_path).expanduser().resolve()
+    scan_root = settings.myflo_import_scan_root.strip()
+    if scan_root:
+        allowed_root = Path(scan_root).expanduser().resolve()
+        if root != allowed_root and allowed_root not in root.parents:
+            raise HTTPException(status_code=403, detail="Folder path is outside the allowed import directory")
     if not root.exists() or not root.is_dir():
         raise HTTPException(status_code=400, detail="Folder path does not exist or is not a directory")
 
@@ -112,8 +124,14 @@ def list_triage_items(
     user=Depends(require_staff),
     conn=Depends(get_db),
 ):
-    where = ["a.status = 'triage'"]
-    params: list[Any] = []
+    allowed = allowed_audiences_for_user(user)
+    if audience and audience not in allowed:
+        return {"items": [], "total": 0, "page": page, "limit": limit}
+    aud_placeholders = ",".join("?" for _ in allowed)
+
+    # Gene - Dec 15, 2026: Scope triage queue strictly to the caller's permitted audiences
+    where = ["a.status = 'triage'", f"a.audience IN ({aud_placeholders})"]
+    params: list[Any] = [*allowed]
 
     if year:
         where.append("COALESCE(ii.source_year, a.source_year) = ?")
@@ -167,13 +185,14 @@ def list_triage_items(
 
     # Include cluster sizes so UI can show "3 variants in cluster" badge
     cluster_counts_rows = conn.execute(
-        """
+        f"""
         SELECT ii.cluster_key, COUNT(*) AS cnt
         FROM import_items ii
         JOIN articles a ON a.id = ii.article_id
-        WHERE a.status = 'triage' AND ii.cluster_key != ''
+        WHERE a.status = 'triage' AND a.audience IN ({aud_placeholders}) AND ii.cluster_key != ''
         GROUP BY ii.cluster_key
-        """
+        """,
+        (*allowed,),
     ).fetchall()
     cluster_counts = {r["cluster_key"]: r["cnt"] for r in cluster_counts_rows}
 
@@ -191,7 +210,17 @@ def triage_bulk_action(body: TriageBulkActionRequest, user=Depends(require_staff
     now = utc_now_iso()
     placeholders = ",".join("?" for _ in body.article_ids)
 
+    # Gene - Dec 15, 2026: Enforce audience permissions and restrict permanent deletion to admin/editor
+    target_rows = conn.execute(
+        f"SELECT id, audience FROM articles WHERE id IN ({placeholders})",
+        body.article_ids,
+    ).fetchall()
+    for target in target_rows:
+        ensure_can_access_audience(user, target["audience"])
+
     if body.action == "delete":
+        if user["role"] not in ("admin", "editor"):
+            raise HTTPException(status_code=403, detail="Only admins and editors can permanently delete articles")
         conn.execute(f"DELETE FROM articles WHERE id IN ({placeholders})", body.article_ids)
         for aid in body.article_ids:
             conn.execute("DELETE FROM articles_fts WHERE article_id = ?", (str(aid),))
@@ -243,6 +272,7 @@ def triage_bulk_action(body: TriageBulkActionRequest, user=Depends(require_staff
         sets = ["updated_by_id = ?", "updated_at = ?"]
         vals: list[Any] = [user["id"], now]
         if body.audience:
+            ensure_can_access_audience(user, body.audience)
             sets.append("audience = ?")
             vals.append(body.audience)
         if body.category_id is not None:

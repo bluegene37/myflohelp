@@ -1,12 +1,16 @@
 # Gene - Dec 12, 2026: Article CRUD, workflow status transitions, revisions, diff, and media uploads
+import io
 import json
 import sqlite3
 from typing import Any
 from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile, status
+from PIL import Image
 from ..auth import (
     allowed_audiences_for_user,
     can_view_article,
+    ensure_can_access_audience,
     get_current_user_optional,
+    require_roles,
     require_staff,
 )
 from ..database import get_db, save_article_content_and_sync, sync_article_fts, utc_now_iso
@@ -243,6 +247,8 @@ def get_article(
 
 @router.post("/articles", status_code=201)
 def create_article(body: ArticleCreateRequest, user=Depends(require_staff), conn=Depends(get_db)):
+    # Gene - Dec 15, 2026: Enforce audience permissions on article creation
+    ensure_can_access_audience(user, body.audience)
     now = utc_now_iso()
     slug = _unique_slug(conn, body.slug or body.title)
     pub_at = now if body.status == "published" else None
@@ -299,6 +305,10 @@ def update_article(article_id: int, body: ArticleUpdateRequest, user=Depends(req
     existing = conn.execute("SELECT * FROM articles WHERE id = ?", (article_id,)).fetchone()
     if not existing:
         raise HTTPException(status_code=404, detail="Article not found")
+    # Gene - Dec 15, 2026: Enforce audience permissions on existing and target article audience
+    ensure_can_access_audience(user, existing["audience"])
+    if body.audience is not None:
+        ensure_can_access_audience(user, body.audience)
 
     now = utc_now_iso()
     title = body.title.strip() if body.title is not None else existing["title"]
@@ -364,6 +374,8 @@ def transition_article_status(article_id: int, body: ArticleStatusRequest, user=
     existing = conn.execute("SELECT * FROM articles WHERE id = ?", (article_id,)).fetchone()
     if not existing:
         raise HTTPException(status_code=404, detail="Article not found")
+    # Gene - Dec 15, 2026: Enforce audience permissions on status transitions
+    ensure_can_access_audience(user, existing["audience"])
     now = utc_now_iso()
     pub_at = existing["published_at"] or (now if body.status == "published" else None)
     sup_id = body.superseded_by_id if body.status == "archived" else existing["superseded_by_id"]
@@ -378,16 +390,24 @@ def transition_article_status(article_id: int, body: ArticleStatusRequest, user=
 
 
 @router.delete("/articles/{article_id}")
-def delete_article(article_id: int, user=Depends(require_staff), conn=Depends(get_db)):
-    res = conn.execute("DELETE FROM articles WHERE id = ?", (article_id,))
-    conn.execute("DELETE FROM articles_fts WHERE article_id = ?", (str(article_id),))
-    if res.rowcount == 0:
+def delete_article(article_id: int, user=Depends(require_roles("admin", "editor")), conn=Depends(get_db)):
+    # Gene - Dec 15, 2026: Restrict permanent deletion to admin/editor with audience check
+    existing = conn.execute("SELECT id, audience FROM articles WHERE id = ?", (article_id,)).fetchone()
+    if not existing:
         raise HTTPException(status_code=404, detail="Article not found")
+    ensure_can_access_audience(user, existing["audience"])
+    conn.execute("DELETE FROM articles WHERE id = ?", (article_id,))
+    conn.execute("DELETE FROM articles_fts WHERE article_id = ?", (str(article_id),))
     return {"ok": True}
 
 
 @router.get("/articles/{article_id}/revisions")
 def list_revisions(article_id: int, user=Depends(require_staff), conn=Depends(get_db)):
+    existing = conn.execute("SELECT id, audience FROM articles WHERE id = ?", (article_id,)).fetchone()
+    if not existing:
+        raise HTTPException(status_code=404, detail="Article not found")
+    # Gene - Dec 15, 2026: Prevent unauthorized staff roles from reading restricted article revisions
+    ensure_can_access_audience(user, existing["audience"])
     rows = conn.execute(
         """
         SELECT r.*, u.full_name AS author_name, u.email AS author_email
@@ -403,6 +423,11 @@ def list_revisions(article_id: int, user=Depends(require_staff), conn=Depends(ge
 
 @router.post("/articles/{article_id}/revisions/{revision_id}/rollback")
 def rollback_revision(article_id: int, revision_id: int, user=Depends(require_staff), conn=Depends(get_db)):
+    existing = conn.execute("SELECT id, audience FROM articles WHERE id = ?", (article_id,)).fetchone()
+    if not existing:
+        raise HTTPException(status_code=404, detail="Article not found")
+    # Gene - Dec 15, 2026: Enforce audience permissions before revision rollback
+    ensure_can_access_audience(user, existing["audience"])
     rev = conn.execute(
         "SELECT * FROM article_revisions WHERE id = ? AND article_id = ?",
         (revision_id, article_id),
@@ -447,5 +472,14 @@ async def upload_media(file: UploadFile = File(...), user=Depends(require_staff)
     raw = await file.read()
     if not raw:
         raise HTTPException(status_code=400, detail="Empty file")
+    # Gene - Dec 15, 2026: Reject SVGs and non-raster uploads to prevent stored XSS on /media
+    fname_lower = (file.filename or "").lower().strip()
+    if fname_lower.endswith((".svg", ".svgz")):
+        raise HTTPException(status_code=400, detail="Only valid raster images (PNG, JPG, GIF, WebP) are allowed")
+    try:
+        with Image.open(io.BytesIO(raw)) as img:
+            img.verify()
+    except Exception:
+        raise HTTPException(status_code=400, detail="Only valid raster images (PNG, JPG, GIF, WebP) are allowed")
     url = save_image_bytes(conn, raw, file.filename or "screenshot.png", file.filename or "Screenshot")
     return {"url": url}

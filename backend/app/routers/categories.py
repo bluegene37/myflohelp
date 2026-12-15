@@ -18,11 +18,12 @@ def list_categories(user=Depends(get_current_user_optional), conn=Depends(get_db
                COUNT(CASE WHEN a.status = 'published' AND a.audience IN ({placeholders}) THEN 1 END) AS published_count
         FROM categories c
         LEFT JOIN articles a ON a.category_id = c.id
-        WHERE c.default_audience IN ({placeholders}) OR ? = 1
+        -- Gene - Dec 15, 2026: Hide restricted categories (e.g. developer-only) from unauthorized roles
+        WHERE c.default_audience IN ({placeholders})
         GROUP BY c.id
         ORDER BY c.sort_order ASC, c.name ASC
         """,
-        (*allowed, *allowed, 1 if user else 0),
+        (*allowed, *allowed),
     ).fetchall()
     return {"items": [dict(r) for r in rows]}
 

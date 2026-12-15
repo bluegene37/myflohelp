@@ -1,10 +1,13 @@
 # Gene - Dec 12, 2026: FastAPI application entrypoint serving API, media assets, and portable Vue SPA
 from contextlib import asynccontextmanager
-from fastapi import Depends, FastAPI, HTTPException
+import logging
+from logging.handlers import RotatingFileHandler
+from pathlib import Path
+from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
-from .config import get_settings
+from .config import Settings, get_settings
 from .database import get_db
 from .init_db import initialize_database
 from .routers import ai, articles, auth, categories, context, exports, feedback_settings, imports, search
@@ -12,21 +15,88 @@ from .services.exporter_pdf import find_browser_executable
 from .services.gemini_service import is_ai_configured
 
 
+def configure_file_logging(current_settings: Settings) -> None:
+    """Attach rotating file logging under data/logs/app.log when running on persistent storage."""
+    # Gene - Dec 15, 2026: Persist structured app and access logs for production troubleshooting
+    if current_settings.is_vercel:
+        return
+    try:
+        log_dir = current_settings.data_dir / "logs"
+        log_dir.mkdir(parents=True, exist_ok=True)
+        log_file = log_dir / "app.log"
+    except OSError:
+        return
+
+    formatter = logging.Formatter("%(asctime)s [%(levelname)s] %(name)s: %(message)s")
+    for logger_name in ("", "uvicorn", "uvicorn.error", "uvicorn.access"):
+        logger = logging.getLogger(logger_name)
+        if any(getattr(h, "_myflo_file_handler", False) for h in logger.handlers):
+            continue
+        handler = RotatingFileHandler(
+            str(log_file),
+            maxBytes=5 * 1024 * 1024,
+            backupCount=5,
+            encoding="utf-8",
+        )
+        handler.setFormatter(formatter)
+        handler._myflo_file_handler = True  # type: ignore[attr-defined]
+        logger.addHandler(handler)
+        if logger.level == logging.NOTSET:
+            logger.setLevel(logging.INFO)
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     settings = get_settings()
     settings.ensure_directories()
+    configure_file_logging(settings)
     initialize_database(seed_welcome=True)
     yield
 
 
+settings = get_settings()
+configure_file_logging(settings)
+
 app = FastAPI(
     title="myFLO Help Center API",
     version="1.0.0",
+    # Gene - Dec 15, 2026: Disable Swagger/ReDoc/OpenAPI schema endpoints in production
+    docs_url=None if settings.is_production else "/docs",
+    redoc_url=None if settings.is_production else "/redoc",
+    openapi_url=None if settings.is_production else "/openapi.json",
     lifespan=lifespan,
 )
 
-settings = get_settings()
+
+@app.middleware("http")
+async def security_headers_and_prod_guards(request: Request, call_next):
+    """Apply HTTP security headers and block API schema routes in production."""
+    # Gene - Dec 15, 2026: Enforce production OpenAPI block and security headers across API, SPA, and /media
+    current = get_settings()
+    if current.is_production and request.url.path in (
+        "/docs",
+        "/redoc",
+        "/openapi.json",
+        "/docs/oauth2-redirect",
+    ):
+        return JSONResponse({"detail": "Not found"}, status_code=404)
+
+    response = await call_next(request)
+    response.headers.setdefault("X-Content-Type-Options", "nosniff")
+    response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
+    response.headers.setdefault("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
+
+    if request.url.path.startswith("/media/"):
+        response.headers.setdefault("Content-Security-Policy", "default-src 'none'; sandbox")
+    if not request.url.path.startswith("/embed"):
+        response.headers.setdefault("X-Frame-Options", "SAMEORIGIN")
+
+    proto = (request.headers.get("x-forwarded-proto") or request.url.scheme).lower()
+    if proto in ("https", "on"):
+        response.headers.setdefault("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
+    return response
+
+
 app.add_middleware(
     CORSMiddleware,
     allow_origins=settings.allowed_origins_list,
@@ -84,7 +154,8 @@ def runtime_info(conn=Depends(get_db)):
         },
         "capabilities": {
             "pdf_export": find_browser_executable() is not None,
-            "folder_scan": not current.is_vercel,
+            # Gene - Dec 15, 2026: Reflect production folder_scan policy in runtime capabilities
+            "folder_scan": current.folder_scan_enabled,
             "docx_export": True,
             "ai_configured": is_ai_configured(conn),
         },
@@ -93,7 +164,17 @@ def runtime_info(conn=Depends(get_db)):
 
 # Gene - Dec 12, 2026: Serve deduplicated media uploads portably
 settings.ensure_directories()
-app.mount("/media", StaticFiles(directory=str(settings.media_dir)), name="media")
+
+
+@app.get("/media/{file_path:path}", include_in_schema=False)
+def serve_media_file(file_path: str):
+    """Serve deduplicated media assets dynamically from the active data/media directory."""
+    # Gene - Dec 15, 2026: Resolve active media_dir per request so dynamic data_dir overrides work safely
+    media_root = get_settings().media_dir.resolve()
+    candidate = (media_root / file_path).resolve()
+    if not file_path or not candidate.is_relative_to(media_root) or not candidate.is_file():
+        raise HTTPException(status_code=404, detail="Media file not found")
+    return FileResponse(str(candidate), headers={"Cache-Control": "public, max-age=86400"})
 
 # Gene - Dec 12, 2026: Serve built Vue 3 SPA from frontend/dist when available (single-port portable mode)
 dist_dir = settings.frontend_dist_dir

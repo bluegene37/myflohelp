@@ -22,7 +22,11 @@ def isolated_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setenv("MYFLO_DEFAULT_ADMIN_PASSWORD", secrets.token_urlsafe(16))
 
     from app.config import get_settings
+    from app.rate_limit import reset_all_rate_limiters
+
     get_settings.cache_clear()
+    # Gene - Dec 15, 2026: Reset rate limit buckets between isolated test sessions
+    reset_all_rate_limiters()
 
     from app.init_db import initialize_database
     initialize_database(seed_welcome=True)
@@ -31,4 +35,5 @@ def isolated_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     with TestClient(app) as client:
         yield client, data_dir
 
+    reset_all_rate_limiters()
     get_settings.cache_clear()

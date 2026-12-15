@@ -1,8 +1,9 @@
 # Gene - Dec 12, 2026: Optional Google Gemini AI standardization and grounded Q&A endpoints
-from fastapi import APIRouter, Depends, HTTPException
-from ..auth import allowed_audiences_for_user, get_current_user_optional, require_staff
+from fastapi import APIRouter, Depends, HTTPException, Request
+from ..auth import allowed_audiences_for_user, ensure_can_access_audience, get_current_user_optional, require_staff
 from ..database import get_db, save_article_content_and_sync, utc_now_iso
 from ..models.schemas import AiStandardizeBatchRequest, AiStandardizeRequest, AskAiRequest
+from ..rate_limit import ai_ask_limiter
 from ..services.gemini_service import (
     ask_knowledge_base_with_ai,
     get_gemini_config,
@@ -20,7 +21,9 @@ def ai_status(conn=Depends(get_db)):
 
 
 @router.post("/ask")
-def ai_ask(body: AskAiRequest, user=Depends(get_current_user_optional), conn=Depends(get_db)):
+def ai_ask(body: AskAiRequest, request: Request, user=Depends(get_current_user_optional), conn=Depends(get_db)):
+    # Gene - Dec 15, 2026: Rate-limit public AI requests to protect Gemini quota
+    ai_ask_limiter.check(request)
     if not is_ai_configured(conn):
         raise HTTPException(status_code=503, detail="AI assistant is not configured yet.")
     allowed = allowed_audiences_for_user(user)
@@ -37,12 +40,14 @@ def ai_standardize_article(
     user=Depends(require_staff),
     conn=Depends(get_db),
 ):
-    if not is_ai_configured(conn):
-        raise HTTPException(status_code=503, detail="Gemini API key is not configured in Settings.")
-
     row = conn.execute("SELECT * FROM articles WHERE id = ?", (article_id,)).fetchone()
     if not row:
         raise HTTPException(status_code=404, detail="Article not found")
+    # Gene - Dec 15, 2026: Enforce audience permissions before checking AI availability or processing
+    ensure_can_access_audience(user, row["audience"])
+
+    if not is_ai_configured(conn):
+        raise HTTPException(status_code=503, detail="Gemini API key is not configured in Settings.")
 
     try:
         proposal = standardize_article_with_ai(conn, row["title"], row["content_md"], row["audience"])
@@ -91,10 +96,14 @@ def ai_standardize_batch(body: AiStandardizeBatchRequest, user=Depends(require_s
         raise HTTPException(status_code=503, detail="Gemini API key is not configured in Settings.")
 
     results = []
+    allowed = allowed_audiences_for_user(user)
     for aid in body.article_ids:
         row = conn.execute("SELECT * FROM articles WHERE id = ?", (aid,)).fetchone()
         if not row:
             results.append({"article_id": aid, "ok": False, "error": "Not found"})
+            continue
+        if row["audience"] not in allowed:
+            results.append({"article_id": aid, "ok": False, "error": "Insufficient permissions for this document audience"})
             continue
         try:
             proposal = standardize_article_with_ai(conn, row["title"], row["content_md"], row["audience"])

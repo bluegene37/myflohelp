@@ -1,0 +1,265 @@
+# Gene - Dec 15, 2026: Security, RBAC, XSS, rate limiting, search/context, and production hardening tests
+import io
+import os
+from pathlib import Path
+from PIL import Image
+
+
+def _login(client, email: str, password: str):
+    resp = client.post("/api/v1/auth/login", json={"email": email, "password": password})
+    return resp
+
+
+def _login_admin(client):
+    resp = _login(
+        client,
+        os.environ["MYFLO_DEFAULT_ADMIN_EMAIL"],
+        os.environ["MYFLO_DEFAULT_ADMIN_PASSWORD"],
+    )
+    assert resp.status_code == 200, resp.text
+    return resp.json()["user"]
+
+
+def test_support_role_rbac_isolation_and_self_lockout_guard(isolated_env):
+    client, _ = isolated_env
+    admin = _login_admin(client)
+
+    # Admin cannot deactivate or demote themselves
+    self_deact = client.patch(f"/api/v1/users/{admin['id']}", json={"is_active": False})
+    assert self_deact.status_code == 400
+    self_demote = client.patch(f"/api/v1/users/{admin['id']}", json={"role": "editor"})
+    assert self_demote.status_code == 400
+
+    # Create a support account and a developer-only article (published + triage)
+    r_sup = client.post(
+        "/api/v1/users",
+        json={
+            "email": "support-agent",
+            "full_name": "Support Agent",
+            "password": "SupportPass123!",
+            "role": "support",
+        },
+    )
+    assert r_sup.status_code == 201
+
+    r_dev = client.post(
+        "/api/v1/articles",
+        json={
+            "title": "Dev Secret Architecture",
+            "audience": "developer",
+            "doc_type": "dev_doc",
+            "status": "published",
+            "content_md": "## Secret\n\nDeveloper details.",
+        },
+    )
+    assert r_dev.status_code == 201
+    dev_id = r_dev.json()["id"]
+
+    r_dev_triage = client.post(
+        "/api/v1/articles",
+        json={
+            "title": "Dev Triage Draft",
+            "audience": "developer",
+            "doc_type": "dev_doc",
+            "status": "triage",
+            "content_md": "Triage secret",
+        },
+    )
+    assert r_dev_triage.status_code == 201
+    triage_dev_id = r_dev_triage.json()["id"]
+
+    r_pub = client.post(
+        "/api/v1/articles",
+        json={
+            "title": "Customer Public Guide",
+            "audience": "public",
+            "doc_type": "user_guide",
+            "status": "published",
+            "content_md": "Public guide body.",
+        },
+    )
+    assert r_pub.status_code == 201
+    pub_id = r_pub.json()["id"]
+
+    # Switch session to support role
+    client.post("/api/v1/auth/logout")
+    assert _login(client, "support-agent", "SupportPass123!").status_code == 200
+
+    # Support user cannot view developer-only category or developer articles/revisions/triage
+    cats = client.get("/api/v1/categories").json()["items"]
+    assert all(c["default_audience"] != "developer" for c in cats)
+
+    assert client.get(f"/api/v1/articles/{dev_id}").status_code == 403
+    assert client.patch(f"/api/v1/articles/{dev_id}", json={"title": "Hacked"}).status_code == 403
+    assert client.post(f"/api/v1/articles/{dev_id}/status", json={"status": "archived"}).status_code == 403
+    assert client.get(f"/api/v1/articles/{dev_id}/revisions").status_code == 403
+    assert client.post(f"/api/v1/articles/{dev_id}/revisions/1/rollback").status_code == 403
+    assert client.post(f"/api/v1/ai/standardize/{dev_id}", json={"apply_revision": False}).status_code == 403
+
+    triage_items = client.get("/api/v1/imports/triage").json()["items"]
+    assert all(item["article_id"] != triage_dev_id for item in triage_items)
+    assert (
+        client.post(
+            "/api/v1/imports/triage/bulk-action",
+            json={"article_ids": [triage_dev_id], "action": "publish"},
+        ).status_code
+        == 403
+    )
+
+    # Support user cannot create developer articles or permanently delete any article
+    assert (
+        client.post(
+            "/api/v1/articles",
+            json={"title": "Sneaky Dev", "audience": "developer", "content_md": "x"},
+        ).status_code
+        == 403
+    )
+    assert client.delete(f"/api/v1/articles/{pub_id}").status_code == 403
+    assert (
+        client.post(
+            "/api/v1/imports/triage/bulk-action",
+            json={"article_ids": [pub_id], "action": "delete"},
+        ).status_code
+        == 403
+    )
+
+
+def test_production_folder_scan_guard_and_allowlisted_root(isolated_env, monkeypatch, tmp_path: Path):
+    client, _ = isolated_env
+    _login_admin(client)
+    from app.config import get_settings
+
+    # In production without MYFLO_IMPORT_SCAN_ROOT, folder_scan is disabled (403)
+    monkeypatch.setenv("MYFLO_APP_ENV", "production")
+    get_settings.cache_clear()
+
+    rt = client.get("/api/v1/runtime").json()
+    assert rt["capabilities"]["folder_scan"] is False
+    r_block = client.post("/api/v1/imports/scan-folder", json={"folder_path": str(tmp_path)})
+    assert r_block.status_code == 403
+
+    # With MYFLO_IMPORT_SCAN_ROOT configured, paths outside the allowlist are still blocked
+    allowed_dir = tmp_path / "allowed_docs"
+    outside_dir = tmp_path / "outside_docs"
+    allowed_dir.mkdir()
+    outside_dir.mkdir()
+    (allowed_dir / "guide.md").write_text("# Allowed Guide\n\nHello world.", encoding="utf-8")
+
+    monkeypatch.setenv("MYFLO_IMPORT_SCAN_ROOT", str(allowed_dir))
+    get_settings.cache_clear()
+
+    assert client.get("/api/v1/runtime").json()["capabilities"]["folder_scan"] is True
+    assert client.post("/api/v1/imports/scan-folder", json={"folder_path": str(outside_dir)}).status_code == 403
+    r_ok = client.post("/api/v1/imports/scan-folder", json={"folder_path": str(allowed_dir)})
+    assert r_ok.status_code == 200
+    assert r_ok.json()["processed_files"] == 1
+
+
+def test_context_fts_quote_safety_and_search_or_fallback(isolated_env):
+    client, _ = isolated_env
+    _login_admin(client)
+
+    client.post(
+        "/api/v1/articles",
+        json={
+            "title": "Scheduler Date Range Guide",
+            "audience": "public",
+            "status": "published",
+            "content_md": "## Overview\n\nConfigure your scheduler date range safely.",
+        },
+    )
+    client.post("/api/v1/auth/logout")
+
+    # Quotes / punctuation in context q should never trigger FTS5 syntax 500
+    r_ctx = client.get('/api/v1/context', params={"q": 'test"quote (scheduler)'})
+    assert r_ctx.status_code == 200
+
+    # Multi-word search where one token misses triggers OR fallback with valid 7-col bm25 weights
+    r_search = client.get("/api/v1/search", params={"q": "scheduler nonexistentxyz"})
+    assert r_search.status_code == 200
+    items = r_search.json()["items"]
+    assert len(items) >= 1
+    assert any("Scheduler" in item["title"] for item in items)
+
+
+def test_stored_xss_protections_svg_upload_and_data_uri(isolated_env):
+    client, _ = isolated_env
+    _login_admin(client)
+
+    # SVG uploads must be rejected
+    svg_bytes = b'<svg xmlns="http://www.w3.org/2000/svg" onload="alert(1)"></svg>'
+    r_svg = client.post(
+        "/api/v1/media/upload",
+        files={"file": ("evil.svg", svg_bytes, "image/svg+xml")},
+    )
+    assert r_svg.status_code == 400
+
+    # Valid raster PNG upload succeeds
+    buf = io.BytesIO()
+    Image.new("RGB", (24, 24), color=(10, 143, 92)).save(buf, format="PNG")
+    r_png = client.post(
+        "/api/v1/media/upload",
+        files={"file": ("valid.png", buf.getvalue(), "image/png")},
+    )
+    assert r_png.status_code == 200
+    media_url = r_png.json()["url"]
+
+    # data: link URIs are stripped from sanitized HTML
+    r_art = client.post(
+        "/api/v1/articles",
+        json={
+            "title": "Link Sanitization Check",
+            "audience": "public",
+            "status": "published",
+            "content_md": "[Click](data:text/html,<script>alert(1)</script>) and [Safe](https://myflo.com.au)",
+        },
+    )
+    assert r_art.status_code == 201
+    html_out = r_art.json()["content_html"]
+    assert "data:text/html" not in html_out
+    assert "https://myflo.com.au" in html_out
+
+    # Served /media files include strict sandbox CSP
+    r_media = client.get(media_url)
+    assert r_media.status_code == 200
+    assert r_media.headers.get("content-security-policy") == "default-src 'none'; sandbox"
+
+
+def test_rate_limiting_and_production_headers_and_openapi_block(isolated_env, monkeypatch):
+    client, _ = isolated_env
+    from app.config import get_settings
+
+    # Login rate limiter (15 attempts per 300s window -> 16th returns 429)
+    for _ in range(15):
+        r = client.post("/api/v1/auth/login", json={"email": "enetsa", "password": "wrong"})
+        assert r.status_code == 401
+    r_login_429 = client.post("/api/v1/auth/login", json={"email": "enetsa", "password": "wrong"})
+    assert r_login_429.status_code == 429
+    assert "retry-after" in r_login_429.headers
+
+    # AI ask rate limiter (15 requests per 60s window -> 16th returns 429)
+    for _ in range(15):
+        r_ai = client.post("/api/v1/ai/ask", json={"question": "How do I log in?"})
+        assert r_ai.status_code == 503  # AI key unconfigured in test fixture
+    r_ai_429 = client.post("/api/v1/ai/ask", json={"question": "How do I log in?"})
+    assert r_ai_429.status_code == 429
+
+    # Production mode blocks /docs, /redoc, /openapi.json and sets security headers
+    monkeypatch.setenv("MYFLO_APP_ENV", "production")
+    get_settings.cache_clear()
+
+    assert client.get("/openapi.json").status_code == 404
+    assert client.get("/docs").status_code == 404
+    assert client.get("/redoc").status_code == 404
+
+    r_health = client.get("/api/health", headers={"X-Forwarded-Proto": "https"})
+    assert r_health.status_code == 200
+    assert r_health.headers.get("x-content-type-options") == "nosniff"
+    assert r_health.headers.get("referrer-policy") == "strict-origin-when-cross-origin"
+    assert r_health.headers.get("x-frame-options") == "SAMEORIGIN"
+    assert r_health.headers.get("strict-transport-security") == "max-age=31536000; includeSubDomains"
+
+    # /embed omits X-Frame-Options so Chips iframe integration works
+    r_embed = client.get("/embed")
+    assert r_embed.status_code == 200
+    assert "x-frame-options" not in r_embed.headers

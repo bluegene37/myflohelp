@@ -1,4 +1,5 @@
 # Gene - Dec 12, 2026: Context-sensitive MyFlo / Chips integration lookup endpoint
+import re
 from fastapi import APIRouter, Depends, Query
 from ..auth import allowed_audiences_for_user, get_current_user_optional
 from ..database import get_db
@@ -57,20 +58,24 @@ def lookup_screen_context(
     # Optional keyword fallback if no explicit screen mapping matches yet
     if not rows and (q.strip() or screen.strip()):
         probe = q.strip() or screen.strip()
-        rows = conn.execute(
-            f"""
-            SELECT a.*, c.name AS category_name, c.slug AS category_slug, 0 AS is_primary
-            FROM articles_fts f
-            JOIN articles a ON a.id = CAST(f.article_id AS INTEGER)
-            LEFT JOIN categories c ON c.id = a.category_id
-            WHERE articles_fts MATCH ?
-              AND a.status = 'published'
-              AND a.audience IN ({placeholders})
-            ORDER BY bm25(articles_fts, 0.0, 10.0, 5.0, 4.0, 6.0, 6.0, 1.0)
-            LIMIT 5
-            """,
-            (f'"{probe}"*', *allowed),
-        ).fetchall()
+        # Gene - Dec 15, 2026: Sanitize FTS5 query tokens so quotes/punctuation cannot trigger syntax 500 errors
+        tokens = re.findall(r"[a-zA-Z0-9]+", probe)
+        if tokens:
+            fts_expr = " AND ".join(f'"{t}"*' for t in tokens[:8])
+            rows = conn.execute(
+                f"""
+                SELECT a.*, c.name AS category_name, c.slug AS category_slug, 0 AS is_primary
+                FROM articles_fts f
+                JOIN articles a ON a.id = CAST(f.article_id AS INTEGER)
+                LEFT JOIN categories c ON c.id = a.category_id
+                WHERE articles_fts MATCH ?
+                  AND a.status = 'published'
+                  AND a.audience IN ({placeholders})
+                ORDER BY bm25(articles_fts, 0.0, 10.0, 5.0, 4.0, 6.0, 6.0, 1.0)
+                LIMIT 5
+                """,
+                (fts_expr, *allowed),
+            ).fetchall()
 
     primary = serialize_article(conn, rows[0], user, include_content=True) if rows else None
     related = [serialize_article(conn, r, user, include_content=False) for r in rows[1:6]]

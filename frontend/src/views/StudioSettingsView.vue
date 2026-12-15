@@ -81,13 +81,76 @@
             </div>
           </form>
 
+          <!-- Gene - Dec 15, 2026: Inline staff role, password reset, enable/disable, and delete controls -->
           <div class="divide-y divide-[#E2EDE7] dark:divide-[#1E332B]">
-            <div v-for="u in users" :key="u.id" class="flex items-center justify-between py-2">
-              <div>
-                <div class="font-bold">{{ u.full_name }}</div>
-                <div class="text-[#4B6359]">{{ u.email }}</div>
+            <div v-for="u in users" :key="u.id" class="py-2.5 space-y-2">
+              <div class="flex flex-wrap items-center justify-between gap-2">
+                <div class="min-w-0">
+                  <div class="flex items-center gap-2">
+                    <span class="font-bold">{{ u.full_name }}</span>
+                    <span
+                      v-if="!u.is_active"
+                      class="rounded-full bg-red-100 px-2 py-0.5 text-[10px] font-bold uppercase text-red-700 dark:bg-red-950 dark:text-red-300"
+                    >
+                      Inactive
+                    </span>
+                  </div>
+                  <div class="text-[#4B6359]">{{ u.email }}</div>
+                </div>
+                <div class="flex flex-wrap items-center gap-1.5">
+                  <select
+                    :value="u.role"
+                    :disabled="u.id === auth.user?.id"
+                    @change="updateUserRole(u, $event.target.value)"
+                    aria-label="Staff role"
+                    class="rounded-lg border border-[#DCEAE2] bg-[#F6FAF8] px-2 py-1 text-[11px] font-semibold uppercase disabled:opacity-60 dark:border-[#1E332B] dark:bg-[#0B1411]"
+                  >
+                    <option value="editor">Editor</option>
+                    <option value="developer">Developer</option>
+                    <option value="support">Support</option>
+                    <option value="admin">Admin</option>
+                  </select>
+                  <button
+                    type="button"
+                    @click="startResetPassword(u)"
+                    class="myflo-btn-secondary !px-2 !py-1 !text-[11px]"
+                  >
+                    Reset PW
+                  </button>
+                  <button
+                    type="button"
+                    :disabled="u.id === auth.user?.id"
+                    @click="toggleUserActive(u)"
+                    class="myflo-btn-secondary !px-2 !py-1 !text-[11px] disabled:opacity-50"
+                  >
+                    {{ u.is_active ? 'Disable' : 'Enable' }}
+                  </button>
+                  <button
+                    type="button"
+                    :disabled="u.id === auth.user?.id"
+                    @click="removeUser(u)"
+                    class="rounded-lg border border-red-200 px-2 py-1 text-[11px] font-semibold text-red-700 hover:bg-red-50 disabled:opacity-50 dark:border-red-900 dark:text-red-300 dark:hover:bg-red-950/40"
+                  >
+                    Delete
+                  </button>
+                </div>
               </div>
-              <span class="rounded-full bg-[#ECF7F1] px-2.5 py-0.5 text-[11px] font-bold uppercase text-[#0A8F5C]">{{ u.role }}</span>
+              <form
+                v-if="resettingUserId === u.id"
+                @submit.prevent="saveUserPassword(u)"
+                class="flex flex-wrap items-center gap-2 pt-1"
+              >
+                <input
+                  v-model="resetPasswordValue"
+                  type="password"
+                  required
+                  minlength="6"
+                  placeholder="New password (min 6 chars)"
+                  class="flex-1 min-w-[180px] rounded-lg border border-[#DCEAE2] bg-[#F6FAF8] px-2.5 py-1.5 text-xs dark:border-[#1E332B] dark:bg-[#0B1411]"
+                />
+                <button type="submit" class="myflo-btn-primary !px-2.5 !py-1 !text-[11px]">Save</button>
+                <button type="button" @click="cancelResetPassword" class="myflo-btn-secondary !px-2.5 !py-1 !text-[11px]">Cancel</button>
+              </form>
             </div>
           </div>
         </div>
@@ -100,10 +163,12 @@
 // Gene - Dec 12, 2026: Admin settings and user creation logic
 import { onMounted, reactive, ref } from 'vue'
 import { apiRequest } from '@/services/api'
+import { useAuthStore } from '@/stores/auth'
 import { useRuntimeStore } from '@/stores/runtime'
 import { useSearchStore } from '@/stores/search'
 import { useUiStore } from '@/stores/ui'
 
+const auth = useAuthStore()
 const runtime = useRuntimeStore()
 const ui = useUiStore()
 const searchStore = useSearchStore()
@@ -119,6 +184,8 @@ const settings = reactive({
 const newGeminiKey = ref('')
 const users = ref([])
 const newUser = reactive({ full_name: '', email: '', password: '', role: 'editor' })
+const resettingUserId = ref(null)
+const resetPasswordValue = ref('')
 
 async function load() {
   const [sRes, uRes] = await Promise.all([
@@ -147,12 +214,69 @@ async function saveSettings() {
 }
 
 async function createUser() {
-  await apiRequest('/api/v1/users', { method: 'POST', body: newUser })
-  newUser.full_name = ''
-  newUser.email = ''
-  newUser.password = ''
-  ui.notify('Staff user created')
-  await load()
+  try {
+    await apiRequest('/api/v1/users', { method: 'POST', body: newUser })
+    newUser.full_name = ''
+    newUser.email = ''
+    newUser.password = ''
+    ui.notify('Staff user created')
+    await load()
+  } catch (err) {
+    ui.notify(err.message || 'Failed to create user', 'error')
+  }
+}
+
+// Gene - Dec 15, 2026: Staff management actions for role updates, activation toggle, password reset, and removal
+async function updateUserRole(user, role) {
+  try {
+    await apiRequest(`/api/v1/users/${user.id}`, { method: 'PATCH', body: { role } })
+    ui.notify(`Updated role for ${user.email}`)
+    await load()
+  } catch (err) {
+    ui.notify(err.message || 'Failed to update role', 'error')
+    await load()
+  }
+}
+
+async function toggleUserActive(user) {
+  try {
+    await apiRequest(`/api/v1/users/${user.id}`, { method: 'PATCH', body: { is_active: !user.is_active } })
+    ui.notify(`${user.is_active ? 'Disabled' : 'Enabled'} ${user.email}`)
+    await load()
+  } catch (err) {
+    ui.notify(err.message || 'Failed to update account status', 'error')
+  }
+}
+
+function startResetPassword(user) {
+  resettingUserId.value = user.id
+  resetPasswordValue.value = ''
+}
+
+function cancelResetPassword() {
+  resettingUserId.value = null
+  resetPasswordValue.value = ''
+}
+
+async function saveUserPassword(user) {
+  try {
+    await apiRequest(`/api/v1/users/${user.id}`, { method: 'PATCH', body: { password: resetPasswordValue.value } })
+    ui.notify(`Password updated for ${user.email}`)
+    cancelResetPassword()
+  } catch (err) {
+    ui.notify(err.message || 'Failed to reset password', 'error')
+  }
+}
+
+async function removeUser(user) {
+  if (!window.confirm(`Delete staff user "${user.email}"? This cannot be undone.`)) return
+  try {
+    await apiRequest(`/api/v1/users/${user.id}`, { method: 'DELETE' })
+    ui.notify(`Deleted ${user.email}`)
+    await load()
+  } catch (err) {
+    ui.notify(err.message || 'Failed to delete user', 'error')
+  }
 }
 
 onMounted(load)

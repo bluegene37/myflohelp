@@ -134,11 +134,12 @@ def render_markdown_to_html_and_toc(md_text: str) -> tuple[str, list[dict[str, A
         extensions=["tables", "fenced_code", "sane_lists", "nl2br"],
     )
 
+    # Gene - Dec 15, 2026: Disallow data: URIs in sanitized HTML links/media
     clean_html = bleach.clean(
         raw_html,
         tags=ALLOWED_TAGS,
         attributes=ALLOWED_ATTRIBUTES,
-        protocols=["http", "https", "mailto", "data"],
+        protocols=["http", "https", "mailto"],
         strip=True,
     )
 

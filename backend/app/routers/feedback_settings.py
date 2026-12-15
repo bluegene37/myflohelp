@@ -5,21 +5,30 @@ import os
 import sqlite3
 import tempfile
 import zipfile
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import Response
-from ..auth import require_roles, require_staff
+from ..auth import can_view_article, get_current_user_optional, require_roles, require_staff
 from ..config import get_settings
 from ..database import get_db, utc_now_iso
 from ..models.schemas import FeedbackCreateRequest, SettingsUpdateRequest
+from ..rate_limit import feedback_limiter
 from ..services.gemini_service import get_gemini_config
 
 router = APIRouter(prefix="/api/v1", tags=["feedback-settings"])
 
 
 @router.post("/articles/{article_id}/feedback", status_code=201)
-def submit_feedback(article_id: int, body: FeedbackCreateRequest, conn=Depends(get_db)):
-    exists = conn.execute("SELECT 1 FROM articles WHERE id = ?", (article_id,)).fetchone()
-    if not exists:
+def submit_feedback(
+    article_id: int,
+    body: FeedbackCreateRequest,
+    request: Request,
+    user=Depends(get_current_user_optional),
+    conn=Depends(get_db),
+):
+    # Gene - Dec 15, 2026: Rate-limit feedback and enforce article visibility checks
+    feedback_limiter.check(request)
+    row = conn.execute("SELECT * FROM articles WHERE id = ?", (article_id,)).fetchone()
+    if not row or not can_view_article(user, row):
         raise HTTPException(status_code=404, detail="Article not found")
     now = utc_now_iso()
     conn.execute(
