@@ -86,6 +86,7 @@ def ingest_files_into_triage(
     source_type: str,
     user_id: int | None,
     fallback_year: int | None = None,
+    skip_image_hashes: set[str] | None = None,
 ) -> dict[str, Any]:
     """
     Convert a list of (relative_path, raw_bytes) files into Triage Queue articles,
@@ -124,11 +125,15 @@ def ingest_files_into_triage(
             elif ext in (".md", ".markdown", ".txt"):
                 parsed = convert_markdown_bytes(raw_bytes, fname)
             elif ext == ".pdf":
-                parsed = convert_pdf_bytes(conn, raw_bytes, fname)
+                parsed = convert_pdf_bytes(conn, raw_bytes, fname, skip_image_hashes=skip_image_hashes)
             elif ext in (".html", ".htm"):
                 parsed = convert_html_bytes(raw_bytes, fname)
             else:
                 raise ValueError(f"Unsupported extension: {ext}")
+
+            # Gene - Dec 15, 2026: Fall back to parsed PDF Page 1 year when folder path has no year
+            if not src_year and parsed.get("source_year"):
+                src_year = parsed["source_year"]
 
             title = parsed["title"]
             summary = parsed["summary"]

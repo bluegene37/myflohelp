@@ -263,3 +263,103 @@ def test_rate_limiting_and_production_headers_and_openapi_block(isolated_env, mo
     r_embed = client.get("/embed")
     assert r_embed.status_code == 200
     assert "x-frame-options" not in r_embed.headers
+
+
+def _build_test_pdf_bytes() -> bytes:
+    """Build a small 2-page PDF containing running myFLO letterhead text, Wingdings bullets, and a repeated logo."""
+    from pypdf import PdfWriter
+    from pypdf.generic import (
+        ArrayObject,
+        DecodedStreamObject,
+        DictionaryObject,
+        NameObject,
+        NumberObject,
+    )
+
+    # Create a tiny valid RGB XObject image so pypdf extracts it as page.images
+    logo_raw = bytes([10, 143, 92] * 16)  # 4x4 RGB
+    img_stream = DecodedStreamObject()
+    img_stream.set_data(logo_raw)
+    img_stream[NameObject("/Type")] = NameObject("/XObject")
+    img_stream[NameObject("/Subtype")] = NameObject("/Image")
+    img_stream[NameObject("/Width")] = NumberObject(4)
+    img_stream[NameObject("/Height")] = NumberObject(4)
+    img_stream[NameObject("/ColorSpace")] = NameObject("/DeviceRGB")
+    img_stream[NameObject("/BitsPerComponent")] = NumberObject(8)
+
+    font_dict = DictionaryObject(
+        {
+            NameObject("/Type"): NameObject("/Font"),
+            NameObject("/Subtype"): NameObject("/Type1"),
+            NameObject("/BaseFont"): NameObject("/Helvetica"),
+        }
+    )
+
+    writer = PdfWriter()
+    font_ref = writer._add_object(font_dict)
+    img_ref = writer._add_object(img_stream)
+
+    def _add_text_page(lines: list[str]) -> None:
+        page = writer.add_blank_page(width=612, height=792)
+        ops = ["BT", "/F1 12 Tf", "72 720 Td"]
+        for line in lines:
+            esc = line.replace("\\", "\\\\").replace("(", "\\(").replace(")", "\\)")
+            ops.append(f"({esc}) Tj 0 -18 Td")
+        ops.append("ET q 40 0 0 40 72 740 cm /Im1 Do Q")
+        content = DecodedStreamObject()
+        content.set_data("\n".join(ops).encode("latin1"))
+        content_ref = writer._add_object(content)
+        page[NameObject("/Contents")] = content_ref
+        page[NameObject("/Resources")] = DictionaryObject(
+            {
+                NameObject("/Font"): DictionaryObject({NameObject("/F1"): font_ref}),
+                NameObject("/XObject"): DictionaryObject({NameObject("/Im1"): img_ref}),
+            }
+        )
+
+    _add_text_page(
+        [
+            "March 2024",
+            "Copyright e-Net Solutions",
+            "Sample Customer Guide Page 1",
+            "Sample Customer Guide",
+            "Overview of the customer workflow in Web Admin.",
+            "\x95 First step item",
+        ]
+    )
+    _add_text_page(
+        [
+            "Sample Customer Guide March 2024 Page 2",
+            "Copyright e-Net Solutions",
+            "Page 2",
+            "Additional step details for users.",
+        ]
+    )
+
+    out = io.BytesIO()
+    writer.write(out)
+    return out.getvalue()
+
+
+def test_pdf_converter_strips_boilerplate_and_normalizes_bullets(isolated_env):
+    client, data_dir = isolated_env
+    from app.database import open_connection
+    from app.services.converter_other import convert_pdf_bytes
+
+    pdf_bytes = _build_test_pdf_bytes()
+    conn = open_connection()
+    try:
+        res = convert_pdf_bytes(conn, pdf_bytes, "Sample Customer Guide.pdf")
+    finally:
+        conn.close()
+
+    assert res["title"] == "Sample Customer Guide"
+    assert res["source_year"] == 2024
+    # Repeated logo across both pages must be automatically skipped
+    assert res["image_count"] == 0
+    md = res["content_md"]
+    assert "Copyright e-Net Solutions" not in md
+    assert "## Page 2" not in md
+    assert "\nMarch 2024\n" not in md
+    assert "Overview of the customer workflow in Web Admin." in md
+    assert "Additional step details for users." in md
