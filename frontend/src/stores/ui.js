@@ -6,6 +6,8 @@ export const useUiStore = defineStore('ui', () => {
   const dark = ref(localStorage.getItem('myflo_help_theme') === 'dark')
   const toasts = ref([])
   const mobileSidebarOpen = ref(false)
+  // Gene - Dec, 16, 2026: Persist left category sidebar collapse state for wider reading
+  const sidebarCollapsed = ref(localStorage.getItem('myflo_help_sidebar_collapsed') === '1')
 
   function applyTheme() {
     document.documentElement.classList.toggle('dark', dark.value)
@@ -15,6 +17,11 @@ export const useUiStore = defineStore('ui', () => {
     dark.value = !dark.value
     localStorage.setItem('myflo_help_theme', dark.value ? 'dark' : 'light')
     applyTheme()
+  }
+
+  function toggleSidebarCollapsed() {
+    sidebarCollapsed.value = !sidebarCollapsed.value
+    localStorage.setItem('myflo_help_sidebar_collapsed', sidebarCollapsed.value ? '1' : '0')
   }
 
   function notify(message, type = 'success', timeoutMs = 3800) {
@@ -27,5 +34,5 @@ export const useUiStore = defineStore('ui', () => {
 
   applyTheme()
 
-  return { dark, toasts, mobileSidebarOpen, toggleDark, notify }
+  return { dark, toasts, mobileSidebarOpen, sidebarCollapsed, toggleDark, toggleSidebarCollapsed, notify }
 })

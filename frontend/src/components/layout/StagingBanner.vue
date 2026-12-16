@@ -33,6 +33,13 @@
           <span v-if="runtime.gitBranch && runtime.gitSha">@</span>
           <span v-if="runtime.gitSha">{{ runtime.gitSha }}</span>
         </span>
+        <!-- Gene - Dec, 16, 2026: Show current build version in staging banner -->
+        <span
+          v-if="runtime.releaseBadgeText"
+          class="hidden lg:inline-flex items-center rounded border border-amber-300/30 bg-black/20 px-1.5 py-0.5 font-mono text-[10px] text-amber-100"
+        >
+          {{ runtime.releaseBadgeText }}
+        </span>
       </div>
 
       <button

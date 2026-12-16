@@ -12,7 +12,9 @@ ALL_ROLES = ("admin", "editor", "developer", "support")
 
 def hash_password(password: str) -> str:
     """Hash a plaintext password using bcrypt (Python 3.12 safe)."""
-    salt = bcrypt.gensalt(rounds=12)
+    # Gene - Dec, 16, 2026: Use 10 rounds so logins and cold-start seeding stay fast on small VMs
+    # salt = bcrypt.gensalt(rounds=12)
+    salt = bcrypt.gensalt(rounds=10)
     return bcrypt.hashpw(password.encode("utf-8"), salt).decode("utf-8")
 
 
@@ -52,14 +54,30 @@ def decode_access_token(token: str) -> dict[str, Any] | None:
         return None
 
 
+def _is_https_request(request: Request | None) -> bool:
+    """Detect HTTPS across direct TLS, Vercel proxies, and Windows IIS ARR headers."""
+    if request is None:
+        return False
+    proto = (request.headers.get("x-forwarded-proto") or request.url.scheme or "").lower()
+    if proto in ("https", "on"):
+        return True
+    # Gene - Dec, 16, 2026: Check extra IIS/proxy SSL headers so auth cookies mark Secure properly
+    for header_name in ("x-forwarded-ssl", "front-end-https"):
+        if (request.headers.get(header_name) or "").strip().lower() in ("on", "true", "1"):
+            return True
+    return False
+
+
 def set_auth_cookie(response: Response, token: str, request: Request | None = None) -> None:
     """Set HttpOnly auth cookie, marking Secure only when served over HTTPS."""
     settings = get_settings()
-    is_https = False
-    if request is not None:
-        proto = request.headers.get("x-forwarded-proto", request.url.scheme)
-        # Gene - Dec 12, 2026: IIS ARR {HTTPS} passes "on"/"off" in X-Forwarded-Proto
-        is_https = proto.lower() in ("https", "on")
+    # Gene - Dec, 16, 2026: Use shared proxy-aware HTTPS helper
+    # is_https = False
+    # if request is not None:
+    #     proto = request.headers.get("x-forwarded-proto", request.url.scheme)
+    #     # Gene - Dec 12, 2026: IIS ARR {HTTPS} passes "on"/"off" in X-Forwarded-Proto
+    #     is_https = proto.lower() in ("https", "on")
+    is_https = _is_https_request(request)
     response.set_cookie(
         key=settings.myflo_cookie_name,
         value=token,
@@ -74,11 +92,13 @@ def set_auth_cookie(response: Response, token: str, request: Request | None = No
 def clear_auth_cookie(response: Response, request: Request | None = None) -> None:
     """Clear the authentication cookie on logout."""
     settings = get_settings()
-    is_https = False
-    if request is not None:
-        proto = request.headers.get("x-forwarded-proto", request.url.scheme)
-        # Gene - Dec 14, 2026: Match Secure attribute when clearing cookies behind HTTPS proxies like Vercel
-        is_https = proto.lower() in ("https", "on")
+    # Gene - Dec, 16, 2026: Match proxy-aware HTTPS detection when clearing cookies
+    # is_https = False
+    # if request is not None:
+    #     proto = request.headers.get("x-forwarded-proto", request.url.scheme)
+    #     # Gene - Dec 14, 2026: Match Secure attribute when clearing cookies behind HTTPS proxies like Vercel
+    #     is_https = proto.lower() in ("https", "on")
+    is_https = _is_https_request(request)
     response.delete_cookie(
         key=settings.myflo_cookie_name,
         path="/",

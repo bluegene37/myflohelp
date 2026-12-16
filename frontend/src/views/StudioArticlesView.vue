@@ -6,10 +6,24 @@
         <h1 class="text-2xl font-extrabold text-[#10221B] dark:text-[#EDF5F0]">All Articles</h1>
         <p class="text-xs text-[#4B6359]">Manage Drafts, In Review, Published, Archived, and Triage documents.</p>
       </div>
-      <RouterLink to="/studio/editor" class="myflo-btn-primary">+ New Article</RouterLink>
+      <!-- Gene - Dec, 16, 2026: Add template picker launch alongside blank article creation -->
+      <div class="flex flex-wrap gap-2">
+        <button type="button" @click="showTemplatePicker = true" class="myflo-btn-secondary">
+          New from Template
+        </button>
+        <RouterLink to="/studio/editor" class="myflo-btn-primary">+ New Article</RouterLink>
+      </div>
     </div>
 
     <div class="flex flex-wrap gap-3 rounded-2xl border border-[#E2EDE7] bg-white p-4 text-xs dark:border-[#1E332B] dark:bg-[#121F1A]">
+      <input
+        v-model="qFilter"
+        @input="debouncedLoad"
+        type="text"
+        placeholder="Search title, slug, or tag..."
+        class="w-full sm:w-64 rounded-lg border border-[#DCEAE2] bg-[#F6FAF8] px-3 py-1.5 focus:border-[#0A8F5C] focus:outline-none dark:border-[#1E332B] dark:bg-[#0B1411]"
+      />
+
       <select v-model="statusFilter" @change="loadArticles" class="rounded-lg border border-[#DCEAE2] bg-[#F6FAF8] px-3 py-1.5 dark:border-[#1E332B] dark:bg-[#0B1411]">
         <option value="all">All Statuses</option>
         <option value="published">Published</option>
@@ -32,11 +46,33 @@
       </select>
     </div>
 
+    <!-- Bulk Action Bar -->
+    <div
+      v-if="selectedIds.length > 0"
+      class="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#0A8F5C] bg-[#ECF7F1] px-4 py-2.5 text-xs dark:bg-[#173026]"
+    >
+      <span class="font-bold text-[#077349] dark:text-[#52B667]">{{ selectedIds.length }} selected</span>
+      <div class="flex flex-wrap items-center gap-2">
+        <button type="button" @click="runBulk('publish')" class="myflo-btn-primary !py-1 !text-xs">Publish</button>
+        <button type="button" @click="runBulk('draft')" class="myflo-btn-secondary !py-1 !text-xs">Move to Draft</button>
+        <button type="button" @click="runBulk('archive')" class="myflo-btn-secondary !py-1 !text-xs">Archive</button>
+        <button
+          v-if="canDelete"
+          type="button"
+          @click="runBulk('delete')"
+          class="rounded-lg bg-red-600 px-3 py-1 text-xs font-semibold text-white hover:bg-red-700"
+        >
+          Delete
+        </button>
+      </div>
+    </div>
+
     <div class="rounded-2xl border border-[#E2EDE7] bg-white overflow-hidden dark:border-[#1E332B] dark:bg-[#121F1A]">
       <div class="overflow-x-auto">
         <table class="w-full text-left text-xs">
           <thead class="border-b border-[#E2EDE7] bg-[#F6FAF8] text-[#4B6359] dark:border-[#1E332B] dark:bg-[#0F1B17]">
             <tr>
+              <th class="p-3 w-8"><input type="checkbox" :checked="allSelected" @change="toggleAll" /></th>
               <th class="p-3">Title</th>
               <th class="p-3">Category</th>
               <th class="p-3">Audience</th>
@@ -47,7 +83,13 @@
             </tr>
           </thead>
           <tbody class="divide-y divide-[#E2EDE7] dark:divide-[#1E332B]">
+            <tr v-if="articles.length === 0">
+              <td colspan="8" class="p-8 text-center text-[#4B6359]">No articles match your filters.</td>
+            </tr>
             <tr v-for="art in articles" :key="art.id" class="hover:bg-[#F6FAF8]/60 dark:hover:bg-[#172821]">
+              <td class="p-3">
+                <input type="checkbox" :value="art.id" v-model="selectedIds" />
+              </td>
               <td class="p-3 max-w-sm">
                 <RouterLink :to="`/studio/editor/${art.id}`" class="font-bold text-[#10221B] hover:text-[#0A8F5C] dark:text-[#EDF5F0]">
                   {{ art.title }}
@@ -66,32 +108,58 @@
               <td class="p-3 text-right space-x-2 whitespace-nowrap">
                 <RouterLink :to="`/docs/${art.slug}`" target="_blank" class="text-[#4B6359] hover:text-[#0A8F5C]">View</RouterLink>
                 <RouterLink :to="`/studio/editor/${art.id}`" class="font-semibold text-[#0A8F5C] hover:underline">Edit</RouterLink>
-                <button type="button" @click="removeArticle(art)" class="text-red-600 hover:underline">Delete</button>
+                <button type="button" @click="duplicateArticle(art)" class="text-[#4B6359] hover:text-[#0A8F5C]">Copy</button>
+                <button v-if="canDelete" type="button" @click="removeArticle(art)" class="text-red-600 hover:underline">Delete</button>
               </td>
             </tr>
           </tbody>
         </table>
       </div>
     </div>
+
+    <TemplatePickerModal
+      v-if="showTemplatePicker"
+      @close="showTemplatePicker = false"
+      @select="startFromTemplate"
+    />
   </div>
 </template>
 
 <script setup>
 // Gene - Dec 12, 2026: Article list filter and delete actions
-import { onMounted, ref } from 'vue'
+// Gene - Dec, 16, 2026: Added search, bulk actions, duplicate, and template picker modal
+import { computed, onMounted, ref } from 'vue'
+import { useRouter } from 'vue-router'
+import TemplatePickerModal from '@/components/studio/TemplatePickerModal.vue'
 import { apiRequest } from '@/services/api'
+import { useAuthStore } from '@/stores/auth'
 import { useSearchStore } from '@/stores/search'
+import { useStudioStore } from '@/stores/studio'
 import { useUiStore } from '@/stores/ui'
 
 const emit = defineEmits(['refresh-counts'])
+const router = useRouter()
+const auth = useAuthStore()
 const ui = useUiStore()
 const searchStore = useSearchStore()
+const studioStore = useStudioStore()
 
 const articles = ref([])
 const categories = ref([])
+const selectedIds = ref([])
+const qFilter = ref('')
 const statusFilter = ref('all')
 const audienceFilter = ref('')
 const categoryFilter = ref('')
+const showTemplatePicker = ref(false)
+let searchTimer = null
+
+const canDelete = computed(() => ['admin', 'editor'].includes(auth.user?.role))
+const allSelected = computed(() => articles.value.length > 0 && selectedIds.value.length === articles.value.length)
+
+function toggleAll(e) {
+  selectedIds.value = e.target.checked ? articles.value.map((i) => i.id) : []
+}
 
 function badgeClass(status) {
   return {
@@ -103,12 +171,58 @@ function badgeClass(status) {
   }[status] || 'bg-slate-100 text-slate-700'
 }
 
+function startFromTemplate(tpl) {
+  showTemplatePicker.value = false
+  if (tpl) {
+    router.push(`/studio/editor?template=${tpl.id}`)
+  } else {
+    router.push('/studio/editor')
+  }
+}
+
 async function loadArticles() {
   const qs = new URLSearchParams({ status: statusFilter.value, limit: '200' })
   if (audienceFilter.value) qs.set('audience', audienceFilter.value)
   if (categoryFilter.value) qs.set('category', categoryFilter.value)
+  if (qFilter.value.trim()) qs.set('q', qFilter.value.trim())
   const res = await apiRequest(`/api/v1/articles?${qs.toString()}`)
   articles.value = res.items || []
+  selectedIds.value = []
+}
+
+function debouncedLoad() {
+  clearTimeout(searchTimer)
+  searchTimer = setTimeout(loadArticles, 180)
+}
+
+async function runBulk(action) {
+  if (!selectedIds.value.length) return
+  if (action === 'delete' && !window.confirm(`Delete ${selectedIds.value.length} selected article(s) permanently?`)) return
+  try {
+    await apiRequest('/api/v1/articles/bulk-action', {
+      method: 'POST',
+      body: { article_ids: selectedIds.value, action }
+    })
+    ui.notify(`Updated ${selectedIds.value.length} article(s)`)
+    emit('refresh-counts')
+    studioStore.loadAnalytics(true)
+    searchStore.loadSearchIndex(true)
+    await loadArticles()
+  } catch (err) {
+    ui.notify(err.message || 'Bulk action failed', 'error')
+  }
+}
+
+async function duplicateArticle(art) {
+  try {
+    const copy = await apiRequest(`/api/v1/articles/${art.id}/duplicate`, { method: 'POST' })
+    ui.notify(`Created draft copy "${copy.title}"`)
+    emit('refresh-counts')
+    studioStore.loadAnalytics(true)
+    await loadArticles()
+  } catch (err) {
+    ui.notify(err.message || 'Duplicate failed', 'error')
+  }
 }
 
 async function removeArticle(art) {
@@ -116,6 +230,7 @@ async function removeArticle(art) {
   await apiRequest(`/api/v1/articles/${art.id}`, { method: 'DELETE' })
   ui.notify('Article deleted')
   emit('refresh-counts')
+  studioStore.loadAnalytics(true)
   searchStore.loadSearchIndex(true)
   await loadArticles()
 }

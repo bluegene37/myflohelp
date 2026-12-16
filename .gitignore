@@ -12,3 +12,22 @@ __pycache__/
 .pytest_cache/
 .env
 *.log
+
+# Gene - Dec, 16, 2026: Keep AI tool folders and local notes out of git
+.agents/
+.agent/
+.claude/
+.gemini/
+.superpowers/
+.gstack/
+.cursor/
+.windsurf/
+.antigravity/
+graphify-out/
+.omg/
+AGENTS.md
+CLAUDE.md
+GEMINI.md
+COPILOT.md
+.cursorrules
+.windsurfrules

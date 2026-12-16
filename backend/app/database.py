@@ -2,6 +2,8 @@
 from contextlib import contextmanager
 from datetime import datetime, timezone
 import json
+# Gene - Dec, 16, 2026: Track initialized DB path so schema migrations run cleanly on existing DBs
+from pathlib import Path
 import sqlite3
 import threading
 from typing import Iterator
@@ -19,34 +21,43 @@ def utc_now_iso() -> str:
 
 
 _db_init_lock = threading.Lock()
+# Gene - Dec, 16, 2026: Track last initialized DB path so upgrades apply tables to existing DBs
+_db_initialized_path: Path | None = None
 
 
 def ensure_database_ready() -> None:
-    """Lazily initialize schema and seed data if the SQLite database file does not yet exist."""
+    """Lazily initialize schema and seed data once per active SQLite path."""
+    global _db_initialized_path
     settings = get_settings()
     settings.ensure_directories()
-    if settings.db_path.exists():
+    # Gene - Dec, 16, 2026: Run idempotent init_db when switching DB path or upgrading an existing file
+    # if settings.db_path.exists():
+    #     return
+    target_path = settings.db_path.resolve()
+    if _db_initialized_path == target_path and target_path.exists():
         return
     with _db_init_lock:
-        if settings.db_path.exists():
+        if _db_initialized_path == target_path and target_path.exists():
             return
         # Gene - Dec 14, 2026: Lazy import avoids circular dependency with init_db during cold starts
         from .init_db import initialize_database
 
         initialize_database(seed_welcome=True)
+        _db_initialized_path = target_path
 
 
 def open_connection(db_path=None) -> sqlite3.Connection:
-    """Open a configured SQLite connection with WAL mode and foreign keys enabled."""
+    """Open a configured SQLite connection with foreign keys and busy timeout enabled."""
     settings = get_settings()
     path = db_path or settings.db_path
     conn = sqlite3.connect(str(path), check_same_thread=False, timeout=15.0)
     conn.row_factory = sqlite3.Row
-    try:
-        conn.execute("PRAGMA journal_mode=WAL")
-    except sqlite3.OperationalError:
-        # Gene - Dec 14, 2026: Fallback cleanly if ephemeral/container filesystem disallows WAL
-        pass
+    # Gene - Dec, 16, 2026: Moved PRAGMA journal_mode=WAL to init_schema so reads don't take a write lock
+    # try:
+    #     conn.execute("PRAGMA journal_mode=WAL")
+    # except sqlite3.OperationalError:
+    #     # Gene - Dec 14, 2026: Fallback cleanly if ephemeral/container filesystem disallows WAL
+    #     pass
     conn.execute("PRAGMA foreign_keys=ON")
     conn.execute("PRAGMA synchronous=NORMAL")
     conn.execute("PRAGMA busy_timeout=5000")
@@ -59,7 +70,8 @@ def db_session(db_path=None) -> Iterator[sqlite3.Connection]:
     conn = open_connection(db_path)
     try:
         yield conn
-        conn.commit()
+        if conn.in_transaction:
+            conn.commit()
     except Exception:
         conn.rollback()
         raise
@@ -73,7 +85,9 @@ def get_db() -> Iterator[sqlite3.Connection]:
     conn = open_connection()
     try:
         yield conn
-        conn.commit()
+        # Gene - Dec, 16, 2026: Only commit when a write transaction was opened
+        if conn.in_transaction:
+            conn.commit()
     except Exception:
         conn.rollback()
         raise
@@ -236,6 +250,27 @@ CREATE TABLE IF NOT EXISTS app_settings (
     updated_at TEXT NOT NULL
 );
 
+-- Gene - Dec, 16, 2026: Store reusable article and snippet templates for Authoring Studio
+CREATE TABLE IF NOT EXISTS article_templates (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    slug TEXT NOT NULL UNIQUE,
+    name TEXT NOT NULL,
+    description TEXT NOT NULL DEFAULT '',
+    template_kind TEXT NOT NULL DEFAULT 'article' CHECK(template_kind IN ('article','snippet')),
+    doc_type TEXT NOT NULL DEFAULT 'user_guide' CHECK(doc_type IN ('user_guide','release_note','how_to','dev_doc','internal_sop')),
+    audience TEXT NOT NULL DEFAULT 'public' CHECK(audience IN ('public','internal','developer')),
+    category_slug TEXT NOT NULL DEFAULT '',
+    icon TEXT NOT NULL DEFAULT 'FileText',
+    tags_json TEXT NOT NULL DEFAULT '[]',
+    content_md TEXT NOT NULL DEFAULT '',
+    is_builtin INTEGER NOT NULL DEFAULT 0,
+    created_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_templates_kind ON article_templates(template_kind, is_builtin DESC, name ASC);
+
 CREATE VIRTUAL TABLE IF NOT EXISTS articles_fts USING fts5(
     article_id UNINDEXED,
     title,
@@ -250,7 +285,12 @@ CREATE VIRTUAL TABLE IF NOT EXISTS articles_fts USING fts5(
 
 
 def init_schema(conn: sqlite3.Connection) -> None:
-    """Create all tables, indexes, and FTS5 virtual table if missing."""
+    """Enable WAL once during schema setup and create tables, indexes, and FTS5 table."""
+    # Gene - Dec, 16, 2026: Enable WAL mode once during DB init instead of every connection
+    try:
+        conn.execute("PRAGMA journal_mode=WAL")
+    except sqlite3.OperationalError:
+        pass
     conn.executescript(SCHEMA_SQL)
 
 

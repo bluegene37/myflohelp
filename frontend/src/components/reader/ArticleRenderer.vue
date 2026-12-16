@@ -9,10 +9,10 @@
     ></div>
 
     <LightboxModal
-      v-if="lightboxSrc"
-      :src="lightboxSrc"
-      :caption="lightboxCaption"
-      @close="lightboxSrc = ''"
+      v-if="lightboxImages.length > 0"
+      :images="lightboxImages"
+      :initial-index="lightboxIndex"
+      @close="lightboxImages = []"
     />
   </div>
 </template>
@@ -30,13 +30,16 @@ const props = defineProps({
 
 const ui = useUiStore()
 const containerRef = ref(null)
-const lightboxSrc = ref('')
-const lightboxCaption = ref('')
+// Gene - Dec, 16, 2026: Pass full article image gallery to upgraded LightboxModal
+// const lightboxSrc = ref('')
+// const lightboxCaption = ref('')
+const lightboxImages = ref([])
+const lightboxIndex = ref(0)
 
 const safeHtml = computed(() =>
   DOMPurify.sanitize(props.html || '', {
-    ADD_TAGS: ['figure', 'figcaption'],
-    ADD_ATTR: ['data-callout', 'loading', 'id', 'class', 'target', 'rel']
+    ADD_TAGS: ['figure', 'figcaption', 'input'],
+    ADD_ATTR: ['data-callout', 'data-type', 'data-checked', 'loading', 'id', 'class', 'target', 'rel', 'type', 'checked', 'disabled']
   })
 )
 
@@ -92,10 +95,16 @@ async function enhanceArticleDom() {
 function handleContainerClick(e) {
   const img = e.target.closest('img')
   if (img && img.src) {
-    const fig = img.closest('figure')
-    const cap = fig?.querySelector('figcaption')?.textContent || img.alt || ''
-    lightboxSrc.value = img.src
-    lightboxCaption.value = cap
+    // Gene - Dec, 16, 2026: Build article image list for prev/next navigation in lightbox
+    const allImgs = Array.from(containerRef.value?.querySelectorAll('img') || [])
+    const items = allImgs.map((el) => {
+      const fig = el.closest('figure')
+      const cap = fig?.querySelector('figcaption')?.textContent || el.alt || ''
+      return { src: el.src, caption: cap }
+    })
+    const idx = allImgs.indexOf(img)
+    lightboxImages.value = items.length ? items : [{ src: img.src, caption: img.alt || '' }]
+    lightboxIndex.value = idx >= 0 ? idx : 0
   }
 }
 

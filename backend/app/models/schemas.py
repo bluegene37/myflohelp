@@ -138,3 +138,43 @@ class SettingsUpdateRequest(BaseModel):
     support_phone: str | None = None
     gemini_api_key: str | None = None
     gemini_model: str | None = None
+
+
+# Gene - Dec, 16, 2026: Schemas for article/snippet templates, media metadata, and article bulk actions
+TemplateKindType = Literal["article", "snippet"]
+
+
+class TemplateCreateRequest(BaseModel):
+    name: str = Field(min_length=1, max_length=120)
+    slug: str | None = None
+    description: str = ""
+    template_kind: TemplateKindType = "article"
+    doc_type: DocType = "user_guide"
+    audience: AudienceType = "public"
+    category_slug: str = ""
+    icon: str = "FileText"
+    tags: list[str] = Field(default_factory=list)
+    content_md: str = ""
+
+
+class TemplateUpdateRequest(BaseModel):
+    name: str | None = None
+    slug: str | None = None
+    description: str | None = None
+    template_kind: TemplateKindType | None = None
+    doc_type: DocType | None = None
+    audience: AudienceType | None = None
+    category_slug: str | None = None
+    icon: str | None = None
+    tags: list[str] | None = None
+    content_md: str | None = None
+
+
+class ArticleBulkActionRequest(BaseModel):
+    article_ids: list[int] = Field(min_length=1, max_length=200)
+    action: Literal["publish", "draft", "archive", "delete"]
+
+
+class MediaUpdateRequest(BaseModel):
+    alt_text: str | None = None
+    filename: str | None = None

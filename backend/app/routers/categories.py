@@ -58,6 +58,10 @@ def update_category(
 
     name = body.name.strip() if body.name is not None else existing["name"]
     slug = slugify(body.slug) if body.slug is not None else existing["slug"]
+    # Gene - Dec, 16, 2026: Reject duplicate category slugs before UPDATE hits SQLite UNIQUE constraint
+    dup = conn.execute("SELECT id FROM categories WHERE slug = ? AND id != ?", (slug, category_id)).fetchone()
+    if dup:
+        raise HTTPException(status_code=400, detail="Category slug already exists")
     icon = body.icon if body.icon is not None else existing["icon"]
     desc = body.description if body.description is not None else existing["description"]
     sort_order = body.sort_order if body.sort_order is not None else existing["sort_order"]

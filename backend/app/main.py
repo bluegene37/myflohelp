@@ -10,7 +10,9 @@ from fastapi.staticfiles import StaticFiles
 from .config import Settings, get_settings
 from .database import get_db
 from .init_db import initialize_database
-from .routers import ai, articles, auth, categories, context, exports, feedback_settings, imports, search
+# Gene - Dec, 16, 2026: Mount templates and media routers and log ephemeral JWT warning
+# from .routers import ai, articles, auth, categories, context, exports, feedback_settings, imports, search
+from .routers import ai, articles, auth, categories, context, exports, feedback_settings, imports, media, search, templates
 from .services.exporter_pdf import find_browser_executable
 from .services.gemini_service import is_ai_configured
 
@@ -50,6 +52,10 @@ async def lifespan(app: FastAPI):
     settings = get_settings()
     settings.ensure_directories()
     configure_file_logging(settings)
+    if settings.jwt_secret_is_ephemeral:
+        logging.getLogger(__name__).warning(
+            "MYFLO_JWT_SECRET is unset; using an ephemeral random signing key (sessions reset on restart)."
+        )
     initialize_database(seed_welcome=True)
     yield
 
@@ -59,7 +65,9 @@ configure_file_logging(settings)
 
 app = FastAPI(
     title="myFLO Help Center API",
-    version="1.0.0",
+    # Gene - Dec, 16, 2026: Read release version from version.json instead of hardcoding 1.0.0
+    # version="1.0.0",
+    version=str(settings.release_info["version"]),
     # Gene - Dec 15, 2026: Disable Swagger/ReDoc/OpenAPI schema endpoints in production
     docs_url=None if settings.is_production else "/docs",
     redoc_url=None if settings.is_production else "/redoc",
@@ -115,6 +123,8 @@ app.include_router(ai.router)
 app.include_router(exports.router)
 app.include_router(context.router)
 app.include_router(feedback_settings.router)
+app.include_router(templates.router)
+app.include_router(media.router)
 
 
 @app.get("/api/health")
@@ -126,6 +136,7 @@ def health_check():
         "environment": current.resolved_app_env,
         "is_serverless": current.is_vercel,
         "ephemeral_storage": current.is_vercel,
+        "release": current.release_info,
     }
 
 
@@ -133,6 +144,7 @@ def health_check():
 @app.get("/api/v1/runtime")
 def runtime_info(conn=Depends(get_db)):
     current = get_settings()
+    active_users = conn.execute("SELECT COUNT(*) FROM users WHERE is_active = 1").fetchone()[0]
     label_map = {
         "preview": "PREVIEW ENVIRONMENT",
         "staging": "STAGING ENVIRONMENT",
@@ -147,6 +159,12 @@ def runtime_info(conn=Depends(get_db)):
         "ephemeral_storage": current.is_vercel,
         "git_branch": current.git_branch,
         "git_sha": current.git_sha,
+        # Gene - Dec, 16, 2026: Expose release info and auth diagnostics to the UI
+        "release": current.release_info,
+        "auth_status": {
+            "has_users": active_users > 0,
+            "ephemeral_jwt_secret": current.jwt_secret_is_ephemeral,
+        },
         "staging_banner": {
             "enabled": current.staging_banner_enabled,
             "label": label_map.get(current.resolved_app_env, "STAGING ENVIRONMENT"),

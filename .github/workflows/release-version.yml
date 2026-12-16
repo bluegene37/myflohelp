@@ -1,0 +1,121 @@
+# Gene - Dec, 16, 2026: Auto-bump version, build number, and UTC release timestamp on main
+name: Auto Release Version
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+    inputs:
+      bump:
+        description: Version increment type
+        required: true
+        default: patch
+        type: choice
+        options:
+          - patch
+          - minor
+          - major
+
+permissions:
+  contents: write
+
+jobs:
+  bump-version:
+    if: github.event_name == 'workflow_dispatch' || (!contains(github.event.head_commit.message, '[release-bump]') && github.actor != 'github-actions[bot]')
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Increment version and release timestamp
+        id: bump
+        shell: python3 {0}
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_BUMP: ${{ github.event.inputs.bump }}
+          HEAD_MSG: ${{ github.event.head_commit.message }}
+          COMMIT_SHA: ${{ github.sha }}
+        run: |
+          import datetime
+          import json
+          import os
+          from pathlib import Path
+
+          version_path = Path("version.json")
+          pkg_path = Path("frontend/package.json")
+
+          if version_path.exists():
+              data = json.loads(version_path.read_text(encoding="utf-8"))
+          else:
+              data = {"version": "1.0.0", "build_number": 0, "released_at": "", "commit_sha": ""}
+
+          current_version = str(data.get("version", "1.0.0")).strip()
+          parts = [int(p) for p in current_version.split(".")[:3]]
+          while len(parts) < 3:
+              parts.append(0)
+          major, minor, patch = parts
+
+          event_name = os.environ.get("EVENT_NAME", "")
+          msg = os.environ.get("HEAD_MSG", "").lower()
+          if event_name == "workflow_dispatch":
+              bump_kind = os.environ.get("INPUT_BUMP", "patch").strip().lower()
+          elif "[major]" in msg:
+              bump_kind = "major"
+          elif "[minor]" in msg:
+              bump_kind = "minor"
+          else:
+              bump_kind = "patch"
+
+          if bump_kind == "major":
+              major += 1
+              minor = 0
+              patch = 0
+          elif bump_kind == "minor":
+              minor += 1
+              patch = 0
+          else:
+              patch += 1
+
+          new_version = f"{major}.{minor}.{patch}"
+          build_number = int(data.get("build_number", 0)) + 1
+          released_at = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+          short_sha = os.environ.get("COMMIT_SHA", "")[:7]
+
+          new_data = {
+              "version": new_version,
+              "build_number": build_number,
+              "released_at": released_at,
+              "commit_sha": short_sha,
+          }
+          version_path.write_text(json.dumps(new_data, indent=2) + "\n", encoding="utf-8")
+
+          if pkg_path.exists():
+              pkg = json.loads(pkg_path.read_text(encoding="utf-8"))
+              pkg["version"] = new_version
+              pkg_path.write_text(json.dumps(pkg, indent=2) + "\n", encoding="utf-8")
+
+          gh_out = os.environ.get("GITHUB_OUTPUT")
+          if gh_out:
+              with open(gh_out, "a", encoding="utf-8") as fh:
+                  fh.write(f"new_version={new_version}\n")
+                  fh.write(f"build_number={build_number}\n")
+                  fh.write(f"released_at={released_at}\n")
+
+          print(f"Bumped to v{new_version} (build {build_number}) at {released_at}")
+
+      - name: Commit and tag release version
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add version.json frontend/package.json
+          if git diff --cached --quiet; then
+            echo "No version changes to commit."
+            exit 0
+          fi
+          NEW_VER="${{ steps.bump.outputs.new_version }}"
+          git commit -m "chore(release): v${NEW_VER} [release-bump]"
+          git tag -a "v${NEW_VER}" -m "Release v${NEW_VER} (build ${{ steps.bump.outputs.build_number }})"
+          git push origin HEAD:main --follow-tags

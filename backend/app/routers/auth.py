@@ -20,6 +20,13 @@ router = APIRouter(prefix="/api/v1", tags=["auth"])
 def login(body: LoginRequest, request: Request, response: Response, conn=Depends(get_db)):
     # Gene - Dec 15, 2026: Rate-limit login attempts per client IP
     login_limiter.check(request)
+    # Gene - Dec, 16, 2026: Return a clear 503 hint when no active staff accounts exist yet
+    active_count = conn.execute("SELECT COUNT(*) FROM users WHERE is_active = 1").fetchone()[0]
+    if active_count == 0:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="No active staff accounts exist yet. Set MYFLO_DEFAULT_ADMIN_EMAIL and MYFLO_DEFAULT_ADMIN_PASSWORD in .env and restart the server.",
+        )
     email = body.email.lower().strip()
     row = conn.execute("SELECT * FROM users WHERE email = ?", (email,)).fetchone()
     if not row or not row["is_active"] or not verify_password(body.password, row["password_hash"]):

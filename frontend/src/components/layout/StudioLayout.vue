@@ -1,9 +1,31 @@
 <!-- Gene - Dec 12, 2026: Staff Authoring Studio layout with emerald sidebar navigation and triage count badge -->
+<!-- Gene - Dec, 16, 2026: Added Templates, Media Library, mobile drawer toggle, shared studio store, and release badge -->
 <template>
-  <div class="min-h-[calc(100vh-var(--myflo-banner-h,0px))] flex bg-[#F6FAF8] dark:bg-[#0B1411]">
-    <aside class="w-64 shrink-0 border-r border-[#E2EDE7] bg-white flex flex-col dark:border-[#1E332B] dark:bg-[#121F1A]">
-      <div class="h-1 w-full myflo-hero-gradient"></div>
-      <div class="flex items-center justify-between border-b border-[#E2EDE7] px-4 py-3.5 dark:border-[#1E332B]">
+  <div class="min-h-[calc(100vh-var(--myflo-banner-h,0px))] flex flex-col md:flex-row bg-[#F6FAF8] dark:bg-[#0B1411]">
+    <!-- Mobile Studio Top Bar -->
+    <div class="flex items-center justify-between border-b border-[#E2EDE7] bg-white px-4 py-2.5 md:hidden dark:border-[#1E332B] dark:bg-[#121F1A]">
+      <RouterLink to="/" class="flex items-center gap-2">
+        <img src="/myflo-logo.png" alt="myFLO" class="h-5 w-auto" />
+        <span class="rounded bg-[#ECF7F1] px-1.5 py-0.5 text-[10px] font-bold uppercase text-[#0A8F5C] dark:bg-[#1A2D26] dark:text-[#52B667]">
+          Studio
+        </span>
+      </RouterLink>
+      <button
+        type="button"
+        @click="mobileOpen = !mobileOpen"
+        class="myflo-btn-secondary !px-2.5 !py-1 !text-xs"
+      >
+        <Menu class="h-4 w-4" />
+        Menu
+      </button>
+    </div>
+
+    <aside
+      :class="mobileOpen ? 'flex' : 'hidden md:flex'"
+      class="w-full md:w-64 shrink-0 border-r border-[#E2EDE7] bg-white flex-col dark:border-[#1E332B] dark:bg-[#121F1A]"
+    >
+      <div class="h-1 w-full myflo-hero-gradient hidden md:block"></div>
+      <div class="hidden md:flex items-center justify-between border-b border-[#E2EDE7] px-4 py-3.5 dark:border-[#1E332B]">
         <RouterLink to="/" class="flex items-center gap-2">
           <img src="/myflo-logo.png" alt="myFLO" class="h-6 w-auto" />
           <span class="rounded bg-[#ECF7F1] px-1.5 py-0.5 text-[10px] font-bold uppercase text-[#0A8F5C] dark:bg-[#1A2D26] dark:text-[#52B667]">
@@ -17,6 +39,7 @@
           v-for="item in navItems"
           :key="item.to"
           :to="item.to"
+          @click="mobileOpen = false"
           exact-active-class="bg-[#ECF7F1] text-[#0A8F5C] font-semibold dark:bg-[#1A2D26] dark:text-[#52B667]"
           class="flex items-center justify-between rounded-xl px-3 py-2.5 text-[#4B6359] transition hover:bg-[#F6FAF8] hover:text-[#10221B] dark:text-[#98B3A7] dark:hover:bg-[#172821]"
         >
@@ -35,6 +58,7 @@
         <div class="pt-4 mt-4 border-t border-[#E2EDE7] dark:border-[#1E332B]">
           <RouterLink
             to="/studio/editor"
+            @click="mobileOpen = false"
             class="myflo-btn-primary w-full"
           >
             <PlusCircle class="h-4 w-4" />
@@ -67,10 +91,13 @@
             <LogOut class="h-3.5 w-3.5" />
           </button>
         </div>
+        <div v-if="runtime.releaseBadgeText" class="px-2 pt-1 font-mono text-[10px] text-[#4B6359] dark:text-[#98B3A7]">
+          {{ runtime.releaseBadgeText }}
+        </div>
       </div>
     </aside>
 
-    <div class="flex-1 min-w-0 p-6 lg:p-8">
+    <div class="flex-1 min-w-0 p-4 sm:p-6 lg:p-8">
       <RouterView @refresh-counts="loadTriageCount" />
     </div>
   </div>
@@ -78,6 +105,7 @@
 
 <script setup>
 // Gene - Dec 12, 2026: Studio navigation items and triage badge loading
+// Gene - Dec, 16, 2026: Share studioStore analytics and include Templates & Media Library routes
 import { computed, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import {
@@ -85,29 +113,37 @@ import {
   ExternalLink,
   FileText,
   FolderTree,
+  Images,
   Inbox,
+  LayoutTemplate,
   LogOut,
+  Menu,
   Moon,
   PlusCircle,
   Settings,
   Sun,
   UploadCloud
 } from 'lucide-vue-next'
-import { apiRequest } from '@/services/api'
 import { useAuthStore } from '@/stores/auth'
+import { useRuntimeStore } from '@/stores/runtime'
+import { useStudioStore } from '@/stores/studio'
 import { useUiStore } from '@/stores/ui'
 
 const auth = useAuthStore()
+const runtime = useRuntimeStore()
+const studio = useStudioStore()
 const ui = useUiStore()
 const router = useRouter()
-const triageCount = ref(0)
+const mobileOpen = ref(false)
 
 const navItems = computed(() => {
   const base = [
     { to: '/studio', label: 'Dashboard', icon: BarChart3 },
     { to: '/studio/import', label: 'Upload & Scan', icon: UploadCloud },
-    { to: '/studio/triage', label: 'Import Triage', icon: Inbox, badge: triageCount.value },
+    { to: '/studio/triage', label: 'Import Triage', icon: Inbox, badge: studio.triageCount },
     { to: '/studio/articles', label: 'All Articles', icon: FileText },
+    { to: '/studio/templates', label: 'Templates', icon: LayoutTemplate },
+    { to: '/studio/media', label: 'Media Library', icon: Images },
     { to: '/studio/categories', label: 'Categories', icon: FolderTree }
   ]
   if (auth.isAdmin) {
@@ -117,12 +153,7 @@ const navItems = computed(() => {
 })
 
 async function loadTriageCount() {
-  try {
-    const res = await apiRequest('/api/v1/studio/analytics')
-    triageCount.value = res.status_counts?.triage || 0
-  } catch {
-    triageCount.value = 0
-  }
+  await studio.loadAnalytics(true)
 }
 
 async function handleLogout() {
@@ -130,5 +161,7 @@ async function handleLogout() {
   router.push('/')
 }
 
-onMounted(loadTriageCount)
+onMounted(() => {
+  studio.loadAnalytics()
+})
 </script>

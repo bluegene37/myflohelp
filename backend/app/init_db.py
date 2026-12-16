@@ -155,6 +155,272 @@ flowchart LR
     },
 ]
 
+# Gene - Dec, 16, 2026: Built-in article templates and reusable editor snippets
+DEFAULT_TEMPLATES = [
+    {
+        "slug": "tpl-customer-user-guide",
+        "name": "Customer User Guide",
+        "description": "Standard customer-facing manual with overview, step-by-step screenshots, and FAQ.",
+        "template_kind": "article",
+        "doc_type": "user_guide",
+        "audience": "public",
+        "category_slug": "getting-started",
+        "icon": "BookOpen",
+        "tags_json": '["user-guide","manual"]',
+        "content_md": """# Module or Feature User Guide
+
+Short 1-2 sentence overview explaining what this screen or workflow helps the customer achieve.
+
+> [!NOTE]
+> **Before you start:** List any required user permissions, myFLO module licenses, or initial settings.
+
+## Overview
+
+Explain when to use this screen and how it fits into the overall myFLO workflow.
+
+## Step-by-Step Instructions
+
+### 1. Open the Screen
+
+1. Navigate to **Module Menu -> Screen Name** in myFLO.
+2. Check the default filters or date range before loading records.
+
+### 2. Complete the Main Action
+
+1. Enter or select the required fields described below.
+2. Click **Save** or **Confirm** to apply changes.
+
+| Field / Button | Purpose | Notes |
+| :--- | :--- | :--- |
+| **Field 1** | Describe what this input controls | Required |
+| **Field 2** | Optional setting or filter | Defaults to active branch |
+
+## Common Questions & Tips
+
+> [!TIP]
+> Add a helpful shortcut or time-saving workflow tip for everyday operators.
+""",
+    },
+    {
+        "slug": "tpl-step-by-step-howto",
+        "name": "Step-by-Step How-To",
+        "description": "Focused task checklist for completing one specific workflow quickly.",
+        "template_kind": "article",
+        "doc_type": "how_to",
+        "audience": "public",
+        "category_slug": "getting-started",
+        "icon": "ListChecks",
+        "tags_json": '["how-to","checklist"]',
+        "content_md": """# How to Complete This Task
+
+Quick instructions to accomplish this task in myFLO in just a few minutes.
+
+## Prerequisites
+
+- [ ] Active myFLO login with access to the target screen
+- [ ] Any required customer, job, or branch record created
+
+## Steps
+
+1. Open the target screen from the left menu.
+2. Select the item you want to update.
+3. Review the confirmation prompt and click **Save**.
+
+> [!TIP]
+> Verify the updated status appears in the grid before closing the screen.
+
+## What to Check Next
+
+- Confirm related records or notifications updated as expected.
+""",
+    },
+    {
+        "slug": "tpl-monthly-release-notes",
+        "name": "Monthly Release Notes",
+        "description": "Structured announcement highlighting new features, improvements, and fixes.",
+        "template_kind": "article",
+        "doc_type": "release_note",
+        "audience": "public",
+        "category_slug": "release-notes-updates",
+        "icon": "Sparkles",
+        "tags_json": '["release-notes","updates"]',
+        "content_md": """# myFLO Release Notes — Month Year
+
+Summary of new capabilities, workflow speedups, and bug fixes included in this release.
+
+## Highlights
+
+- **Feature Name:** Describe the key new capability and how users benefit.
+- **Workflow Enhancement:** Outline what changed on an existing screen.
+
+## Improvements & Fixes
+
+| Area | Change Summary | Impact |
+| :--- | :--- | :--- |
+| **Job Scheduler** | Describe improvement | Faster daily dispatch |
+| **Invoicing** | Describe fix | Cleaner PDF output |
+
+> [!IMPORTANT]
+> Note any action administrators need to take after upgrading (for example, role permissions or new settings).
+""",
+    },
+    {
+        "slug": "tpl-internal-support-sop",
+        "name": "Internal Support SOP",
+        "description": "Internal support team runbook covering triage, diagnostics, and escalation.",
+        "template_kind": "article",
+        "doc_type": "internal_sop",
+        "audience": "internal",
+        "category_slug": "internal-support-setup",
+        "icon": "Shield",
+        "tags_json": '["sop","support","internal"]',
+        "content_md": """# Internal Support SOP — Topic
+
+Standard operating procedure for myFLO support staff handling this issue or setup task.
+
+> [!WARNING]
+> **Internal Only:** Do not share server paths, credentials, or internal diagnostics directly with external customers.
+
+## When to Use This SOP
+
+Describe the customer symptom, error message, or onboarding request that triggers this procedure.
+
+## Diagnostic Checklist
+
+1. Confirm customer site version and affected user role.
+2. Reproduce or inspect logs on the target environment.
+3. Apply the verified resolution steps below.
+
+## Resolution Steps
+
+1. Step one description.
+2. Step two description.
+3. Confirm with the customer that the workflow works normally.
+
+## Escalation Criteria
+
+- Escalate to Engineering if the issue persists after clearing cache or verifying permissions.
+- Include screenshots, user ID, and exact timestamps in the ticket.
+""",
+    },
+    {
+        "slug": "tpl-troubleshooting-guide",
+        "name": "Troubleshooting Guide",
+        "description": "Symptom, root cause, and step-by-step fix format for resolving common errors.",
+        "template_kind": "article",
+        "doc_type": "how_to",
+        "audience": "public",
+        "category_slug": "getting-started",
+        "icon": "Wrench",
+        "tags_json": '["troubleshooting","errors"]',
+        "content_md": """# Troubleshooting: Issue Title
+
+Use this guide when users encounter this symptom or error message in myFLO.
+
+## Symptoms
+
+- Error message or unexpected behavior seen on screen.
+- Affected screen or workflow step.
+
+## Quick Causes & Fixes
+
+| Symptom | Likely Cause | Fix |
+| :--- | :--- | :--- |
+| Action button disabled | Missing role permission | Ask an admin to grant access |
+| Record not visible | Date filter too narrow | Widen the date range filter |
+
+## Step-by-Step Resolution
+
+1. Check the active filters and selected branch.
+2. Refresh the screen and retry the action.
+3. If the problem continues, take a screenshot of the error and contact myFLO Support.
+""",
+    },
+    {
+        "slug": "tpl-developer-api-reference",
+        "name": "Developer & API Reference",
+        "description": "Technical specification with architecture diagram, endpoint contract, and config notes.",
+        "template_kind": "article",
+        "doc_type": "dev_doc",
+        "audience": "developer",
+        "category_slug": "developer-api-documentation",
+        "icon": "Code2",
+        "tags_json": '["developer","api","architecture"]',
+        "content_md": """# Component or API Specification
+
+Technical design and integration details for myFLO developers.
+
+## Architecture Flow
+
+```mermaid
+flowchart LR
+  Client[Client Screen] --> API[Backend Service]
+  API --> DB[(Database)]
+```
+
+## Configuration & Endpoints
+
+| Setting / Route | Type | Description |
+| :--- | :--- | :--- |
+| `GET /api/v1/example` | JSON | Describe payload and auth requirements |
+
+## Edge Cases & Testing Notes
+
+- Document validation rules, timeout behavior, and backward compatibility checks.
+""",
+    },
+    {
+        "slug": "snip-prerequisites-callout",
+        "name": "Prerequisites Callout",
+        "description": "Reusable note box listing permissions and setup prerequisites.",
+        "template_kind": "snippet",
+        "doc_type": "user_guide",
+        "audience": "public",
+        "category_slug": "",
+        "icon": "Info",
+        "tags_json": '["snippet","callout"]',
+        "content_md": """> [!NOTE]
+> **Prerequisites:** Confirm your user account has permission to open this screen and that the required module is enabled.
+""",
+    },
+    {
+        "slug": "snip-screenshot-step-block",
+        "name": "Screenshot Step Block",
+        "description": "Consistent numbered step heading with placeholder screenshot caption.",
+        "template_kind": "snippet",
+        "doc_type": "user_guide",
+        "audience": "public",
+        "category_slug": "",
+        "icon": "Image",
+        "tags_json": '["snippet","screenshot"]',
+        "content_md": """### Step Title
+
+1. Describe the button or field the user interacts with.
+2. Verify the confirmation message appears.
+
+*Replace this line with your pasted screenshot and caption (`Figure 1: Screen description`).*
+""",
+    },
+    {
+        "slug": "snip-support-contact-table",
+        "name": "myFLO Support Contact Block",
+        "description": "Standard myFLO support email and phone table for article footers.",
+        "template_kind": "snippet",
+        "doc_type": "user_guide",
+        "audience": "public",
+        "category_slug": "",
+        "icon": "LifeBuoy",
+        "tags_json": '["snippet","support"]',
+        "content_md": """## Need More Help?
+
+| Channel | Details |
+| :--- | :--- |
+| **Support Email** | `support@myflo.com.au` |
+| **Support Phone** | `02 9146 6210` |
+""",
+    },
+]
+
 
 def initialize_database(seed_welcome: bool = True) -> None:
     """Create schema and seed default admin user, categories, settings, and welcome article."""
@@ -214,6 +480,33 @@ def initialize_database(seed_welcome: bool = True) -> None:
                 (k, v, now),
             )
 
+        # Gene - Dec, 16, 2026: Seed built-in article templates and snippets idempotently
+        for tpl in DEFAULT_TEMPLATES:
+            conn.execute(
+                """
+                INSERT OR IGNORE INTO article_templates (
+                    slug, name, description, template_kind, doc_type, audience,
+                    category_slug, icon, tags_json, content_md, is_builtin,
+                    created_by, created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?)
+                """,
+                (
+                    tpl["slug"],
+                    tpl["name"],
+                    tpl["description"],
+                    tpl["template_kind"],
+                    tpl["doc_type"],
+                    tpl["audience"],
+                    tpl["category_slug"],
+                    tpl["icon"],
+                    tpl["tags_json"],
+                    tpl["content_md"],
+                    admin_id,
+                    now,
+                    now,
+                ),
+            )
+
         # Gene - Dec 12, 2026: Seed a starter Getting Started article if empty
         if seed_welcome:
             article_count = conn.execute("SELECT COUNT(*) FROM articles").fetchone()[0]
@@ -258,8 +551,9 @@ def initialize_database(seed_welcome: bool = True) -> None:
                     "INSERT INTO article_screen_keys (article_id, screen_key, legacy_doc_id, is_primary) VALUES (?, 'HOME', '', 1)",
                     (art_id,),
                 )
-                from .database import sync_article_fts
-                sync_article_fts(conn, art_id)
+                # Gene - Dec, 16, 2026: save_article_content_and_sync already updates FTS5
+                # from .database import sync_article_fts
+                # sync_article_fts(conn, art_id)
 
                 # Gene - Dec 14, 2026: Seed additional staging sample articles when enabled (e.g., Vercel preview)
                 if settings.seed_demo_data_enabled:
@@ -307,7 +601,8 @@ def initialize_database(seed_welcome: bool = True) -> None:
                             "INSERT INTO article_screen_keys (article_id, screen_key, legacy_doc_id, is_primary) VALUES (?, ?, '', 1)",
                             (s_art_id, sample["screen_key"]),
                         )
-                        sync_article_fts(conn, s_art_id)
+                        # Gene - Dec, 16, 2026: save_article_content_and_sync already updates FTS5
+                        # sync_article_fts(conn, s_art_id)
 
 
 if __name__ == "__main__":

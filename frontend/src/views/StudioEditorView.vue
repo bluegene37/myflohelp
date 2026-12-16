@@ -27,9 +27,37 @@
           Revisions
         </button>
 
+        <!-- Gene - Dec, 16, 2026: Load template, save as reusable template, toggle metadata inspector, and fallback print PDF -->
+        <button type="button" @click="showTemplatePicker = true" class="myflo-btn-secondary !text-xs">
+          <LayoutTemplate class="h-3.5 w-3.5 text-[#0A8F5C]" />
+          Templates
+        </button>
+        <button type="button" @click="openSaveTemplateModal" class="myflo-btn-secondary !text-xs">
+          Save as Template
+        </button>
+        <button
+          type="button"
+          @click="showInspector = !showInspector"
+          class="myflo-btn-secondary !text-xs"
+          :title="showInspector ? 'Hide metadata panel' : 'Show metadata panel'"
+        >
+          <PanelRightClose v-if="showInspector" class="h-3.5 w-3.5" />
+          <PanelRightOpen v-else class="h-3.5 w-3.5" />
+          Settings
+        </button>
+
         <a
-          v-if="isEdit"
+          v-if="isEdit && runtime.capabilities.pdf_export"
           :href="`/api/v1/articles/${form.slug}/export/pdf`"
+          class="myflo-btn-secondary !text-xs"
+        >
+          PDF
+        </a>
+        <a
+          v-else-if="isEdit"
+          :href="`/api/v1/articles/${form.slug}/export/print?autoprint=1`"
+          target="_blank"
+          rel="noopener noreferrer"
           class="myflo-btn-secondary !text-xs"
         >
           PDF
@@ -53,7 +81,7 @@
 
     <div class="grid gap-6 xl:grid-cols-12 items-start">
       <!-- Main Editor Column -->
-      <div class="xl:col-span-8 space-y-4">
+      <div :class="showInspector ? 'xl:col-span-8' : 'xl:col-span-12'" class="space-y-4">
         <div class="rounded-2xl border border-[#DCEAE2] bg-white p-5 space-y-3 dark:border-[#1E332B] dark:bg-[#121F1A]">
           <input
             v-model="form.title"
@@ -69,11 +97,11 @@
           />
         </div>
 
-        <TipTapEditor v-model="form.content_md" />
+        <TipTapEditor ref="editorRef" v-model="form.content_md" />
       </div>
 
       <!-- Right Metadata Column -->
-      <div class="xl:col-span-4 space-y-4">
+      <div v-show="showInspector" class="xl:col-span-4 space-y-4">
         <div class="rounded-2xl border border-[#DCEAE2] bg-white p-5 space-y-4 text-xs dark:border-[#1E332B] dark:bg-[#121F1A]">
           <h2 class="text-sm font-bold text-[#10221B] dark:text-[#EDF5F0]">Publishing &amp; Metadata</h2>
 
@@ -186,33 +214,94 @@
       @close="showRevisions = false"
       @rollback="handleRollback"
     />
+
+    <TemplatePickerModal
+      v-if="showTemplatePicker"
+      @close="showTemplatePicker = false"
+      @select="applyTemplate"
+    />
+
+    <!-- Save As Template Modal -->
+    <Teleport to="body">
+      <div
+        v-if="showSaveTemplate"
+        class="fixed inset-0 z-[75] flex items-center justify-center bg-black/55 p-4 backdrop-blur-sm"
+        @click.self="showSaveTemplate = false"
+      >
+        <form
+          @submit.prevent="submitSaveTemplate"
+          class="w-full max-w-md rounded-2xl border border-[#DCEAE2] bg-white p-6 space-y-4 shadow-2xl text-xs dark:border-[#1E332B] dark:bg-[#121F1A]"
+        >
+          <div class="flex items-center justify-between">
+            <h3 class="text-base font-bold text-[#10221B] dark:text-[#EDF5F0]">Save as Reusable Template</h3>
+            <button type="button" @click="showSaveTemplate = false" class="text-[#4B6359]">Close</button>
+          </div>
+          <div>
+            <label class="block font-semibold mb-1">Template Name</label>
+            <input v-model="tplForm.name" required type="text" placeholder="e.g. Monthly Billing SOP" class="w-full rounded-lg border border-[#DCEAE2] bg-[#F6FAF8] px-3 py-2 dark:border-[#1E332B] dark:bg-[#0B1411]" />
+          </div>
+          <div>
+            <label class="block font-semibold mb-1">Template Kind</label>
+            <select v-model="tplForm.template_kind" class="w-full rounded-lg border border-[#DCEAE2] bg-[#F6FAF8] px-3 py-2 dark:border-[#1E332B] dark:bg-[#0B1411]">
+              <option value="article">Full Article Template</option>
+              <option value="snippet">Reusable Snippet Block</option>
+            </select>
+          </div>
+          <div>
+            <label class="block font-semibold mb-1">Short Description</label>
+            <input v-model="tplForm.description" type="text" placeholder="When authors should use this template" class="w-full rounded-lg border border-[#DCEAE2] bg-[#F6FAF8] px-3 py-2 dark:border-[#1E332B] dark:bg-[#0B1411]" />
+          </div>
+          <div class="flex justify-end gap-2 pt-2">
+            <button type="button" @click="showSaveTemplate = false" class="myflo-btn-secondary">Cancel</button>
+            <button type="submit" :disabled="savingTemplate" class="myflo-btn-primary">
+              {{ savingTemplate ? 'Saving...' : 'Save Template' }}
+            </button>
+          </div>
+        </form>
+      </div>
+    </Teleport>
   </div>
 </template>
 
 <script setup>
 // Gene - Dec 12, 2026: Article editor state, AI standardization preview, and revision rollback
-import { computed, onMounted, reactive, ref } from 'vue'
+// Gene - Dec, 16, 2026: Add template loading/saving, collapsible metadata inspector, Ctrl+S save, and PDF fallback
+import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { History, Sparkles } from 'lucide-vue-next'
+import { History, LayoutTemplate, PanelRightClose, PanelRightOpen, Sparkles } from 'lucide-vue-next'
 import { apiRequest } from '@/services/api'
+import { useRuntimeStore } from '@/stores/runtime'
 import { useSearchStore } from '@/stores/search'
 import { useUiStore } from '@/stores/ui'
 import TipTapEditor from '@/components/studio/TipTapEditor.vue'
 import RevisionDiffModal from '@/components/studio/RevisionDiffModal.vue'
+import TemplatePickerModal from '@/components/studio/TemplatePickerModal.vue'
 
 const emit = defineEmits(['refresh-counts'])
 const route = useRoute()
 const router = useRouter()
 const ui = useUiStore()
+const runtime = useRuntimeStore()
 const searchStore = useSearchStore()
 
 const isEdit = computed(() => Boolean(route.params.id))
 const categories = ref([])
 const saving = ref(false)
 const showRevisions = ref(false)
+const showInspector = ref(true)
+const showTemplatePicker = ref(false)
+const showSaveTemplate = ref(false)
+const savingTemplate = ref(false)
+const editorRef = ref(null)
 const aiLoading = ref(false)
 const aiProposal = ref(null)
 const tagsText = ref('')
+
+const tplForm = reactive({
+  name: '',
+  description: '',
+  template_kind: 'article'
+})
 
 const form = reactive({
   title: '',
@@ -233,7 +322,73 @@ function addScreenKey() {
   form.screen_keys.push({ screen_key: '', legacy_doc_id: '', is_primary: form.screen_keys.length === 0 })
 }
 
+function applyTemplate(tpl) {
+  showTemplatePicker.value = false
+  if (!tpl) {
+    if (!isEdit.value) {
+      form.title = ''
+      form.summary = ''
+      form.content_md = ''
+      tagsText.value = ''
+    }
+    return
+  }
+  if (form.content_md.trim() && !window.confirm(`Replace current editor content with template "${tpl.name}"?`)) {
+    return
+  }
+  if (!form.title.trim()) form.title = tpl.name
+  form.summary = form.summary || tpl.description || ''
+  form.doc_type = tpl.doc_type || form.doc_type
+  form.audience = tpl.audience || form.audience
+  if (tpl.category_slug) {
+    const matchCat = categories.value.find((c) => c.slug === tpl.category_slug)
+    if (matchCat) form.category_id = matchCat.id
+  }
+  if (tpl.tags?.length) {
+    tagsText.value = tpl.tags.join(', ')
+  }
+  form.content_md = tpl.content_md || ''
+  ui.notify(`Loaded template "${tpl.name}"`)
+}
+
+function openSaveTemplateModal() {
+  editorRef.value?.flush()
+  tplForm.name = form.title ? `${form.title} Template` : ''
+  tplForm.description = form.summary || ''
+  tplForm.template_kind = 'article'
+  showSaveTemplate.value = true
+}
+
+async function submitSaveTemplate() {
+  editorRef.value?.flush()
+  if (!tplForm.name.trim()) return
+  savingTemplate.value = true
+  try {
+    const activeCat = categories.value.find((c) => c.id === form.category_id)
+    await apiRequest('/api/v1/templates', {
+      method: 'POST',
+      body: {
+        name: tplForm.name.trim(),
+        description: tplForm.description.trim(),
+        template_kind: tplForm.template_kind,
+        doc_type: form.doc_type,
+        audience: form.audience,
+        category_slug: activeCat?.slug || '',
+        tags: tagsText.value.split(',').map((t) => t.trim()).filter(Boolean),
+        content_md: form.content_md
+      }
+    })
+    showSaveTemplate.value = false
+    ui.notify('Saved to Template Studio')
+  } catch (err) {
+    ui.notify(err.message || 'Failed to save template', 'error')
+  } finally {
+    savingTemplate.value = false
+  }
+}
+
 async function saveArticle(overrideStatus) {
+  editorRef.value?.flush()
   if (!form.title.trim()) {
     ui.notify('Title is required', 'error')
     return
@@ -271,7 +426,8 @@ async function runAiStandardize() {
   try {
     const res = await apiRequest(`/api/v1/ai/standardize/${route.params.id}`, {
       method: 'POST',
-      body: { apply_revision: false }
+      body: { apply_revision: false },
+      timeoutMs: 120000
     })
     aiProposal.value = res.proposal
   } catch (err) {
@@ -304,7 +460,15 @@ async function handleRollback(revId) {
   ui.notify('Rolled back to selected revision')
 }
 
+function handleSaveShortcut(e) {
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
+    e.preventDefault()
+    saveArticle()
+  }
+}
+
 onMounted(async () => {
+  window.addEventListener('keydown', handleSaveShortcut)
   const catRes = await apiRequest('/api/v1/categories')
   categories.value = catRes.items || []
   if (!isEdit.value && categories.value.length) {
@@ -324,6 +488,17 @@ onMounted(async () => {
     form.content_md = art.content_md || ''
     form.screen_keys = art.screen_keys || []
     tagsText.value = (art.tags || []).join(', ')
+  } else if (route.query.template) {
+    try {
+      const tpl = await apiRequest(`/api/v1/templates/${encodeURIComponent(String(route.query.template))}`)
+      applyTemplate(tpl)
+    } catch {
+      // Ignore invalid template ID
+    }
   }
+})
+
+onBeforeUnmount(() => {
+  window.removeEventListener('keydown', handleSaveShortcut)
 })
 </script>

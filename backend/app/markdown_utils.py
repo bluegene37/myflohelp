@@ -14,7 +14,7 @@ ALLOWED_TAGS = [
     "strong", "b", "em", "i", "u", "s", "del", "mark", "sup", "sub", "kbd",
     "a", "img", "figure", "figcaption",
     "table", "thead", "tbody", "tfoot", "tr", "th", "td",
-    "div", "span", "details", "summary",
+    "div", "span", "details", "summary", "input", "label",
 ]
 
 ALLOWED_ATTRIBUTES = {
@@ -25,6 +25,9 @@ ALLOWED_ATTRIBUTES = {
     "th": ["colspan", "rowspan", "align"],
     "div": ["data-callout"],
     "pre": ["data-lang"],
+    "ul": ["data-type"],
+    "li": ["data-type", "data-checked"],
+    "input": ["type", "checked", "disabled"],
 }
 
 CALLOUT_RE = re.compile(
@@ -159,6 +162,31 @@ def render_markdown_to_html_and_toc(md_text: str) -> tuple[str, list[dict[str, A
         level = int(tag.name[1])
         if level in (2, 3):
             toc.append({"id": anchor_id, "text": text, "level": level})
+
+    # Gene - Dec, 16, 2026: Render GitHub-style - [ ] / - [x] task lists as disabled checkboxes
+    for li in soup.find_all("li"):
+        first_node = next((c for c in li.contents if str(c).strip()), None)
+        if first_node is None:
+            continue
+        raw_txt = first_node.get_text() if hasattr(first_node, "get_text") else str(first_node)
+        m_task = re.match(r"^\s*\[( |x|X)\]\s+(.*)$", raw_txt, re.DOTALL)
+        if m_task:
+            checked = m_task.group(1).lower() == "x"
+            rest = m_task.group(2)
+            parent_ul = li.find_parent("ul")
+            if parent_ul:
+                parent_ul["data-type"] = "taskList"
+            li["data-type"] = "taskItem"
+            li["data-checked"] = "true" if checked else "false"
+            cb = soup.new_tag("input", attrs={"type": "checkbox", "disabled": "disabled"})
+            if checked:
+                cb["checked"] = "checked"
+            if hasattr(first_node, "string") and first_node.string is not None:
+                first_node.string.replace_with(rest)
+            else:
+                first_node.replace_with(rest)
+            li.insert(0, " ")
+            li.insert(0, cb)
 
     # Gene - Dec 12, 2026: Upgrade standalone image paragraphs to figures with captions
     for img in soup.find_all("img"):

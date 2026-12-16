@@ -16,6 +16,7 @@ from ..auth import (
 from ..database import get_db, save_article_content_and_sync, sync_article_fts, utc_now_iso
 from ..markdown_utils import slugify
 from ..models.schemas import (
+    ArticleBulkActionRequest,
     ArticleCreateRequest,
     ArticleStatusRequest,
     ArticleUpdateRequest,
@@ -160,6 +161,8 @@ def list_articles(
     audience: str | None = None,
     status_filter: str | None = Query(default=None, alias="status"),
     year: int | None = None,
+    # Gene - Dec, 16, 2026: Add optional keyword filter for Studio All Articles search
+    q: str | None = None,
     sort: str = "updated",
     page: int = Query(default=1, ge=1),
     limit: int = Query(default=24, ge=1, le=200),
@@ -194,6 +197,14 @@ def list_articles(
     if year:
         where_clauses.append("a.source_year = ?")
         params.append(year)
+
+    # Gene - Dec, 16, 2026: Filter article list by title, slug, summary, or tags
+    if q and q.strip():
+        like = f"%{q.strip().lower()}%"
+        where_clauses.append(
+            "(LOWER(a.title) LIKE ? OR LOWER(a.slug) LIKE ? OR LOWER(a.summary) LIKE ? OR LOWER(a.tags_json) LIKE ?)"
+        )
+        params.extend([like, like, like, like])
 
     where_sql = " AND ".join(where_clauses)
     order_sql = "a.view_count DESC, a.updated_at DESC" if sort == "popular" else "a.updated_at DESC, a.id DESC"
@@ -399,6 +410,89 @@ def delete_article(article_id: int, user=Depends(require_roles("admin", "editor"
     conn.execute("DELETE FROM articles WHERE id = ?", (article_id,))
     conn.execute("DELETE FROM articles_fts WHERE article_id = ?", (str(article_id),))
     return {"ok": True}
+
+
+# Gene - Dec, 16, 2026: Duplicate an existing article into a fresh draft copy
+@router.post("/articles/{article_id}/duplicate", status_code=201)
+def duplicate_article(article_id: int, user=Depends(require_staff), conn=Depends(get_db)):
+    existing = conn.execute("SELECT * FROM articles WHERE id = ?", (article_id,)).fetchone()
+    if not existing:
+        raise HTTPException(status_code=404, detail="Article not found")
+    ensure_can_access_audience(user, existing["audience"])
+
+    now = utc_now_iso()
+    copy_title = f"{existing['title']} (Copy)"
+    copy_slug = _unique_slug(conn, f"{existing['slug']}-copy")
+    cur = conn.execute(
+        """
+        INSERT INTO articles (
+            slug, title, summary, category_id, audience, doc_type, status,
+            content_md, tags_json, version_label, source_year,
+            author_id, updated_by_id, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, 'draft', ?, ?, ?, ?, ?, ?, ?, ?)
+        """,
+        (
+            copy_slug,
+            copy_title,
+            existing["summary"],
+            existing["category_id"],
+            existing["audience"],
+            existing["doc_type"],
+            existing["content_md"],
+            existing["tags_json"],
+            existing["version_label"],
+            existing["source_year"],
+            user["id"],
+            user["id"],
+            now,
+            now,
+        ),
+    )
+    new_id = cur.lastrowid
+    save_article_content_and_sync(conn, new_id, existing["content_md"] or "")
+    conn.execute(
+        """
+        INSERT INTO article_revisions (
+            article_id, revision_number, title, content_md,
+            change_note, change_source, created_by, created_at
+        ) VALUES (?, 1, ?, ?, ?, 'manual', ?, ?)
+        """,
+        (new_id, copy_title, existing["content_md"] or "", f"Duplicated from #{article_id}", user["id"], now),
+    )
+    row = get_article_row(conn, str(new_id))
+    return serialize_article(conn, row, user, include_content=True)
+
+
+# Gene - Dec, 16, 2026: Bulk publish, draft, archive, or delete articles in Studio All Articles
+@router.post("/articles/bulk-action")
+def bulk_article_action(body: ArticleBulkActionRequest, user=Depends(require_staff), conn=Depends(get_db)):
+    if body.action == "delete" and user["role"] not in ("admin", "editor"):
+        raise HTTPException(status_code=403, detail="Only admins and editors can permanently delete articles")
+
+    now = utc_now_iso()
+    updated = 0
+    for aid in body.article_ids:
+        existing = conn.execute("SELECT * FROM articles WHERE id = ?", (aid,)).fetchone()
+        if not existing:
+            continue
+        ensure_can_access_audience(user, existing["audience"])
+
+        if body.action == "delete":
+            conn.execute("DELETE FROM articles WHERE id = ?", (aid,))
+            conn.execute("DELETE FROM articles_fts WHERE article_id = ?", (str(aid),))
+            updated += 1
+            continue
+
+        next_status = {"publish": "published", "draft": "draft", "archive": "archived"}[body.action]
+        pub_at = existing["published_at"] or (now if next_status == "published" else None)
+        conn.execute(
+            "UPDATE articles SET status = ?, published_at = ?, updated_by_id = ?, updated_at = ? WHERE id = ?",
+            (next_status, pub_at, user["id"], now, aid),
+        )
+        sync_article_fts(conn, aid)
+        updated += 1
+
+    return {"ok": True, "updated": updated}
 
 
 @router.get("/articles/{article_id}/revisions")

@@ -59,7 +59,9 @@ html.dark {
 
 .myflo-article-body figure.myflo-figure img,
 .myflo-article-body img {
-  @apply mx-auto max-h-[540px] w-auto cursor-zoom-in rounded-lg border border-[#E2EDE7] shadow-sm transition hover:shadow-md dark:border-[#1E332B];
+  /* Gene - Dec, 16, 2026: Allow taller screenshots now that the reader has full width */
+  /* @apply mx-auto max-h-[540px] w-auto cursor-zoom-in rounded-lg border border-[#E2EDE7] shadow-sm transition hover:shadow-md dark:border-[#1E332B]; */
+  @apply mx-auto max-h-[780px] max-w-full w-auto cursor-zoom-in rounded-lg border border-[#E2EDE7] shadow-sm transition hover:shadow-md dark:border-[#1E332B];
 }
 
 .myflo-article-body figure.myflo-figure figcaption {
@@ -118,6 +120,113 @@ mark {
   color: #94a3b8;
   pointer-events: none;
   height: 0;
+}
+
+/* Gene - Dec, 16, 2026: Visual styles for task checklists, tables, and captioned figures in reader and editor */
+.myflo-article-body ul[data-type="taskList"],
+.ProseMirror ul[data-type="taskList"] {
+  list-style: none;
+  padding-left: 0.25rem;
+}
+
+.myflo-article-body ul[data-type="taskList"] li,
+.ProseMirror ul[data-type="taskList"] li {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.5rem;
+}
+
+.ProseMirror ul[data-type="taskList"] li > label {
+  margin-top: 0.25rem;
+  user-select: none;
+}
+
+.ProseMirror ul[data-type="taskList"] li > div {
+  flex: 1 1 auto;
+}
+
+.ProseMirror table {
+  border-collapse: collapse;
+  width: 100%;
+  margin: 1rem 0;
+}
+
+.ProseMirror th,
+.ProseMirror td {
+  border: 1px solid #cbd5e1;
+  padding: 0.45rem 0.65rem;
+  vertical-align: top;
+}
+
+html.dark .ProseMirror th,
+html.dark .ProseMirror td {
+  border-color: #1E332B;
+}
+
+.ProseMirror th {
+  background: #ECF7F1;
+  font-weight: 600;
+}
+
+html.dark .ProseMirror th {
+  background: #173026;
+}
+
+.ProseMirror .selectedCell::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: rgba(10, 143, 92, 0.14);
+  pointer-events: none;
+}
+
+.ProseMirror figure.myflo-figure {
+  margin: 1.25rem 0;
+  padding: 0.75rem;
+  border-radius: 0.75rem;
+  border: 1px solid var(--myflo-border);
+  background: var(--myflo-canvas);
+  text-align: center;
+}
+
+.ProseMirror figure.myflo-figure.ProseMirror-selectednode {
+  outline: 2px solid #0A8F5C;
+}
+
+.ProseMirror figure.myflo-figure img {
+  margin: 0 auto;
+  max-height: 480px;
+  border-radius: 0.5rem;
+}
+
+.ProseMirror figure.myflo-figure figcaption {
+  margin-top: 0.45rem;
+  font-size: 0.75rem;
+  font-style: italic;
+  color: var(--myflo-muted);
+}
+
+.ProseMirror div[data-callout]::before {
+  content: attr(data-callout);
+  display: inline-block;
+  margin-bottom: 0.35rem;
+  font-size: 0.7rem;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: #077349;
+}
+
+.ProseMirror div[data-callout='warning']::before {
+  color: #b45309;
+}
+
+html.dark .ProseMirror div[data-callout]::before {
+  color: #52B667;
+}
+
+html.dark .ProseMirror div[data-callout='warning']::before {
+  color: #fcd34d;
 }
 
 @media print {

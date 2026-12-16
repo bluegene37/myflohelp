@@ -78,12 +78,14 @@
 
 <script setup>
 // Gene - Dec 12, 2026: Load Studio analytics metrics
-import { onMounted, ref } from 'vue'
-import { apiRequest } from '@/services/api'
+// Gene - Dec, 16, 2026: Share studioStore analytics so login avoids duplicate API calls
+import { computed, onMounted } from 'vue'
+import { useStudioStore } from '@/stores/studio'
 
-const data = ref({})
+const studio = useStudioStore()
+const data = computed(() => studio.analytics)
 
-onMounted(async () => {
-  data.value = await apiRequest('/api/v1/studio/analytics')
+onMounted(() => {
+  studio.loadAnalytics()
 })
 </script>

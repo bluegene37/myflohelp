@@ -1,7 +1,26 @@
 // Gene - Dec 12, 2026: Vite 4 config with dev API/media proxy and single-port production dist build
 import { defineConfig } from 'vite'
 import vue from '@vitejs/plugin-vue'
+// Gene - Dec, 16, 2026: Read version.json at build time for version and release timestamp globals
+import fs from 'node:fs'
 import { fileURLToPath, URL } from 'node:url'
+
+function readReleaseMetadata() {
+  try {
+    const raw = fs.readFileSync(new URL('../version.json', import.meta.url), 'utf-8')
+    const parsed = JSON.parse(raw)
+    return {
+      version: String(parsed.version || '1.0.0'),
+      build_number: Number(parsed.build_number || 0),
+      released_at: String(parsed.released_at || ''),
+      commit_sha: String(parsed.commit_sha || '')
+    }
+  } catch {
+    return { version: '1.0.0', build_number: 0, released_at: '', commit_sha: '' }
+  }
+}
+
+const releaseMeta = readReleaseMetadata()
 
 export default defineConfig({
   plugins: [vue()],
@@ -10,7 +29,12 @@ export default defineConfig({
     __MYFLO_VERCEL__: JSON.stringify(process.env.VERCEL || ''),
     __MYFLO_VERCEL_ENV__: JSON.stringify(process.env.VERCEL_ENV || ''),
     __MYFLO_GIT_BRANCH__: JSON.stringify(process.env.VERCEL_GIT_COMMIT_REF || ''),
-    __MYFLO_GIT_SHA__: JSON.stringify((process.env.VERCEL_GIT_COMMIT_SHA || '').slice(0, 7))
+    __MYFLO_GIT_SHA__: JSON.stringify((process.env.VERCEL_GIT_COMMIT_SHA || '').slice(0, 7)),
+    // Gene - Dec, 16, 2026: Bake release version and timestamp from version.json into SPA bundle
+    __MYFLO_VERSION__: JSON.stringify(releaseMeta.version),
+    __MYFLO_BUILD_NUMBER__: JSON.stringify(releaseMeta.build_number),
+    __MYFLO_RELEASED_AT__: JSON.stringify(releaseMeta.released_at),
+    __MYFLO_COMMIT_SHA__: JSON.stringify(releaseMeta.commit_sha)
   },
   resolve: {
     alias: {

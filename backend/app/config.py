@@ -1,9 +1,12 @@
 # Gene - Dec 12, 2026: Portable path and environment configuration for myFLO Help Center
 from functools import lru_cache
 from pathlib import Path
+import json
 import os
 import secrets
-from pydantic import model_validator
+# Gene - Dec, 16, 2026: Add PrivateAttr so ephemeral JWT flag stays internal and read version.json safely
+# from pydantic import model_validator
+from pydantic import PrivateAttr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -16,6 +19,30 @@ def resolve_base_dir() -> Path:
 
 
 BASE_DIR: Path = resolve_base_dir()
+
+
+# Gene - Dec, 16, 2026: Load release version and timestamp from version.json at repo root
+def load_release_info() -> dict[str, str | int]:
+    """Read version metadata from version.json or return safe defaults."""
+    fallback: dict[str, str | int] = {
+        "version": "1.0.0",
+        "build_number": 0,
+        "released_at": "",
+        "commit_sha": "",
+    }
+    version_file = BASE_DIR / "version.json"
+    if not version_file.is_file():
+        return fallback
+    try:
+        raw = json.loads(version_file.read_text(encoding="utf-8"))
+        return {
+            "version": str(raw.get("version") or "1.0.0"),
+            "build_number": int(raw.get("build_number") or 0),
+            "released_at": str(raw.get("released_at") or ""),
+            "commit_sha": str(raw.get("commit_sha") or ""),
+        }
+    except Exception:
+        return fallback
 
 
 class Settings(BaseSettings):
@@ -42,6 +69,8 @@ class Settings(BaseSettings):
     # Gene - Dec 15, 2026: Optional restricted folder root for production server scans
     myflo_import_scan_root: str = ""
 
+    _jwt_secret_is_ephemeral: bool = PrivateAttr(default=False)
+
     model_config = SettingsConfigDict(
         env_file=str(BASE_DIR / ".env"),
         env_file_encoding="utf-8",
@@ -54,7 +83,17 @@ class Settings(BaseSettings):
         if not self.myflo_jwt_secret.strip():
             # Gene - Dec 14, 2026: Avoid hardcoded fallback secrets in version control
             self.myflo_jwt_secret = secrets.token_hex(32)
+            # Gene - Dec, 16, 2026: Track when signing falls back to an ephemeral key
+            self._jwt_secret_is_ephemeral = True
         return self
+
+    @property
+    def jwt_secret_is_ephemeral(self) -> bool:
+        return self._jwt_secret_is_ephemeral
+
+    @property
+    def release_info(self) -> dict[str, str | int]:
+        return load_release_info()
 
     @property
     def is_vercel(self) -> bool:

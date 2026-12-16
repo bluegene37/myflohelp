@@ -15,6 +15,13 @@
         <div class="flex items-center gap-3">
           <img src="/myflo-logo.png" alt="myFLO" class="h-5 w-auto" />
           <span>&bull; Copyright e-Net Solutions</span>
+          <!-- Gene - Dec, 16, 2026: Show release version and local release timestamp -->
+          <span
+            v-if="runtime.releaseBadgeText"
+            class="rounded-full bg-[#ECF7F1] px-2 py-0.5 font-mono text-[11px] font-medium text-[#077349] dark:bg-[#173026] dark:text-[#52B667]"
+          >
+            {{ runtime.releaseBadgeText }}
+          </span>
         </div>
         <div class="flex flex-wrap items-center gap-4">
           <a href="mailto:support@myflo.com.au" class="hover:text-[#0A8F5C]">support@myflo.com.au</a>
@@ -76,6 +83,8 @@ function handleGlobalKeydown(e) {
 
 onMounted(() => {
   window.addEventListener('keydown', handleGlobalKeydown)
+  // Gene - Dec, 16, 2026: Check auth session in background without blocking public routes
+  auth.fetchMe()
   runtime.loadRuntime()
   search.loadSearchIndex()
 })

@@ -1,6 +1,8 @@
 <!-- Gene - Dec 12, 2026: 3-column modern documentation reader view with exports, lightbox, TOC, and feedback -->
 <template>
-  <div class="mx-auto max-w-7xl px-4 py-8 sm:px-6">
+  <!-- Gene - Dec, 16, 2026: Widen reader container and remove fixed right-rail TOC -->
+  <!-- <div class="mx-auto max-w-7xl px-4 py-8 sm:px-6"> -->
+  <div class="mx-auto max-w-[1440px] px-4 py-8 sm:px-6">
     <div v-if="loading" class="py-16 text-center text-sm text-[#4B6359]">Loading guide...</div>
 
     <div v-else-if="errorMsg" class="mx-auto max-w-lg rounded-2xl border border-[#DCEAE2] bg-white p-8 text-center shadow-sm dark:border-[#1E332B] dark:bg-[#121F1A]">
@@ -17,16 +19,45 @@
       </div>
     </div>
 
-    <div v-else-if="article" class="flex gap-8 items-start">
-      <!-- Left Category Sidebar -->
-      <aside class="no-print hidden lg:block w-64 shrink-0 sticky top-[calc(var(--myflo-banner-h,0px)+5rem)] max-h-[calc(100vh-var(--myflo-banner-h,0px)-6rem)] overflow-y-auto pr-2">
+    <div v-else-if="article" class="flex gap-6 items-start">
+      <!-- Left Category Sidebar (Collapsible on desktop) -->
+      <aside
+        v-show="!ui.sidebarCollapsed"
+        class="no-print hidden lg:block w-64 shrink-0 sticky top-[calc(var(--myflo-banner-h,0px)+5rem)] max-h-[calc(100vh-var(--myflo-banner-h,0px)-6rem)] overflow-y-auto pr-2"
+      >
         <CategorySidebar
           :active-category-slug="article.category_slug || ''"
           :current-slug="article.slug"
         />
       </aside>
 
-      <!-- Center Article Content -->
+      <!-- Mobile Category Drawer -->
+      <Teleport to="body">
+        <div
+          v-if="ui.mobileSidebarOpen"
+          class="no-print fixed inset-0 z-50 flex lg:hidden bg-black/50 backdrop-blur-sm"
+          @click.self="ui.mobileSidebarOpen = false"
+        >
+          <div class="h-full w-72 max-w-[85vw] overflow-y-auto border-r border-[#E2EDE7] bg-white p-4 shadow-2xl dark:border-[#1E332B] dark:bg-[#121F1A]">
+            <div class="mb-3 flex items-center justify-between border-b border-[#E2EDE7] pb-2.5 dark:border-[#1E332B]">
+              <span class="text-xs font-bold uppercase tracking-wider text-[#0A8F5C]">All Guides</span>
+              <button
+                type="button"
+                @click="ui.mobileSidebarOpen = false"
+                class="rounded-lg p-1 text-[#4B6359] hover:bg-[#ECF7F1] dark:text-[#98B3A7]"
+              >
+                <X class="h-4 w-4" />
+              </button>
+            </div>
+            <CategorySidebar
+              :active-category-slug="article.category_slug || ''"
+              :current-slug="article.slug"
+            />
+          </div>
+        </div>
+      </Teleport>
+
+      <!-- Center Article Content (Full-width when right rail is removed) -->
       <article class="min-w-0 flex-1 rounded-2xl border border-[#E2EDE7] bg-white p-6 shadow-sm sm:p-9 dark:border-[#1E332B] dark:bg-[#121F1A]">
         <!-- Superseded / Archived Banner -->
         <div
@@ -45,6 +76,26 @@
         <!-- Breadcrumb & Action Bar -->
         <div class="no-print mb-5 flex flex-wrap items-center justify-between gap-3">
           <div class="flex flex-wrap items-center gap-1.5 text-xs text-[#4B6359] dark:text-[#98B3A7]">
+            <!-- Gene - Dec, 16, 2026: Mobile guides drawer toggle and desktop sidebar collapse button -->
+            <button
+              type="button"
+              @click="ui.mobileSidebarOpen = true"
+              class="lg:hidden myflo-btn-secondary !px-2 !py-1 !text-xs mr-1"
+              title="Browse guides"
+            >
+              <Menu class="h-3.5 w-3.5" />
+              Guides
+            </button>
+            <button
+              type="button"
+              @click="ui.toggleSidebarCollapsed()"
+              class="hidden lg:inline-flex items-center rounded-lg border border-[#DCEAE2] p-1 text-[#4B6359] hover:bg-[#ECF7F1] hover:text-[#0A8F5C] mr-1 dark:border-[#1E332B] dark:text-[#98B3A7] dark:hover:bg-[#172821]"
+              :title="ui.sidebarCollapsed ? 'Show categories sidebar' : 'Hide categories sidebar for wider view'"
+            >
+              <PanelLeftOpen v-if="ui.sidebarCollapsed" class="h-3.5 w-3.5" />
+              <PanelLeftClose v-else class="h-3.5 w-3.5" />
+            </button>
+
             <RouterLink to="/" class="hover:text-[#0A8F5C]">Help Center</RouterLink>
             <span>/</span>
             <RouterLink
@@ -59,6 +110,37 @@
           </div>
 
           <div class="flex flex-wrap items-center gap-2">
+            <!-- Gene - Dec, 16, 2026: Compact header section jumper replaces fixed right-rail On This Page -->
+            <div v-if="article.toc?.length" ref="tocMenuRef" class="relative">
+              <button
+                type="button"
+                @click="tocMenuOpen = !tocMenuOpen"
+                class="myflo-btn-secondary !px-2.5 !py-1 !text-xs"
+                title="Jump to section in this guide"
+              >
+                <List class="h-3.5 w-3.5 text-[#0A8F5C]" />
+                Jump to section
+                <ChevronDown class="h-3 w-3" />
+              </button>
+              <div
+                v-if="tocMenuOpen"
+                class="absolute right-0 mt-1.5 z-40 w-72 max-h-80 overflow-y-auto rounded-xl border border-[#DCEAE2] bg-white p-2 shadow-xl dark:border-[#1E332B] dark:bg-[#121F1A]"
+              >
+                <div class="px-2 py-1 text-[10px] font-bold uppercase tracking-wider text-[#4B6359] dark:text-[#98B3A7]">
+                  Sections in this guide
+                </div>
+                <button
+                  v-for="item in article.toc"
+                  :key="item.id"
+                  type="button"
+                  @click="jumpToSection(item.id)"
+                  class="block w-full rounded-lg px-2.5 py-1.5 text-left text-xs transition hover:bg-[#ECF7F1] hover:text-[#0A8F5C] dark:hover:bg-[#172821]"
+                  :class="item.level === 3 ? 'pl-5 text-[#4B6359] dark:text-[#98B3A7]' : 'font-semibold text-[#10221B] dark:text-[#EDF5F0]'"
+                >
+                  {{ item.text }}
+                </button>
+              </div>
+            </div>
             <a
               v-if="runtime.capabilities.pdf_export"
               :href="`/api/v1/articles/${article.slug}/export/pdf`"
@@ -161,40 +243,69 @@
         <FeedbackWidget :article-id="article.id" />
       </article>
 
-      <!-- Right On-This-Page TOC -->
-      <RightToc :toc="article.toc || []" />
+      <!-- Gene - Dec, 16, 2026: Removed fixed right-rail TOC so screenshots and details have full width -->
+      <!-- <RightToc :toc="article.toc || []" /> -->
     </div>
   </div>
 </template>
 
 <script setup>
 // Gene - Dec 12, 2026: Article reader state and route param watcher
-import { onMounted, ref, watch } from 'vue'
+// Gene - Dec, 16, 2026: Added header section jumper, sidebar collapse, and mobile guide drawer
+import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
-import { Edit3, FileDown, FileText, Lock, Printer } from 'lucide-vue-next'
+import { ChevronDown, Edit3, FileDown, FileText, List, Lock, Menu, PanelLeftClose, PanelLeftOpen, Printer, X } from 'lucide-vue-next'
 import { apiRequest } from '@/services/api'
 import { useAuthStore } from '@/stores/auth'
 import { useRuntimeStore } from '@/stores/runtime'
+import { useUiStore } from '@/stores/ui'
 import CategorySidebar from '@/components/layout/CategorySidebar.vue'
-import RightToc from '@/components/layout/RightToc.vue'
+// import RightToc from '@/components/layout/RightToc.vue'
 import ArticleRenderer from '@/components/reader/ArticleRenderer.vue'
 import FeedbackWidget from '@/components/reader/FeedbackWidget.vue'
 
 const route = useRoute()
 const auth = useAuthStore()
 const runtime = useRuntimeStore()
+const ui = useUiStore()
 
 const article = ref(null)
 const loading = ref(true)
 const errorMsg = ref('')
+const tocMenuOpen = ref(false)
+const tocMenuRef = ref(null)
 
 function printPage() {
   window.print()
 }
 
+function jumpToSection(id) {
+  tocMenuOpen.value = false
+  const el = document.getElementById(id)
+  if (el) {
+    el.scrollIntoView({ behavior: 'smooth', block: 'start' })
+    window.history.replaceState(null, '', `#${id}`)
+  }
+}
+
+function handleDocumentClick(e) {
+  if (tocMenuOpen.value && tocMenuRef.value && !tocMenuRef.value.contains(e.target)) {
+    tocMenuOpen.value = false
+  }
+}
+
+function handleEscape(e) {
+  if (e.key === 'Escape') {
+    tocMenuOpen.value = false
+    ui.mobileSidebarOpen = false
+  }
+}
+
 async function loadArticle() {
   loading.value = true
   errorMsg.value = ''
+  tocMenuOpen.value = false
+  ui.mobileSidebarOpen = false
   try {
     article.value = await apiRequest(`/api/v1/articles/${encodeURIComponent(route.params.slug)}`)
     document.title = `${article.value.title} — myFLO Help Center`
@@ -207,5 +318,13 @@ async function loadArticle() {
 }
 
 watch(() => route.params.slug, loadArticle)
-onMounted(loadArticle)
+onMounted(() => {
+  loadArticle()
+  document.addEventListener('click', handleDocumentClick)
+  window.addEventListener('keydown', handleEscape)
+})
+onBeforeUnmount(() => {
+  document.removeEventListener('click', handleDocumentClick)
+  window.removeEventListener('keydown', handleEscape)
+})
 </script>

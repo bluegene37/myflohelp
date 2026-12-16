@@ -25,6 +25,11 @@ export const useRuntimeStore = defineStore('runtime', () => {
   const buildVercelEnv = typeof __MYFLO_VERCEL_ENV__ !== 'undefined' ? String(__MYFLO_VERCEL_ENV__ || '') : ''
   const buildBranch = typeof __MYFLO_GIT_BRANCH__ !== 'undefined' ? String(__MYFLO_GIT_BRANCH__ || '') : ''
   const buildSha = typeof __MYFLO_GIT_SHA__ !== 'undefined' ? String(__MYFLO_GIT_SHA__ || '') : ''
+  // Gene - Dec, 16, 2026: Read build-time release metadata from Vite defines
+  const buildVersion = typeof __MYFLO_VERSION__ !== 'undefined' ? String(__MYFLO_VERSION__ || '1.0.0') : '1.0.0'
+  const buildNumber = typeof __MYFLO_BUILD_NUMBER__ !== 'undefined' ? Number(__MYFLO_BUILD_NUMBER__ || 0) : 0
+  const buildReleasedAt = typeof __MYFLO_RELEASED_AT__ !== 'undefined' ? String(__MYFLO_RELEASED_AT__ || '') : ''
+  const buildCommitSha = typeof __MYFLO_COMMIT_SHA__ !== 'undefined' ? String(__MYFLO_COMMIT_SHA__ || '') : ''
   const hostIsVercel = typeof window !== 'undefined' && window.location.hostname.endsWith('.vercel.app')
 
   const initialIsVercel = buildVercel || Boolean(buildVercelEnv) || hostIsVercel
@@ -64,8 +69,39 @@ export const useRuntimeStore = defineStore('runtime', () => {
     docx_export: true,
     ai_configured: false
   })
+  // Gene - Dec, 16, 2026: Track live release info and auth setup status from /api/v1/runtime
+  const release = ref({
+    version: buildVersion,
+    build_number: buildNumber,
+    released_at: buildReleasedAt,
+    commit_sha: buildCommitSha
+  })
+  const authStatus = ref({
+    has_users: true,
+    ephemeral_jwt_secret: false
+  })
 
   const showStagingBanner = computed(() => bannerEnabled.value && !bannerDismissed.value)
+
+  const formattedReleaseDate = computed(() => {
+    const raw = (release.value.released_at || '').trim()
+    if (!raw) return ''
+    const dt = new Date(raw)
+    if (Number.isNaN(dt.getTime())) return raw
+    return new Intl.DateTimeFormat(undefined, {
+      day: '2-digit',
+      month: 'short',
+      year: 'numeric',
+      hour: 'numeric',
+      minute: '2-digit'
+    }).format(dt)
+  })
+
+  const releaseBadgeText = computed(() => {
+    const ver = `v${release.value.version || '1.0.0'}`
+    if (!formattedReleaseDate.value) return ver
+    return `${ver} · Released ${formattedReleaseDate.value}`
+  })
 
   async function loadRuntime() {
     try {
@@ -76,6 +112,12 @@ export const useRuntimeStore = defineStore('runtime', () => {
       ephemeralStorage.value = Boolean(res.ephemeral_storage)
       if (res.git_branch !== undefined) gitBranch.value = res.git_branch || ''
       if (res.git_sha !== undefined) gitSha.value = res.git_sha || ''
+      if (res.release) {
+        release.value = { ...release.value, ...res.release }
+      }
+      if (res.auth_status) {
+        authStatus.value = { ...authStatus.value, ...res.auth_status }
+      }
       if (res.staging_banner) {
         if (viteBannerOverride === null) {
           bannerEnabled.value = Boolean(res.staging_banner.enabled)
@@ -117,6 +159,10 @@ export const useRuntimeStore = defineStore('runtime', () => {
     bannerDismissed,
     showStagingBanner,
     capabilities,
+    release,
+    authStatus,
+    formattedReleaseDate,
+    releaseBadgeText,
     loadRuntime,
     dismissBanner
   }

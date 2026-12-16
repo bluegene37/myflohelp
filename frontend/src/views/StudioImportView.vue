@@ -186,7 +186,12 @@ async function runUpload() {
     const fd = new FormData()
     selectedFiles.value.forEach((f) => fd.append('files', f))
     if (batchName.value.trim()) fd.append('batch_name', batchName.value.trim())
-    const res = await apiRequest('/api/v1/imports/upload', { method: 'POST', body: fd, isFormData: true })
+    const res = await apiRequest('/api/v1/imports/upload', {
+      method: 'POST',
+      body: fd,
+      isFormData: true,
+      timeoutMs: 120000
+    })
     lastBatch.value = res
     selectedFiles.value = []
     batchName.value = ''
@@ -209,7 +214,8 @@ async function runFolderScan() {
         folder_path: folderPath.value.trim(),
         limit: folderLimit.value,
         include_subfolders: includeSubfolders.value
-      }
+      },
+      timeoutMs: 120000
     })
     lastBatch.value = res
     ui.notify(`Scanned & converted ${res.processed_files} document(s)`)
