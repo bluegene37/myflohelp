@@ -3,9 +3,19 @@ import io
 import os
 from pathlib import Path
 import zipfile
+import pytest
 
 DOC_HELPS_ROOT = Path(r"C:\Users\developer1\Documents\Documentation\DocumentHelps")
 MD_MANUAL_PATH = Path(r"C:\Users\developer1\Documents\Documentation\MyFlo_Dashboard_Studio_User_Manual.md")
+
+# Gene - Dec 16, 2026: Skip local workstation document fixture tests when running in CI without developer docs
+_HAS_LOCAL_DOC_FIXTURES = (
+    (DOC_HELPS_ROOT / "2026" / "11 Nov" / "Job Scheduler Date Range User Guide.docx").exists()
+    and (DOC_HELPS_ROOT / "2026" / "11 Nov" / "Developer Docs - Scheduler DateFr and To Auto-Adjustment.docx").exists()
+    and (DOC_HELPS_ROOT / "2026" / "3 Mar" / "myFLO_FTP_Automation_Setup_GuideV1.docx").exists()
+    and (DOC_HELPS_ROOT / "2026" / "3 Mar" / "myFLO_FTP_Automation_Setup_Guide_Orig.docx").exists()
+    and MD_MANUAL_PATH.exists()
+)
 
 
 def _login_admin(client):
@@ -96,6 +106,7 @@ def test_auth_rbac_and_strict_audience_isolation(isolated_env):
     assert ctx_dev.json()["primaryArticle"] is None
 
 
+@pytest.mark.skipif(not _HAS_LOCAL_DOC_FIXTURES, reason="Local workstation documentation fixtures not available")
 def test_real_docx_conversion_heading_promotion_and_image_dedup(isolated_env):
     client, data_dir = isolated_env
     _login_admin(client)
@@ -135,6 +146,7 @@ def test_real_docx_conversion_heading_promotion_and_image_dedup(isolated_env):
     assert 1 <= len(media_files) < total_refs
 
 
+@pytest.mark.skipif(not _HAS_LOCAL_DOC_FIXTURES, reason="Local workstation documentation fixtures not available")
 def test_real_markdown_manual_and_duplicate_cluster_detection(isolated_env):
     client, _ = isolated_env
     _login_admin(client)
@@ -167,6 +179,7 @@ def test_real_markdown_manual_and_duplicate_cluster_detection(isolated_env):
     assert items[2]["similarity_score"] >= 0.7
 
 
+@pytest.mark.skipif(not _HAS_LOCAL_DOC_FIXTURES, reason="Local workstation documentation fixtures not available")
 def test_workflow_revisions_rollback_feedback_and_exports(isolated_env):
     client, _ = isolated_env
     _login_admin(client)

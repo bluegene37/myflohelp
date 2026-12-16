@@ -65,3 +65,13 @@ This repository includes `vercel.json`, `api/index.py`, and root `requirements.t
    - **Staging Banner:** A dismissible top staging banner (`PREVIEW ENVIRONMENT` / `STAGING ENVIRONMENT`) displays across public and studio views (excluded on chromeless `/embed` routes and printouts).
    - **Ephemeral `/tmp` Storage:** On Vercel, SQLite and uploaded `/media/*` files reside in `/tmp/myflo-help-data` and reset between cold starts or redeploys. Use **Studio → Settings → Download Full Backup (.zip)** to export test data.
    - **Print / PDF & Uploads:** When headless Chrome/Edge is unavailable in serverless mode, the **PDF** button opens `/api/v1/articles/{slug}/export/print?autoprint=1` (branded print-to-PDF view). File/ZIP uploads are subject to Vercel's `4.5 MB` request body limit, and local workstation folder scanning is disabled.
+
+---
+
+## CI/CD Automated Deployment (GitHub Actions → `web20`)
+
+This repository includes an automated pipeline in [`.github/workflows/ci-cd-web20.yml`](.github/workflows/ci-cd-web20.yml):
+1. **CI (`ubuntu-latest`)**: Runs backend `pytest`, validates PowerShell syntax across `deploy/*.ps1`, builds `frontend/dist/`, and uploads a portable release artifact.
+2. **CD (`[self-hosted, windows, web20]`)**: On push to `main` (or manual `workflow_dispatch`), runs a hot backup (`deploy\backup.ps1`), creates a rollback snapshot, updates only app code/assets/`frontend/dist` (preserving `.env`, `data/`, `backups/`, and `.venv/`), runs `app.init_db`, restarts `MyFloHelpCenter`, verifies `/api/health`, and automatically rolls back on failure.
+
+See [`deploy/CICD_SETUP.md`](deploy/CICD_SETUP.md) for one-time GitHub variable and `web20` runner registration steps, plus manual rollback usage (`deploy\rollback-web20.ps1`).
