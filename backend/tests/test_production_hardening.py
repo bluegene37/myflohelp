@@ -2,6 +2,7 @@
 import io
 import os
 from pathlib import Path
+import secrets
 from PIL import Image
 
 
@@ -31,12 +32,14 @@ def test_support_role_rbac_isolation_and_self_lockout_guard(isolated_env):
     assert self_demote.status_code == 400
 
     # Create a support account and a developer-only article (published + triage)
+    # Gene - Dec, 16, 2026: Generate test passwords at runtime instead of hardcoding credentials
+    support_pw = f"Sup_{secrets.token_urlsafe(10)}!1"
     r_sup = client.post(
         "/api/v1/users",
         json={
-            "email": "support-agent",
+            "email": "example_support_agent",
             "full_name": "Support Agent",
-            "password": "SupportPass123!",
+            "password": support_pw,
             "role": "support",
         },
     )
@@ -83,7 +86,7 @@ def test_support_role_rbac_isolation_and_self_lockout_guard(isolated_env):
 
     # Switch session to support role
     client.post("/api/v1/auth/logout")
-    assert _login(client, "support-agent", "SupportPass123!").status_code == 200
+    assert _login(client, "example_support_agent", support_pw).status_code == 200
 
     # Support user cannot view developer-only category or developer articles/revisions/triage
     cats = client.get("/api/v1/categories").json()["items"]
@@ -230,10 +233,11 @@ def test_rate_limiting_and_production_headers_and_openapi_block(isolated_env, mo
     from app.config import get_settings
 
     # Login rate limiter (15 attempts per 300s window -> 16th returns 429)
+    bad_pw = secrets.token_urlsafe(10)
     for _ in range(15):
-        r = client.post("/api/v1/auth/login", json={"email": "enetsa", "password": "wrong"})
+        r = client.post("/api/v1/auth/login", json={"email": "example_user@example.invalid", "password": bad_pw})
         assert r.status_code == 401
-    r_login_429 = client.post("/api/v1/auth/login", json={"email": "enetsa", "password": "wrong"})
+    r_login_429 = client.post("/api/v1/auth/login", json={"email": "example_user@example.invalid", "password": bad_pw})
     assert r_login_429.status_code == 429
     assert "retry-after" in r_login_429.headers
 

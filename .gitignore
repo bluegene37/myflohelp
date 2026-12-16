@@ -10,7 +10,19 @@ __pycache__/
 *.py[cod]
 *$py.class
 .pytest_cache/
-.env
+# Gene - Dec, 16, 2026: Ignore env files (except template) and local key/cert files
+# .env
+.env*
+!.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+*.crt
+*.cer
+*.keystore
+*.jks
+config.ini
 *.log
 
 # Gene - Dec, 16, 2026: Keep AI tool folders and local notes out of git

@@ -62,9 +62,10 @@ def test_login_503_when_no_users_and_late_env_seed_on_existing_db(tmp_path: Path
         assert rt["auth_status"]["has_users"] is False
         assert rt["auth_status"]["ephemeral_jwt_secret"] is True
 
+        # Gene - Dec, 16, 2026: Use runtime-generated placeholder password in test payload
         r_login = client.post(
             "/api/v1/auth/login",
-            json={"email": "test-admin@example.invalid", "password": "anypassword"},
+            json={"email": "test-admin@example.invalid", "password": secrets.token_urlsafe(10)},
         )
         assert r_login.status_code == 503
         assert "no active staff accounts" in r_login.json()["detail"].lower()
@@ -132,17 +133,18 @@ def test_templates_crud_duplicate_builtin_guard_and_rbac(isolated_env):
 
     assert client.delete(f"/api/v1/templates/{dup_id}").status_code == 200
 
+    support_pw = f"Tpl_{secrets.token_urlsafe(10)}!1"
     client.post(
         "/api/v1/users",
         json={
-            "email": "support-tpl",
+            "email": "example_support_tpl",
             "full_name": "Support Tpl",
-            "password": "Password123!",
+            "password": support_pw,
             "role": "support",
         },
     )
     client.post("/api/v1/auth/logout")
-    assert client.post("/api/v1/auth/login", json={"email": "support-tpl", "password": "Password123!"}).status_code == 200
+    assert client.post("/api/v1/auth/login", json={"email": "example_support_tpl", "password": support_pw}).status_code == 200
 
     sup_list = client.get("/api/v1/templates").json()["items"]
     assert all(t["id"] != dev_tpl_id for t in sup_list)
