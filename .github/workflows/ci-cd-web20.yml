@@ -2,9 +2,12 @@
 name: CI/CD — Test, Build & Deploy to web20
 
 on:
-  push:
-    branches:
-      - main
+  # Gene - Dec 16, 2026: Run CI/CD after Auto Release Version bumps version.json on main
+  workflow_run:
+    workflows:
+      - "Auto Release Version"
+    types:
+      - completed
   pull_request:
     branches:
       - main
@@ -29,7 +32,13 @@ permissions:
 jobs:
   ci:
     name: Test, Lint & Build Release Bundle
+    if: >-
+      github.event_name != 'workflow_run' ||
+      (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_branch == 'main')
     runs-on: ubuntu-latest
+    outputs:
+      deploy_sha: ${{ steps.meta.outputs.sha }}
+      deploy_ref: ${{ steps.meta.outputs.ref }}
     concurrency:
       group: ci-${{ github.ref }}
       cancel-in-progress: ${{ github.event_name == 'pull_request' }}
@@ -37,6 +46,14 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event_name == 'workflow_run' && 'main' || '' }}
+
+      - name: Resolve checked-out commit metadata
+        id: meta
+        run: |
+          echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          echo "ref=${GITHUB_REF_NAME:-main}" >> "$GITHUB_OUTPUT"
 
       - name: Set up Python 3.12
         uses: actions/setup-python@v5
@@ -97,8 +114,8 @@ jobs:
 
       - name: Assemble portable release bundle
         env:
-          GIT_SHA: ${{ github.sha }}
-          GIT_REF: ${{ github.ref_name }}
+          GIT_SHA: ${{ steps.meta.outputs.sha }}
+          GIT_REF: ${{ steps.meta.outputs.ref }}
           RUN_ID: ${{ github.run_id }}
           RUN_NUMBER: ${{ github.run_number }}
           ACTOR: ${{ github.actor }}
@@ -109,6 +126,9 @@ jobs:
           mkdir -p _release_bundle/backend _release_bundle/frontend
 
           cp install.bat start.bat backup.bat .env.example README.md requirements.txt _release_bundle/
+          if [ -f version.json ]; then
+            cp version.json _release_bundle/version.json
+          fi
           cp -r deploy _release_bundle/deploy
           cp backend/requirements.txt _release_bundle/backend/requirements.txt
           cp -r backend/app _release_bundle/backend/app
@@ -143,7 +163,7 @@ jobs:
       - name: Upload release bundle artifact
         uses: actions/upload-artifact@v4
         with:
-          name: myflohelp-release-${{ github.sha }}
+          name: myflohelp-release-${{ steps.meta.outputs.sha }}
           path: _release_bundle/
           retention-days: 14
           include-hidden-files: true
@@ -153,8 +173,10 @@ jobs:
     name: Deploy to web20 (Production)
     needs:
       - ci
-    # Gene - Dec 16, 2026: Never deploy on pull_request; only on push to main or explicit workflow_dispatch
-    if: (github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'workflow_dispatch' && !inputs.skip_deploy)
+    # Gene - Dec 16, 2026: Never deploy on pull_request; only after Auto Release Version succeeds on main or explicit workflow_dispatch
+    if: >-
+      (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_branch == 'main') ||
+      (github.event_name == 'workflow_dispatch' && !inputs.skip_deploy)
     runs-on:
       - self-hosted
       - windows
@@ -182,7 +204,7 @@ jobs:
       - name: Download CI release bundle
         uses: actions/download-artifact@v4
         with:
-          name: myflohelp-release-${{ github.sha }}
+          name: myflohelp-release-${{ needs.ci.outputs.deploy_sha }}
           path: ${{ runner.temp }}\myflohelp-release
 
       - name: Deploy release bundle to web20
@@ -193,8 +215,8 @@ jobs:
           WEB20_HEALTH_URL: ${{ vars.WEB20_HEALTH_URL }}
           FORCE_PIP_INSTALL: ${{ inputs.force_pip_install || false }}
           SKIP_BACKUP: ${{ inputs.skip_backup || false }}
-          GIT_SHA: ${{ github.sha }}
-          GIT_REF: ${{ github.ref_name }}
+          GIT_SHA: ${{ needs.ci.outputs.deploy_sha }}
+          GIT_REF: ${{ needs.ci.outputs.deploy_ref }}
           DEPLOYED_BY: ${{ github.actor }}
           WORKFLOW_RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |

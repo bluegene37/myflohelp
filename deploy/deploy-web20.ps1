@@ -130,6 +130,7 @@ function Sync-ReleasePayload {
         ".env.example",
         "README.md",
         "requirements.txt",
+        "version.json",
         "release-manifest.json"
     )
     foreach ($relPath in $filesToCopy) {
@@ -173,6 +174,7 @@ function Save-RollbackSnapshot {
         ".env.example",
         "README.md",
         "requirements.txt",
+        "version.json",
         "release-manifest.json"
     )
     foreach ($relPath in $filesToSave) {

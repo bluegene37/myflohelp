@@ -1,5 +1,6 @@
 # Gene - Dec, 16, 2026: Tests for release metadata, sign-in diagnostics, templates CRUD, media library, and studio upgrades
 import io
+import json
 import os
 from pathlib import Path
 import secrets
@@ -22,14 +23,18 @@ def _login_admin(client):
 
 def test_runtime_exposes_release_and_auth_status(isolated_env):
     client, _ = isolated_env
+    # Gene - Dec 16, 2026: Compare against version.json so tests remain valid across auto release bumps
+    version_file = Path(__file__).resolve().parents[2] / "version.json"
+    expected_version = json.loads(version_file.read_text(encoding="utf-8"))["version"] if version_file.exists() else "1.0.0"
+
     health = client.get("/api/health")
     assert health.status_code == 200
-    assert health.json()["release"]["version"] == "1.0.0"
+    assert health.json()["release"]["version"] == expected_version
 
     rt = client.get("/api/v1/runtime")
     assert rt.status_code == 200
     body = rt.json()
-    assert body["release"]["version"] == "1.0.0"
+    assert body["release"]["version"] == expected_version
     assert "released_at" in body["release"]
     assert body["auth_status"]["has_users"] is True
 

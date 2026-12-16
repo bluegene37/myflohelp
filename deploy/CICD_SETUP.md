@@ -5,16 +5,16 @@ Automated **Test → Build → Deploy** pipeline for **myFLO Help Center** using
 ## Pipeline Architecture
 
 ```text
-Push / PR to main
-  │
-  ▼
+Push to main ──▶ Auto Release Version (bumps version.json & frontend/package.json)
+                        │ (after Auto Release Version succeeds; PRs run CI directly)
+                        ▼
 GitHub-Hosted CI (ubuntu-latest)
   ├─ 1. Python 3.12 + pytest -v (backend test suite)
   ├─ 2. PowerShell AST syntax validation (deploy/*.ps1)
-  ├─ 3. Node 20 + npm ci + npm run build (Vue 3 SPA)
-  └─ 4. Package portable release artifact (myflohelp-release-<sha>)
+  ├─ 3. Node 20 + npm ci + npm run build (Vue 3 SPA with bumped version.json)
+  └─ 4. Package portable release artifact (myflohelp-release-<sha>, incl. version.json)
         │
-        │ (push to main or manual workflow_dispatch only — NEVER on pull_request)
+        │ (after Auto Release Version on main or manual workflow_dispatch — NEVER on PRs)
         ▼
 Self-Hosted CD Runner on web20 ([self-hosted, windows, web20])
   ├─ 1. Download verified CI release bundle
@@ -87,7 +87,7 @@ Push or merge to `main`:
 ```powershell
 git push origin main
 ```
-GitHub runs CI tests + frontend build first; once green, `deploy-web20` deploys automatically to `web20`.
+`Auto Release Version` runs first to bump `version.json` and `frontend/package.json` on `main`. Once it succeeds, `CI/CD — Test, Build & Deploy to web20` automatically runs tests, builds the updated bundle (with `version.json`), and deploys it to `web20`.
 
 ### Manual Deployments / CI-Only Checks
 In GitHub, go to **Actions → CI/CD — Test, Build & Deploy to web20 → Run workflow**:
