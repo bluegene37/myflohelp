@@ -224,3 +224,75 @@ def test_articles_search_duplicate_bulk_and_category_slug_guard(isolated_env):
     assert len(cats) >= 2
     r_dup_slug = client.patch(f"/api/v1/categories/{cats[1]['id']}", json={"slug": cats[0]["slug"]})
     assert r_dup_slug.status_code == 400
+
+
+def test_studio_analytics_chart_series_and_role_scope(isolated_env):
+    client, _ = isolated_env
+    _login_admin(client)
+
+    pub = client.post(
+        "/api/v1/articles",
+        json={
+            "title": "Public Scheduler Walkthrough",
+            "audience": "public",
+            "doc_type": "user_guide",
+            "status": "published",
+            "content_md": "Scheduler instructions",
+        },
+    ).json()
+    dev = client.post(
+        "/api/v1/articles",
+        json={
+            "title": "Internal Dev Webhook Spec",
+            "audience": "developer",
+            "doc_type": "dev_doc",
+            "status": "published",
+            "content_md": "Webhook implementation details",
+        },
+    ).json()
+
+    # Record a search hit, a search miss, a view, and two ratings (5 and 4)
+    client.get("/api/v1/search?q=scheduler")
+    client.get("/api/v1/search?q=nonexistentterm999")
+    client.get(f"/api/v1/articles/{pub['id']}?track_view=true")
+    client.post(f"/api/v1/articles/{pub['id']}/feedback", json={"rating": 5, "helpful": True, "comment": "Great"})
+    client.post(f"/api/v1/articles/{pub['id']}/feedback", json={"rating": 4, "helpful": False, "comment": "Ok"})
+
+    res = client.get("/api/v1/studio/analytics?days=7")
+    assert res.status_code == 200
+    body = res.json()
+
+    assert body["doc_type_counts"].get("user_guide", 0) >= 1
+    assert body["total_views"] >= 1
+    assert len(body["category_breakdown"]) >= 1
+    assert any(a["id"] == pub["id"] for a in body["top_articles"])
+    assert any(a["id"] == dev["id"] for a in body["top_articles"])
+
+    assert body["feedback"]["helpful_rate"] == 50.0
+    assert body["feedback"]["rating_distribution"]["5"] == 1
+    assert body["feedback"]["rating_distribution"]["4"] == 1
+    assert set(body["feedback"]["rating_distribution"].keys()) == {"1", "2", "3", "4", "5"}
+
+    trend = body["activity_trend"]
+    assert trend["days"] == 7
+    assert len(trend["dates"]) == 7
+    assert len(trend["searches"]) == 7
+    assert len(trend["zero_searches"]) == 7
+    assert len(trend["revisions"]) == 7
+    assert trend["total_searches"] >= 2
+    assert trend["total_zero_searches"] >= 1
+
+    # Support users should not see developer-only guides in top_articles
+    sup_email = "example_support@example.com"
+    sup_pw = f"Sup_{secrets.token_urlsafe(10)}!9"
+    created = client.post(
+        "/api/v1/users",
+        json={"email": sup_email, "full_name": "Example Support", "password": sup_pw, "role": "support"},
+    )
+    assert created.status_code == 201
+    client.post("/api/v1/auth/logout")
+    sup_login = client.post("/api/v1/auth/login", json={"email": sup_email, "password": sup_pw})
+    assert sup_login.status_code == 200
+
+    sup_analytics = client.get("/api/v1/studio/analytics?days=14").json()
+    assert all(a["id"] != dev["id"] for a in sup_analytics["top_articles"])

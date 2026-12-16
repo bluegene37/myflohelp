@@ -1,11 +1,13 @@
 # Gene - Dec 12, 2026: Article feedback, staff studio analytics, settings, and hot SQLite backup endpoints
-from datetime import datetime, timezone
+# Gene - Dec, 16, 2026: Add timedelta and Query imports for windowed dashboard chart series
+from datetime import datetime, timedelta, timezone
 import io
 import os
 import sqlite3
 import tempfile
 import zipfile
-from fastapi import APIRouter, Depends, HTTPException, Request
+# from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import Response
 from ..auth import can_view_article, get_current_user_optional, require_roles, require_staff
 from ..config import get_settings
@@ -41,8 +43,17 @@ def submit_feedback(
     return {"ok": True}
 
 
+# Gene - Dec, 16, 2026: Support configurable date windows and return chart aggregates for Studio Dashboard
+# @router.get("/studio/analytics")
+# def studio_analytics(user=Depends(require_staff), conn=Depends(get_db)):
 @router.get("/studio/analytics")
-def studio_analytics(user=Depends(require_staff), conn=Depends(get_db)):
+def studio_analytics(
+    days: int = Query(default=14, ge=7, le=90),
+    user=Depends(require_staff),
+    conn=Depends(get_db),
+):
+    is_support = user["role"] == "support"
+
     status_rows = conn.execute(
         "SELECT status, COUNT(*) AS cnt FROM articles GROUP BY status"
     ).fetchall()
@@ -53,6 +64,56 @@ def studio_analytics(user=Depends(require_staff), conn=Depends(get_db)):
     ).fetchall()
     audience_counts = {r["audience"]: r["cnt"] for r in aud_rows}
 
+    doc_type_rows = conn.execute(
+        "SELECT doc_type, COUNT(*) AS cnt FROM articles WHERE status != 'archived' GROUP BY doc_type"
+    ).fetchall()
+    doc_type_counts = {r["doc_type"]: r["cnt"] for r in doc_type_rows}
+
+    views_row = conn.execute(
+        "SELECT COALESCE(SUM(view_count), 0) AS total_views FROM articles WHERE status != 'archived'"
+    ).fetchone()
+
+    cat_rows = conn.execute(
+        """
+        SELECT
+            c.id,
+            c.name,
+            c.slug,
+            COUNT(a.id) AS article_count,
+            COALESCE(SUM(CASE WHEN a.status = 'published' THEN 1 ELSE 0 END), 0) AS published_count,
+            COALESCE(SUM(a.view_count), 0) AS views
+        FROM categories c
+        LEFT JOIN articles a
+            ON a.category_id = c.id
+            AND a.status != 'archived'
+            AND (? = 0 OR a.audience != 'developer')
+        WHERE (? = 0 OR c.default_audience != 'developer')
+        GROUP BY c.id
+        ORDER BY article_count DESC, views DESC, c.name ASC
+        """,
+        (1 if is_support else 0, 1 if is_support else 0),
+    ).fetchall()
+
+    top_article_rows = conn.execute(
+        """
+        SELECT
+            a.id,
+            a.slug,
+            a.title,
+            a.audience,
+            a.status,
+            a.view_count,
+            COALESCE(c.name, 'Uncategorized') AS category_name
+        FROM articles a
+        LEFT JOIN categories c ON c.id = a.category_id
+        WHERE a.status != 'archived'
+          AND (? = 0 OR a.audience != 'developer')
+        ORDER BY a.view_count DESC, a.updated_at DESC
+        LIMIT 7
+        """,
+        (1 if is_support else 0,),
+    ).fetchall()
+
     media_row = conn.execute(
         "SELECT COUNT(*) AS unique_files, COALESCE(SUM(size_bytes), 0) AS total_bytes FROM media_assets"
     ).fetchone()
@@ -61,8 +122,23 @@ def studio_analytics(user=Depends(require_staff), conn=Depends(get_db)):
     ).fetchone()
 
     fb_summary = conn.execute(
-        "SELECT COUNT(*) AS total_reviews, COALESCE(AVG(rating), 0) AS avg_rating FROM article_feedback"
+        """
+        SELECT
+            COUNT(*) AS total_reviews,
+            COALESCE(AVG(rating), 0) AS avg_rating,
+            COALESCE(SUM(helpful), 0) AS helpful_cnt
+        FROM article_feedback
+        """
     ).fetchone()
+
+    rating_rows = conn.execute(
+        "SELECT rating, COUNT(*) AS cnt FROM article_feedback GROUP BY rating"
+    ).fetchall()
+    rating_distribution = {str(star): 0 for star in range(1, 6)}
+    for r in rating_rows:
+        star_key = str(r["rating"])
+        if star_key in rating_distribution:
+            rating_distribution[star_key] = r["cnt"]
 
     recent_feedback = conn.execute(
         """
@@ -94,21 +170,89 @@ def studio_analytics(user=Depends(require_staff), conn=Depends(get_db)):
         """
     ).fetchall()
 
+    today = datetime.now(timezone.utc).date()
+    start_date = today - timedelta(days=days - 1)
+    start_iso = f"{start_date.isoformat()}T00:00:00Z"
+    date_labels = [(start_date + timedelta(days=i)).isoformat() for i in range(days)]
+
+    search_trend_rows = conn.execute(
+        """
+        SELECT
+            substr(created_at, 1, 10) AS day,
+            COUNT(*) AS total,
+            COALESCE(SUM(CASE WHEN result_count = 0 THEN 1 ELSE 0 END), 0) AS zero_cnt
+        FROM search_logs
+        WHERE created_at >= ?
+        GROUP BY day
+        """,
+        (start_iso,),
+    ).fetchall()
+    search_map = {r["day"]: (r["total"], r["zero_cnt"]) for r in search_trend_rows}
+
+    rev_trend_rows = conn.execute(
+        """
+        SELECT substr(created_at, 1, 10) AS day, COUNT(*) AS cnt
+        FROM article_revisions
+        WHERE created_at >= ?
+        GROUP BY day
+        """,
+        (start_iso,),
+    ).fetchall()
+    rev_map = {r["day"]: r["cnt"] for r in rev_trend_rows}
+    if sum(rev_map.get(d, 0) for d in date_labels) == 0:
+        fallback_rows = conn.execute(
+            """
+            SELECT substr(updated_at, 1, 10) AS day, COUNT(*) AS cnt
+            FROM articles
+            WHERE updated_at >= ?
+            GROUP BY day
+            """,
+            (start_iso,),
+        ).fetchall()
+        rev_map = {r["day"]: r["cnt"] for r in fallback_rows}
+
+    searches_series = [search_map.get(d, (0, 0))[0] for d in date_labels]
+    zero_series = [search_map.get(d, (0, 0))[1] for d in date_labels]
+    revisions_series = [rev_map.get(d, 0) for d in date_labels]
+    total_searches_window = sum(searches_series)
+    total_zero_window = sum(zero_series)
+    total_reviews = fb_summary["total_reviews"]
+    helpful_rate = round((fb_summary["helpful_cnt"] / total_reviews) * 100, 1) if total_reviews else 0.0
+
     return {
         "status_counts": status_counts,
         "audience_counts": audience_counts,
+        "doc_type_counts": doc_type_counts,
+        "total_views": views_row["total_views"],
+        "category_breakdown": [dict(r) for r in cat_rows],
+        "top_articles": [dict(r) for r in top_article_rows],
         "media": {
             "unique_assets": media_row["unique_files"],
             "total_bytes": media_row["total_bytes"],
             "imported_image_refs": img_refs["imported_refs"],
         },
         "feedback": {
-            "total": fb_summary["total_reviews"],
-            "avg_rating": round(float(fb_summary["avg_rating"]), 2) if fb_summary["total_reviews"] else 0.0,
+            "total": total_reviews,
+            "avg_rating": round(float(fb_summary["avg_rating"]), 2) if total_reviews else 0.0,
+            "helpful_rate": helpful_rate,
+            "rating_distribution": rating_distribution,
             "recent": [dict(r) for r in recent_feedback],
             "low_rated": [dict(r) for r in low_rated],
         },
         "zero_result_searches": [dict(r) for r in zero_searches],
+        "activity_trend": {
+            "days": days,
+            "dates": date_labels,
+            "searches": searches_series,
+            "zero_searches": zero_series,
+            "revisions": revisions_series,
+            "total_searches": total_searches_window,
+            "total_zero_searches": total_zero_window,
+            "total_revisions": sum(revisions_series),
+            "search_hit_rate": round(((total_searches_window - total_zero_window) / total_searches_window) * 100, 1)
+            if total_searches_window
+            else 100.0,
+        },
     }
 
 

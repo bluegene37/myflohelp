@@ -64,6 +64,10 @@ export default defineConfig({
           ) {
             return 'editor-vendor'
           }
+          // Gene - Dec, 16, 2026: Keep Chart.js in a lazy Studio-only chunk
+          if (norm.includes('/node_modules/chart.js')) {
+            return 'charts-vendor'
+          }
         }
       }
     }
