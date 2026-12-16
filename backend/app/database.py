@@ -103,9 +103,27 @@ CREATE TABLE IF NOT EXISTS users (
     full_name TEXT NOT NULL,
     password_hash TEXT NOT NULL,
     role TEXT NOT NULL DEFAULT 'editor' CHECK(role IN ('admin','editor','developer','support')),
+    access_level_id INTEGER,
     is_active INTEGER NOT NULL DEFAULT 1,
     created_at TEXT NOT NULL,
     last_login_at TEXT
+);
+
+-- Gene - Dec, 16, 2026: Store customizable access levels, menu visibility, and granular permissions
+CREATE TABLE IF NOT EXISTS access_levels (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    slug TEXT NOT NULL UNIQUE,
+    name TEXT NOT NULL,
+    description TEXT NOT NULL DEFAULT '',
+    base_role TEXT NOT NULL DEFAULT 'support' CHECK(base_role IN ('admin','editor','developer','support')),
+    is_super_admin INTEGER NOT NULL DEFAULT 0,
+    is_system INTEGER NOT NULL DEFAULT 0,
+    menus_json TEXT NOT NULL DEFAULT '{}',
+    permissions_json TEXT NOT NULL DEFAULT '{}',
+    audiences_json TEXT NOT NULL DEFAULT '["public","internal"]',
+    sort_order INTEGER NOT NULL DEFAULT 100,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
 );
 
 CREATE TABLE IF NOT EXISTS categories (
@@ -292,6 +310,10 @@ def init_schema(conn: sqlite3.Connection) -> None:
     except sqlite3.OperationalError:
         pass
     conn.executescript(SCHEMA_SQL)
+    # Gene - Dec, 16, 2026: Safely add access_level_id column when upgrading an existing SQLite DB
+    user_cols = {r["name"] for r in conn.execute("PRAGMA table_info(users)").fetchall()}
+    if "access_level_id" not in user_cols:
+        conn.execute("ALTER TABLE users ADD COLUMN access_level_id INTEGER REFERENCES access_levels(id) ON DELETE SET NULL")
 
 
 def sync_article_fts(conn: sqlite3.Connection, article_id: int) -> None:

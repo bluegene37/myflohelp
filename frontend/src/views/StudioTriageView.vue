@@ -50,13 +50,13 @@
     >
       <span class="font-bold text-[#077349] dark:text-[#52B667]">{{ selectedIds.length }} selected</span>
       <div class="flex flex-wrap items-center gap-2">
-        <button type="button" @click="bulkAction('approve_draft')" class="myflo-btn-secondary !py-1 !text-xs">Move to Draft</button>
-        <button type="button" @click="bulkAction('publish')" class="myflo-btn-primary !py-1 !text-xs">Publish Selected</button>
-        <button v-if="aiConfigured" type="button" @click="batchAiStandardize" :disabled="aiRunning" class="myflo-btn-secondary !py-1 !text-xs">
+        <button v-if="canCreateEdit" type="button" @click="bulkAction('approve_draft')" class="myflo-btn-secondary !py-1 !text-xs">Move to Draft</button>
+        <button v-if="canPublish" type="button" @click="bulkAction('publish')" class="myflo-btn-primary !py-1 !text-xs">Publish Selected</button>
+        <button v-if="aiConfigured && canAiStandardize" type="button" @click="batchAiStandardize" :disabled="aiRunning" class="myflo-btn-secondary !py-1 !text-xs">
           {{ aiRunning ? 'AI Polishing...' : 'AI Standardize' }}
         </button>
-        <button type="button" @click="bulkAction('archive')" class="myflo-btn-secondary !py-1 !text-xs">Archive</button>
-        <button type="button" @click="bulkAction('delete')" class="rounded-lg bg-red-600 px-3 py-1 text-xs font-semibold text-white hover:bg-red-700">Delete</button>
+        <button v-if="canPublish" type="button" @click="bulkAction('archive')" class="myflo-btn-secondary !py-1 !text-xs">Archive</button>
+        <button v-if="canDelete" type="button" @click="bulkAction('delete')" class="rounded-lg bg-red-600 px-3 py-1 text-xs font-semibold text-white hover:bg-red-700">Delete</button>
       </div>
     </div>
 
@@ -111,7 +111,7 @@
               <td class="p-3 font-mono">{{ item.image_count || 0 }}</td>
               <td class="p-3 text-right whitespace-nowrap space-x-2">
                 <RouterLink :to="`/docs/${item.slug}`" target="_blank" class="text-[#4B6359] hover:text-[#0A8F5C] font-semibold">Preview</RouterLink>
-                <RouterLink :to="`/studio/editor/${item.article_id}`" class="text-[#0A8F5C] font-semibold hover:underline">Edit</RouterLink>
+                <RouterLink v-if="canCreateEdit" :to="`/studio/editor/${item.article_id}`" class="text-[#0A8F5C] font-semibold hover:underline">Edit</RouterLink>
               </td>
             </tr>
           </tbody>
@@ -123,14 +123,22 @@
 
 <script setup>
 // Gene - Dec 12, 2026: Triage queue filtering and bulk action controller
+// Gene - Dec, 16, 2026: Gate triage bulk actions and Edit links on access level permissions
 import { computed, onMounted, reactive, ref } from 'vue'
 import { apiRequest } from '@/services/api'
+import { useAuthStore } from '@/stores/auth'
 import { useSearchStore } from '@/stores/search'
 import { useUiStore } from '@/stores/ui'
 
 const emit = defineEmits(['refresh-counts'])
+const auth = useAuthStore()
 const ui = useUiStore()
 const searchStore = useSearchStore()
+
+const canCreateEdit = computed(() => auth.hasPermission('articles.create_edit'))
+const canPublish = computed(() => auth.hasPermission('articles.publish'))
+const canDelete = computed(() => auth.hasPermission('articles.delete'))
+const canAiStandardize = computed(() => auth.hasPermission('ai.standardize'))
 
 const items = ref([])
 const selectedIds = ref([])

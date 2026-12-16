@@ -8,8 +8,59 @@ export const useAuthStore = defineStore('auth', () => {
   const initialized = ref(false)
 
   const isAuthenticated = computed(() => !!user.value)
-  const isAdmin = computed(() => user.value?.role === 'admin')
-  const canEdit = computed(() => ['admin', 'editor', 'developer', 'support'].includes(user.value?.role))
+  // Gene - Dec, 16, 2026: Derive Super Admin, menus, and permissions from user's access level
+  const isSuperAdmin = computed(() => Boolean(user.value?.is_super_admin))
+  const accessLevelName = computed(() => user.value?.access_level_name || user.value?.role || '')
+
+  function hasMenu(key) {
+    if (!user.value) return false
+    if (isSuperAdmin.value) return true
+    if (user.value.menus && typeof user.value.menus === 'object') {
+      return Boolean(user.value.menus[key])
+    }
+    return user.value.role === 'admin' ? key !== 'access_levels' : !['settings', 'access_levels'].includes(key)
+  }
+
+  function hasPermission(key) {
+    if (!user.value) return false
+    if (isSuperAdmin.value) return true
+    if (user.value.permissions && typeof user.value.permissions === 'object') {
+      return Boolean(user.value.permissions[key])
+    }
+    return false
+  }
+
+  function hasAudience(aud) {
+    if (!user.value) return aud === 'public'
+    if (isSuperAdmin.value) return true
+    if (Array.isArray(user.value.audiences)) {
+      return user.value.audiences.includes(aud)
+    }
+    return aud === 'public'
+  }
+
+  const firstAllowedStudioRoute = computed(() => {
+    const candidates = [
+      ['dashboard', '/studio'],
+      ['articles', '/studio/articles'],
+      ['triage', '/studio/triage'],
+      ['import', '/studio/import'],
+      ['templates', '/studio/templates'],
+      ['media', '/studio/media'],
+      ['categories', '/studio/categories'],
+      ['settings', '/studio/settings'],
+      ['access_levels', '/studio/access']
+    ]
+    const match = candidates.find(([k]) => hasMenu(k))
+    return match ? match[1] : '/'
+  })
+
+  // const isAdmin = computed(() => user.value?.role === 'admin')
+  // const canEdit = computed(() => ['admin', 'editor', 'developer', 'support'].includes(user.value?.role))
+  const isAdmin = computed(
+    () => isSuperAdmin.value || user.value?.role === 'admin' || hasMenu('settings') || hasPermission('settings.manage')
+  )
+  const canEdit = computed(() => hasPermission('articles.create_edit'))
   // Gene - Dec, 16, 2026: Deduplicate concurrent fetchMe calls on page boot
   let inFlightMe = null
 
@@ -44,5 +95,20 @@ export const useAuthStore = defineStore('auth', () => {
     user.value = null
   }
 
-  return { user, initialized, isAuthenticated, isAdmin, canEdit, fetchMe, login, logout }
+  return {
+    user,
+    initialized,
+    isAuthenticated,
+    isSuperAdmin,
+    accessLevelName,
+    isAdmin,
+    canEdit,
+    firstAllowedStudioRoute,
+    hasMenu,
+    hasPermission,
+    hasAudience,
+    fetchMe,
+    login,
+    logout
+  }
 })

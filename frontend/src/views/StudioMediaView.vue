@@ -8,7 +8,7 @@
           Manage deduplicated screenshots, edit Figure captions, and locate unused images.
         </p>
       </div>
-      <div>
+      <div v-if="canUploadMedia">
         <input ref="fileRef" type="file" accept="image/*" multiple class="hidden" @change="handleUpload" />
         <button type="button" :disabled="uploading" @click="fileRef?.click()" class="myflo-btn-primary">
           <Upload class="h-4 w-4" />
@@ -65,10 +65,11 @@
               <label class="block text-[10px] font-semibold uppercase text-[#4B6359] mb-0.5">Default Caption</label>
               <input
                 v-model="item.alt_text"
-                @blur="saveCaption(item)"
+                :disabled="!canUploadMedia"
+                @blur="canUploadMedia && saveCaption(item)"
                 type="text"
                 placeholder="Figure N: caption..."
-                class="w-full rounded-lg border border-[#DCEAE2] bg-[#F6FAF8] px-2.5 py-1.5 text-xs focus:border-[#0A8F5C] focus:outline-none dark:border-[#1E332B] dark:bg-[#0B1411]"
+                class="w-full rounded-lg border border-[#DCEAE2] bg-[#F6FAF8] px-2.5 py-1.5 text-xs focus:border-[#0A8F5C] focus:outline-none disabled:opacity-70 dark:border-[#1E332B] dark:bg-[#0B1411]"
               />
             </div>
 
@@ -123,7 +124,10 @@ const unusedOnly = ref(false)
 const fileRef = ref(null)
 let timer = null
 
-const canDelete = computed(() => ['admin', 'editor'].includes(auth.user?.role))
+// Gene - Dec, 16, 2026: Drive media upload and delete buttons from access level permissions
+// const canDelete = computed(() => ['admin', 'editor'].includes(auth.user?.role))
+const canUploadMedia = computed(() => auth.hasPermission('media.upload'))
+const canDelete = computed(() => auth.hasPermission('media.delete'))
 
 async function load() {
   loading.value = true

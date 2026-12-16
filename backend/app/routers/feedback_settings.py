@@ -9,7 +9,14 @@ import zipfile
 # from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import Response
-from ..auth import can_view_article, get_current_user_optional, require_roles, require_staff
+from ..auth import (
+    allowed_audiences_for_user,
+    can_view_article,
+    get_current_user_optional,
+    require_permission,
+    require_roles,
+    require_staff,
+)
 from ..config import get_settings
 from ..database import get_db, utc_now_iso
 from ..models.schemas import FeedbackCreateRequest, SettingsUpdateRequest
@@ -52,7 +59,9 @@ def studio_analytics(
     user=Depends(require_staff),
     conn=Depends(get_db),
 ):
-    is_support = user["role"] == "support"
+    # Gene - Dec, 16, 2026: Derive developer audience visibility from user's access level
+    # is_support = user["role"] == "support"
+    is_support = "developer" not in allowed_audiences_for_user(user)
 
     status_rows = conn.execute(
         "SELECT status, COUNT(*) AS cnt FROM articles GROUP BY status"
@@ -257,7 +266,8 @@ def studio_analytics(
 
 
 @router.get("/settings")
-def get_app_settings(user=Depends(require_roles("admin")), conn=Depends(get_db)):
+# def get_app_settings(user=Depends(require_roles("admin")), conn=Depends(get_db)):
+def get_app_settings(user=Depends(require_permission("settings.manage")), conn=Depends(get_db)):
     rows = conn.execute("SELECT key, value FROM app_settings").fetchall()
     kv = {r["key"]: r["value"] for r in rows}
     api_key, model = get_gemini_config(conn)
@@ -273,7 +283,8 @@ def get_app_settings(user=Depends(require_roles("admin")), conn=Depends(get_db))
 
 
 @router.patch("/settings")
-def update_app_settings(body: SettingsUpdateRequest, user=Depends(require_roles("admin")), conn=Depends(get_db)):
+# def update_app_settings(body: SettingsUpdateRequest, user=Depends(require_roles("admin")), conn=Depends(get_db)):
+def update_app_settings(body: SettingsUpdateRequest, user=Depends(require_permission("settings.manage")), conn=Depends(get_db)):
     now = utc_now_iso()
     updates = {
         "site_name": body.site_name,
@@ -297,7 +308,8 @@ def update_app_settings(body: SettingsUpdateRequest, user=Depends(require_roles(
 
 
 @router.get("/studio/backup")
-def download_portable_backup(user=Depends(require_roles("admin"))):
+# def download_portable_backup(user=Depends(require_roles("admin"))):
+def download_portable_backup(user=Depends(require_permission("backup.download"))):
     """Create a hot online SQLite backup + media folder zip for one-click server migration."""
     settings = get_settings()
     ts = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")

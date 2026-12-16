@@ -55,7 +55,7 @@
           </span>
         </RouterLink>
 
-        <div class="pt-4 mt-4 border-t border-[#E2EDE7] dark:border-[#1E332B]">
+        <div v-if="auth.hasPermission('articles.create_edit')" class="pt-4 mt-4 border-t border-[#E2EDE7] dark:border-[#1E332B]">
           <RouterLink
             to="/studio/editor"
             @click="mobileOpen = false"
@@ -71,7 +71,7 @@
         <div class="flex items-center justify-between px-2">
           <div class="truncate">
             <div class="font-semibold text-[#10221B] dark:text-[#EDF5F0] truncate">{{ auth.user?.full_name }}</div>
-            <div class="text-[11px] uppercase text-[#0A8F5C] font-bold">{{ auth.user?.role }}</div>
+            <div class="text-[11px] uppercase text-[#0A8F5C] font-bold">{{ auth.accessLevelName }}</div>
           </div>
           <button
             type="button"
@@ -121,6 +121,7 @@ import {
   Moon,
   PlusCircle,
   Settings,
+  ShieldCheck,
   Sun,
   UploadCloud
 } from 'lucide-vue-next'
@@ -136,20 +137,22 @@ const ui = useUiStore()
 const router = useRouter()
 const mobileOpen = ref(false)
 
+// Gene - Dec, 16, 2026: Filter sidebar navigation by the signed-in user's access level menus
 const navItems = computed(() => {
-  const base = [
-    { to: '/studio', label: 'Dashboard', icon: BarChart3 },
-    { to: '/studio/import', label: 'Upload & Scan', icon: UploadCloud },
-    { to: '/studio/triage', label: 'Import Triage', icon: Inbox, badge: studio.triageCount },
-    { to: '/studio/articles', label: 'All Articles', icon: FileText },
-    { to: '/studio/templates', label: 'Templates', icon: LayoutTemplate },
-    { to: '/studio/media', label: 'Media Library', icon: Images },
-    { to: '/studio/categories', label: 'Categories', icon: FolderTree }
+  // const base = [ ... ]
+  // if (auth.isAdmin) { base.push(...) }
+  const all = [
+    { to: '/studio', label: 'Dashboard', icon: BarChart3, menuKey: 'dashboard' },
+    { to: '/studio/import', label: 'Upload & Scan', icon: UploadCloud, menuKey: 'import' },
+    { to: '/studio/triage', label: 'Import Triage', icon: Inbox, badge: studio.triageCount, menuKey: 'triage' },
+    { to: '/studio/articles', label: 'All Articles', icon: FileText, menuKey: 'articles' },
+    { to: '/studio/templates', label: 'Templates', icon: LayoutTemplate, menuKey: 'templates' },
+    { to: '/studio/media', label: 'Media Library', icon: Images, menuKey: 'media' },
+    { to: '/studio/categories', label: 'Categories', icon: FolderTree, menuKey: 'categories' },
+    { to: '/studio/access', label: 'Access & Permissions', icon: ShieldCheck, menuKey: 'access_levels' },
+    { to: '/studio/settings', label: 'Settings & Backup', icon: Settings, menuKey: 'settings' }
   ]
-  if (auth.isAdmin) {
-    base.push({ to: '/studio/settings', label: 'Settings & Backup', icon: Settings })
-  }
-  return base
+  return all.filter((item) => auth.hasMenu(item.menuKey))
 })
 
 async function loadTriageCount() {

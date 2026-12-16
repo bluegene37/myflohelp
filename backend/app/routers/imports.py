@@ -3,7 +3,15 @@ import os
 from pathlib import Path
 from typing import Any
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile
-from ..auth import allowed_audiences_for_user, ensure_can_access_audience, require_roles, require_staff
+from ..auth import (
+    allowed_audiences_for_user,
+    ensure_can_access_audience,
+    has_permission,
+    require_menu,
+    require_permission,
+    require_roles,
+    require_staff,
+)
 from ..config import get_settings
 from ..database import get_db, sync_article_fts, utc_now_iso
 from ..models.schemas import ScanFolderRequest, TriageBulkActionRequest
@@ -17,7 +25,8 @@ async def upload_documents(
     files: list[UploadFile] = File(...),
     batch_name: str = Form(default=""),
     fallback_year: int | None = Form(default=None),
-    user=Depends(require_staff),
+    # user=Depends(require_staff),
+    user=Depends(require_permission("imports.upload")),
     conn=Depends(get_db),
 ):
     payload: list[tuple[str, bytes]] = []
@@ -43,7 +52,8 @@ async def upload_documents(
 @router.post("/scan-folder")
 def scan_local_folder(
     body: ScanFolderRequest,
-    user=Depends(require_roles("admin", "editor")),
+    # user=Depends(require_roles("admin", "editor")),
+    user=Depends(require_permission("imports.scan_folder")),
     conn=Depends(get_db),
 ):
     settings = get_settings()
@@ -121,7 +131,8 @@ def list_triage_items(
     q: str = Query(default=""),
     page: int = Query(default=1, ge=1),
     limit: int = Query(default=50, ge=1, le=200),
-    user=Depends(require_staff),
+    # user=Depends(require_staff),
+    user=Depends(require_menu("triage")),
     conn=Depends(get_db),
 ):
     allowed = allowed_audiences_for_user(user)
@@ -207,6 +218,13 @@ def list_triage_items(
 
 @router.post("/triage/bulk-action")
 def triage_bulk_action(body: TriageBulkActionRequest, user=Depends(require_staff), conn=Depends(get_db)):
+    needed = (
+        "articles.delete"
+        if body.action == "delete"
+        else ("articles.publish" if body.action in ("publish", "archive", "supersede") else "articles.create_edit")
+    )
+    if not has_permission(user, needed):
+        raise HTTPException(status_code=403, detail=f"Missing required permission: {needed}")
     now = utc_now_iso()
     placeholders = ",".join("?" for _ in body.article_ids)
 
@@ -219,8 +237,9 @@ def triage_bulk_action(body: TriageBulkActionRequest, user=Depends(require_staff
         ensure_can_access_audience(user, target["audience"])
 
     if body.action == "delete":
-        if user["role"] not in ("admin", "editor"):
-            raise HTTPException(status_code=403, detail="Only admins and editors can permanently delete articles")
+        # Gene - Dec, 16, 2026: Deletion is now governed by articles.delete permission above
+        # if user["role"] not in ("admin", "editor"):
+        #     raise HTTPException(status_code=403, detail="Only admins and editors can permanently delete articles")
         conn.execute(f"DELETE FROM articles WHERE id IN ({placeholders})", body.article_ids)
         for aid in body.article_ids:
             conn.execute("DELETE FROM articles_fts WHERE article_id = ?", (str(aid),))

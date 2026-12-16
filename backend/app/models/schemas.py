@@ -13,16 +13,19 @@ class LoginRequest(BaseModel):
     password: str
 
 
+# Gene - Dec, 16, 2026: Support assigning customizable access levels on staff create/update
 class UserCreateRequest(BaseModel):
     email: str
     full_name: str
     password: str = Field(min_length=6)
     role: RoleType = "editor"
+    access_level_id: int | None = None
 
 
 class UserUpdateRequest(BaseModel):
     full_name: str | None = None
     role: RoleType | None = None
+    access_level_id: int | None = None
     is_active: bool | None = None
     password: str | None = Field(default=None, min_length=6)
 
@@ -178,3 +181,23 @@ class ArticleBulkActionRequest(BaseModel):
 class MediaUpdateRequest(BaseModel):
     alt_text: str | None = None
     filename: str | None = None
+
+
+# Gene - Dec, 16, 2026: Access level CRUD schemas for Super Admin RBAC configuration
+class AccessLevelCreateRequest(BaseModel):
+    name: str = Field(min_length=2, max_length=80)
+    slug: str | None = None
+    description: str = Field(default="", max_length=300)
+    base_role: RoleType = "support"
+    menus: dict[str, bool] = Field(default_factory=dict)
+    permissions: dict[str, bool] = Field(default_factory=dict)
+    audiences: list[AudienceType] = Field(default_factory=lambda: ["public", "internal"])
+
+
+class AccessLevelUpdateRequest(BaseModel):
+    name: str | None = Field(default=None, min_length=2, max_length=80)
+    description: str | None = Field(default=None, max_length=300)
+    base_role: RoleType | None = None
+    menus: dict[str, bool] | None = None
+    permissions: dict[str, bool] | None = None
+    audiences: list[AudienceType] | None = None

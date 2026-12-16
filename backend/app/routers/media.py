@@ -2,7 +2,7 @@
 import re
 from typing import Any
 from fastapi import APIRouter, Depends, HTTPException, Query
-from ..auth import require_roles, require_staff
+from ..auth import require_permission, require_roles, require_staff
 from ..config import get_settings
 from ..database import get_db
 from ..models.schemas import MediaUpdateRequest
@@ -72,7 +72,8 @@ def list_media(
 def update_media(
     media_id: int,
     body: MediaUpdateRequest,
-    user=Depends(require_staff),
+    # user=Depends(require_staff),
+    user=Depends(require_permission("media.upload")),
     conn=Depends(get_db),
 ):
     existing = conn.execute("SELECT * FROM media_assets WHERE id = ?", (media_id,)).fetchone()
@@ -105,7 +106,8 @@ def update_media(
 def delete_media(
     media_id: int,
     force: bool = Query(default=False),
-    user=Depends(require_roles("admin", "editor")),
+    # user=Depends(require_roles("admin", "editor")),
+    user=Depends(require_permission("media.delete")),
     conn=Depends(get_db),
 ):
     existing = conn.execute("SELECT * FROM media_assets WHERE id = ?", (media_id,)).fetchone()

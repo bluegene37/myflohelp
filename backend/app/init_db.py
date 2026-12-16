@@ -1,7 +1,10 @@
 # Gene - Dec 12, 2026: Idempotent database initialization and default myFLO seed data
+# Gene - Dec, 16, 2026: Seed built-in access levels and assign default levels to existing users
+import json
 from .auth import hash_password
 from .config import get_settings
 from .database import db_session, init_schema, save_article_content_and_sync, utc_now_iso
+from .permissions import DEFAULT_ACCESS_LEVELS, fallback_level_slug_for_role
 
 DEFAULT_CATEGORIES = [
     ("Getting Started", "getting-started", "Rocket", "Onboarding, login, navigation, and first-time setup for myFLO.", 10, "public"),
@@ -430,6 +433,35 @@ def initialize_database(seed_welcome: bool = True) -> None:
     with db_session() as conn:
         init_schema(conn)
 
+        # Gene - Dec, 16, 2026: Seed system access levels before initial admin user creation
+        for lvl in DEFAULT_ACCESS_LEVELS:
+            conn.execute(
+                """
+                INSERT OR IGNORE INTO access_levels (
+                    slug, name, description, base_role, is_super_admin, is_system,
+                    menus_json, permissions_json, audiences_json, sort_order,
+                    created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    lvl["slug"],
+                    lvl["name"],
+                    lvl["description"],
+                    lvl["base_role"],
+                    lvl["is_super_admin"],
+                    lvl["is_system"],
+                    json.dumps(lvl["menus"]),
+                    json.dumps(lvl["permissions"]),
+                    json.dumps(lvl["audiences"]),
+                    lvl["sort_order"],
+                    now,
+                    now,
+                ),
+            )
+        level_rows = conn.execute("SELECT id, slug FROM access_levels").fetchall()
+        level_id_by_slug = {r["slug"]: r["id"] for r in level_rows}
+        super_admin_level_id = level_id_by_slug.get("super_admin")
+
         # Gene - Dec 12, 2026: Seed default admin user if no users exist yet
         user_count = conn.execute("SELECT COUNT(*) FROM users").fetchone()[0]
         admin_id = None
@@ -438,15 +470,23 @@ def initialize_database(seed_welcome: bool = True) -> None:
             admin_password = settings.myflo_default_admin_password.strip()
             if admin_email and admin_password:
                 # Gene - Dec 14, 2026: Seed initial admin only when explicitly configured via env/.env
+                # cur = conn.execute(
+                #     """
+                #     INSERT INTO users (email, full_name, password_hash, role, is_active, created_at)
+                #     VALUES (?, ?, ?, 'admin', 1, ?)
+                #     """,
+                #     (admin_email, "myFLO Administrator", hash_password(admin_password), now),
+                # )
                 cur = conn.execute(
                     """
-                    INSERT INTO users (email, full_name, password_hash, role, is_active, created_at)
-                    VALUES (?, ?, ?, 'admin', 1, ?)
+                    INSERT INTO users (email, full_name, password_hash, role, access_level_id, is_active, created_at)
+                    VALUES (?, ?, ?, 'admin', ?, 1, ?)
                     """,
                     (
                         admin_email,
                         "myFLO Administrator",
                         hash_password(admin_password),
+                        super_admin_level_id,
                         now,
                     ),
                 )
@@ -454,6 +494,14 @@ def initialize_database(seed_welcome: bool = True) -> None:
         else:
             row = conn.execute("SELECT id FROM users ORDER BY id ASC LIMIT 1").fetchone()
             admin_id = row["id"] if row else None
+
+        # Backfill access_level_id for existing users missing one
+        missing_rows = conn.execute("SELECT id, role FROM users WHERE access_level_id IS NULL").fetchall()
+        for urow in missing_rows:
+            target_slug = fallback_level_slug_for_role(urow["role"])
+            target_id = level_id_by_slug.get(target_slug)
+            if target_id is not None:
+                conn.execute("UPDATE users SET access_level_id = ? WHERE id = ?", (target_id, urow["id"]))
 
         # Gene - Dec 12, 2026: Seed default categories idempotently
         for name, slug, icon, desc, sort_order, default_aud in DEFAULT_CATEGORIES:

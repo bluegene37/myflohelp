@@ -1,11 +1,20 @@
 # Gene - Dec 12, 2026: Authentication, password hashing (bcrypt), JWT cookies, and RBAC dependencies
+# Gene - Dec, 16, 2026: Resolve per-user access levels, menu flags, and granular permissions
 from datetime import datetime, timedelta, timezone
+import json
 from typing import Any, Callable
 import bcrypt
 from fastapi import Depends, HTTPException, Request, Response, status
 import jwt
 from .config import get_settings
 from .database import get_db
+from .permissions import (
+    DEFAULT_ACCESS_LEVELS,
+    fallback_level_slug_for_role,
+    normalize_audiences,
+    normalize_menus,
+    normalize_permissions,
+)
 
 ALL_ROLES = ("admin", "editor", "developer", "support")
 
@@ -119,6 +128,82 @@ def _extract_token(request: Request) -> str | None:
     return None
 
 
+def _find_default_level(slug: str) -> dict[str, Any]:
+    for item in DEFAULT_ACCESS_LEVELS:
+        if item["slug"] == slug:
+            return item
+    return DEFAULT_ACCESS_LEVELS[-1]
+
+
+def enrich_user_with_access_level(conn, user_row: Any) -> dict[str, Any]:
+    """Attach resolved access level menus, permissions, audiences, and super-admin flag to a user dict."""
+    u = dict(user_row)
+    u.pop("password_hash", None)
+    level_row = None
+    if u.get("access_level_id"):
+        level_row = conn.execute(
+            "SELECT * FROM access_levels WHERE id = ?",
+            (u["access_level_id"],),
+        ).fetchone()
+    if level_row is None:
+        slug = fallback_level_slug_for_role(u.get("role", "support"))
+        level_row = conn.execute(
+            "SELECT * FROM access_levels WHERE slug = ?",
+            (slug,),
+        ).fetchone()
+
+    if level_row is not None:
+        is_super = bool(level_row["is_super_admin"])
+        try:
+            raw_menus = json.loads(level_row["menus_json"] or "{}")
+        except json.JSONDecodeError:
+            raw_menus = {}
+        try:
+            raw_perms = json.loads(level_row["permissions_json"] or "{}")
+        except json.JSONDecodeError:
+            raw_perms = {}
+        try:
+            raw_aud = json.loads(level_row["audiences_json"] or '["public"]')
+        except json.JSONDecodeError:
+            raw_aud = ["public"]
+
+        u["access_level_id"] = level_row["id"]
+        u["access_level_slug"] = level_row["slug"]
+        u["access_level_name"] = level_row["name"]
+        u["is_super_admin"] = is_super
+        u["menus"] = normalize_menus(raw_menus, is_super_admin=is_super)
+        u["permissions"] = normalize_permissions(raw_perms, is_super_admin=is_super)
+        u["audiences"] = normalize_audiences(raw_aud, is_super_admin=is_super)
+    else:
+        default_lvl = _find_default_level(fallback_level_slug_for_role(u.get("role", "support")))
+        is_super = bool(default_lvl["is_super_admin"])
+        u["access_level_id"] = None
+        u["access_level_slug"] = default_lvl["slug"]
+        u["access_level_name"] = default_lvl["name"]
+        u["is_super_admin"] = is_super
+        u["menus"] = normalize_menus(default_lvl["menus"], is_super_admin=is_super)
+        u["permissions"] = normalize_permissions(default_lvl["permissions"], is_super_admin=is_super)
+        u["audiences"] = normalize_audiences(default_lvl["audiences"], is_super_admin=is_super)
+
+    return u
+
+
+def has_permission(user: dict[str, Any] | None, perm_key: str) -> bool:
+    if not user:
+        return False
+    if user.get("is_super_admin"):
+        return True
+    return bool((user.get("permissions") or {}).get(perm_key))
+
+
+def has_menu(user: dict[str, Any] | None, menu_key: str) -> bool:
+    if not user:
+        return False
+    if user.get("is_super_admin"):
+        return True
+    return bool((user.get("menus") or {}).get(menu_key))
+
+
 def get_current_user_optional(request: Request, conn=Depends(get_db)) -> dict[str, Any] | None:
     """Return active staff user dict if authenticated, otherwise None (public visitor)."""
     token = _extract_token(request)
@@ -133,12 +218,13 @@ def get_current_user_optional(request: Request, conn=Depends(get_db)) -> dict[st
         return None
 
     row = conn.execute(
-        "SELECT id, email, full_name, role, is_active, created_at, last_login_at FROM users WHERE id = ?",
+        "SELECT id, email, full_name, role, access_level_id, is_active, created_at, last_login_at FROM users WHERE id = ?",
         (user_id,),
     ).fetchone()
     if not row or not row["is_active"]:
         return None
-    return dict(row)
+    # return dict(row)
+    return enrich_user_with_access_level(conn, row)
 
 
 def require_staff(user: dict[str, Any] | None = Depends(get_current_user_optional)) -> dict[str, Any]:
@@ -149,6 +235,42 @@ def require_staff(user: dict[str, Any] | None = Depends(get_current_user_optiona
             detail="Staff authentication required",
         )
     return user
+
+
+def require_super_admin(user: dict[str, Any] = Depends(require_staff)) -> dict[str, Any]:
+    """Restrict sensitive user deletion and RBAC changes strictly to Super Admin."""
+    if not user.get("is_super_admin"):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Super Admin access required",
+        )
+    return user
+
+
+def require_permission(perm_key: str) -> Callable:
+    """Dependency factory requiring a specific granular permission."""
+    def _checker(user: dict[str, Any] = Depends(require_staff)) -> dict[str, Any]:
+        if not has_permission(user, perm_key):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail=f"Missing required permission: {perm_key}",
+            )
+        return user
+
+    return _checker
+
+
+def require_menu(menu_key: str) -> Callable:
+    """Dependency factory requiring visibility access to a Studio menu area."""
+    def _checker(user: dict[str, Any] = Depends(require_staff)) -> dict[str, Any]:
+        if not has_menu(user, menu_key):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail=f"Missing menu access: {menu_key}",
+            )
+        return user
+
+    return _checker
 
 
 def require_roles(*roles: str) -> Callable:
@@ -165,9 +287,12 @@ def require_roles(*roles: str) -> Callable:
 
 
 def allowed_audiences_for_user(user: dict[str, Any] | None) -> list[str]:
-    """Return permitted article audiences based on caller identity and RBAC role."""
+    """Return permitted article audiences based on caller access level or RBAC role."""
     if not user:
         return ["public"]
+    # Gene - Dec, 16, 2026: Prefer access level audience toggles when available
+    if isinstance(user.get("audiences"), list) and user["audiences"]:
+        return user["audiences"]
     role = user.get("role", "")
     if role in ("admin", "editor", "developer"):
         return ["public", "internal", "developer"]

@@ -8,7 +8,7 @@
           Create and manage reusable guide templates and snippet blocks for the editor.
         </p>
       </div>
-      <button type="button" @click="openCreate" class="myflo-btn-primary">
+      <button v-if="canManageTemplates" type="button" @click="openCreate" class="myflo-btn-primary">
         <Plus class="h-4 w-4" />
         New Template
       </button>
@@ -84,8 +84,8 @@
           <span v-else class="text-[11px] text-[#4B6359]">Insert via / or Snippet menu</span>
 
           <div class="flex items-center gap-2">
-            <button type="button" @click="openEdit(tpl)" class="text-[#4B6359] hover:text-[#0A8F5C] font-medium">Edit</button>
-            <button type="button" @click="duplicateTemplate(tpl)" class="text-[#4B6359] hover:text-[#0A8F5C] font-medium">Copy</button>
+            <button v-if="canManageTemplates" type="button" @click="openEdit(tpl)" class="text-[#4B6359] hover:text-[#0A8F5C] font-medium">Edit</button>
+            <button v-if="canManageTemplates" type="button" @click="duplicateTemplate(tpl)" class="text-[#4B6359] hover:text-[#0A8F5C] font-medium">Copy</button>
             <button
               v-if="!tpl.is_builtin && canDelete"
               type="button"
@@ -224,7 +224,10 @@ const kindFilter = ref('all')
 const q = ref('')
 const editing = ref(null)
 
-const canDelete = computed(() => ['admin', 'editor'].includes(auth.user?.role))
+// Gene - Dec, 16, 2026: Derive template create/delete controls from access level permissions
+// const canDelete = computed(() => ['admin', 'editor'].includes(auth.user?.role))
+const canManageTemplates = computed(() => auth.hasPermission('templates.manage'))
+const canDelete = computed(() => auth.hasPermission('templates.delete'))
 
 const filtered = computed(() => {
   const needle = q.value.trim().toLowerCase()

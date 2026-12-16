@@ -1,0 +1,366 @@
+# Gene - Dec, 16, 2026: Single source of truth for Studio menus, permissions, audiences, and default access levels
+from typing import Any
+
+SUPER_ADMIN_ONLY_MENUS = frozenset({"access_levels"})
+SUPER_ADMIN_ONLY_PERMISSIONS = frozenset({"users.delete", "access.manage"})
+
+MENU_CATALOG: list[dict[str, Any]] = [
+    {
+        "key": "dashboard",
+        "label": "Dashboard",
+        "description": "Overview KPIs, charts, reader feedback, and unanswered searches.",
+        "super_admin_only": False,
+    },
+    {
+        "key": "import",
+        "label": "Upload & Scan",
+        "description": "Upload Word, Markdown, PDF, HTML, or ZIP bundles for import.",
+        "super_admin_only": False,
+    },
+    {
+        "key": "triage",
+        "label": "Import Triage",
+        "description": "Review duplicate clusters and approve imported drafts.",
+        "super_admin_only": False,
+    },
+    {
+        "key": "articles",
+        "label": "All Articles",
+        "description": "Browse, filter, edit, publish, and organize documentation.",
+        "super_admin_only": False,
+    },
+    {
+        "key": "templates",
+        "label": "Templates",
+        "description": "Manage starter guide layouts and reusable snippet blocks.",
+        "super_admin_only": False,
+    },
+    {
+        "key": "media",
+        "label": "Media Library",
+        "description": "Browse deduplicated screenshots, edit captions, and manage assets.",
+        "super_admin_only": False,
+    },
+    {
+        "key": "categories",
+        "label": "Categories",
+        "description": "View and configure Help Center modules, icons, and display order.",
+        "super_admin_only": False,
+    },
+    {
+        "key": "access_levels",
+        "label": "Access & Permissions",
+        "description": "Configure access levels, menu visibility, and staff permissions.",
+        "super_admin_only": True,
+    },
+    {
+        "key": "settings",
+        "label": "Settings & Backup",
+        "description": "Manage staff accounts, Gemini AI settings, and database backups.",
+        "super_admin_only": False,
+    },
+]
+
+PERMISSION_CATALOG: list[dict[str, Any]] = [
+    {
+        "key": "articles.create_edit",
+        "group": "Articles & Authoring",
+        "label": "Create & Edit Articles",
+        "description": "Create new drafts, edit articles, duplicate guides, and roll back revisions.",
+        "super_admin_only": False,
+    },
+    {
+        "key": "articles.publish",
+        "group": "Articles & Authoring",
+        "label": "Publish & Archive Articles",
+        "description": "Publish guides live, archive outdated docs, or bulk-publish from triage.",
+        "super_admin_only": False,
+    },
+    {
+        "key": "articles.delete",
+        "group": "Articles & Authoring",
+        "label": "Delete Articles",
+        "description": "Permanently delete guides and triage items.",
+        "super_admin_only": False,
+    },
+    {
+        "key": "imports.upload",
+        "group": "Articles & Authoring",
+        "label": "Upload Documents",
+        "description": "Upload Word, Markdown, PDF, HTML, or ZIP files into triage.",
+        "super_admin_only": False,
+    },
+    {
+        "key": "imports.scan_folder",
+        "group": "Articles & Authoring",
+        "label": "Scan Server Folders",
+        "description": "Run local server folder scans for bulk document ingestion.",
+        "super_admin_only": False,
+    },
+    {
+        "key": "ai.standardize",
+        "group": "Articles & Authoring",
+        "label": "AI Polish & Standardize",
+        "description": "Use Gemini AI to standardize single articles or triage batches.",
+        "super_admin_only": False,
+    },
+    {
+        "key": "templates.manage",
+        "group": "Templates, Media & Categories",
+        "label": "Create & Edit Templates",
+        "description": "Create, update, and duplicate custom article templates and snippets.",
+        "super_admin_only": False,
+    },
+    {
+        "key": "templates.delete",
+        "group": "Templates, Media & Categories",
+        "label": "Delete Custom Templates",
+        "description": "Permanently delete custom templates and snippets.",
+        "super_admin_only": False,
+    },
+    {
+        "key": "media.upload",
+        "group": "Templates, Media & Categories",
+        "label": "Upload & Edit Media",
+        "description": "Upload screenshots and update Figure captions in Media Library.",
+        "super_admin_only": False,
+    },
+    {
+        "key": "media.delete",
+        "group": "Templates, Media & Categories",
+        "label": "Delete Media Assets",
+        "description": "Permanently remove screenshots from media storage.",
+        "super_admin_only": False,
+    },
+    {
+        "key": "categories.manage",
+        "group": "Templates, Media & Categories",
+        "label": "Create & Edit Categories",
+        "description": "Add categories, rename modules, update icons, and change sort order.",
+        "super_admin_only": False,
+    },
+    {
+        "key": "categories.delete",
+        "group": "Templates, Media & Categories",
+        "label": "Delete Categories",
+        "description": "Remove categories from the Help Center navigation.",
+        "super_admin_only": False,
+    },
+    {
+        "key": "users.view",
+        "group": "Users, Settings & Security",
+        "label": "View Staff Accounts",
+        "description": "View staff accounts list and assigned access levels in Settings.",
+        "super_admin_only": False,
+    },
+    {
+        "key": "users.manage",
+        "group": "Users, Settings & Security",
+        "label": "Create & Edit Staff Users",
+        "description": "Create staff users, change roles/access levels, disable accounts, and reset passwords.",
+        "super_admin_only": False,
+    },
+    {
+        "key": "users.delete",
+        "group": "Users, Settings & Security",
+        "label": "Delete Staff Users",
+        "description": "Permanently delete staff accounts. Restricted to Super Admin.",
+        "super_admin_only": True,
+    },
+    {
+        "key": "settings.manage",
+        "group": "Users, Settings & Security",
+        "label": "Manage Site & Gemini AI Settings",
+        "description": "Update Help Center title, contact details, and Gemini API keys.",
+        "super_admin_only": False,
+    },
+    {
+        "key": "backup.download",
+        "group": "Users, Settings & Security",
+        "label": "Download Portable Backup",
+        "description": "Export full SQLite database and media assets as a ZIP backup.",
+        "super_admin_only": False,
+    },
+    {
+        "key": "access.manage",
+        "group": "Users, Settings & Security",
+        "label": "Manage Access Levels",
+        "description": "Create access levels and toggle menus or permissions. Restricted to Super Admin.",
+        "super_admin_only": True,
+    },
+]
+
+AUDIENCE_CATALOG: list[dict[str, Any]] = [
+    {
+        "key": "public",
+        "label": "Public",
+        "description": "Customer-facing guides visible on the Help Center and search.",
+        "locked": True,
+    },
+    {
+        "key": "internal",
+        "label": "Internal",
+        "description": "Internal Support SOPs and staff operational guides.",
+        "locked": False,
+    },
+    {
+        "key": "developer",
+        "label": "Developer",
+        "description": "Technical architecture, REST API docs, and developer notes.",
+        "locked": False,
+    },
+]
+
+ALL_MENU_KEYS = [m["key"] for m in MENU_CATALOG]
+ALL_PERMISSION_KEYS = [p["key"] for p in PERMISSION_CATALOG]
+ALL_AUDIENCE_KEYS = [a["key"] for a in AUDIENCE_CATALOG]
+
+
+def _dict_for(keys: list[str], enabled: set[str] | None = None) -> dict[str, bool]:
+    target = set(keys) if enabled is None else enabled
+    return {k: (k in target) for k in keys}
+
+
+def normalize_menus(raw: dict[str, Any] | None, is_super_admin: bool = False) -> dict[str, bool]:
+    if is_super_admin:
+        return {k: True for k in ALL_MENU_KEYS}
+    src = raw if isinstance(raw, dict) else {}
+    return {
+        k: (False if k in SUPER_ADMIN_ONLY_MENUS else bool(src.get(k, False)))
+        for k in ALL_MENU_KEYS
+    }
+
+
+def normalize_permissions(raw: dict[str, Any] | None, is_super_admin: bool = False) -> dict[str, bool]:
+    if is_super_admin:
+        return {k: True for k in ALL_PERMISSION_KEYS}
+    src = raw if isinstance(raw, dict) else {}
+    return {
+        k: (False if k in SUPER_ADMIN_ONLY_PERMISSIONS else bool(src.get(k, False)))
+        for k in ALL_PERMISSION_KEYS
+    }
+
+
+def normalize_audiences(raw: list[str] | tuple[str, ...] | None, is_super_admin: bool = False) -> list[str]:
+    if is_super_admin:
+        return list(ALL_AUDIENCE_KEYS)
+    items = set(raw or [])
+    items.add("public")
+    return [k for k in ALL_AUDIENCE_KEYS if k in items]
+
+
+def fallback_level_slug_for_role(role: str) -> str:
+    return {
+        "admin": "super_admin",
+        "editor": "editor",
+        "developer": "developer",
+        "support": "support",
+    }.get(role, "support")
+
+
+DEFAULT_ACCESS_LEVELS: list[dict[str, Any]] = [
+    {
+        "slug": "super_admin",
+        "name": "Super Admin",
+        "description": "Full system control including user deletion and access level configuration.",
+        "base_role": "admin",
+        "is_super_admin": 1,
+        "is_system": 1,
+        "sort_order": 10,
+        "menus": _dict_for(ALL_MENU_KEYS),
+        "permissions": _dict_for(ALL_PERMISSION_KEYS),
+        "audiences": ["public", "internal", "developer"],
+    },
+    {
+        "slug": "admin",
+        "name": "Admin",
+        "description": "Operational administrator for docs, settings, and users without user deletion or RBAC edits.",
+        "base_role": "admin",
+        "is_super_admin": 0,
+        "is_system": 1,
+        "sort_order": 20,
+        "menus": _dict_for(ALL_MENU_KEYS, set(ALL_MENU_KEYS) - SUPER_ADMIN_ONLY_MENUS),
+        "permissions": _dict_for(ALL_PERMISSION_KEYS, set(ALL_PERMISSION_KEYS) - SUPER_ADMIN_ONLY_PERMISSIONS),
+        "audiences": ["public", "internal", "developer"],
+    },
+    {
+        "slug": "editor",
+        "name": "Editor",
+        "description": "Lead documentation author across Public, Internal, and Developer content.",
+        "base_role": "editor",
+        "is_super_admin": 0,
+        "is_system": 1,
+        "sort_order": 30,
+        "menus": _dict_for(
+            ALL_MENU_KEYS,
+            {"dashboard", "import", "triage", "articles", "templates", "media", "categories"},
+        ),
+        "permissions": _dict_for(
+            ALL_PERMISSION_KEYS,
+            {
+                "articles.create_edit",
+                "articles.publish",
+                "articles.delete",
+                "imports.upload",
+                "imports.scan_folder",
+                "ai.standardize",
+                "templates.manage",
+                "templates.delete",
+                "media.upload",
+                "media.delete",
+                "categories.manage",
+            },
+        ),
+        "audiences": ["public", "internal", "developer"],
+    },
+    {
+        "slug": "developer",
+        "name": "Developer",
+        "description": "Technical contributor for API and dev docs without destructive deletes or user admin.",
+        "base_role": "developer",
+        "is_super_admin": 0,
+        "is_system": 1,
+        "sort_order": 40,
+        "menus": _dict_for(
+            ALL_MENU_KEYS,
+            {"dashboard", "import", "triage", "articles", "templates", "media", "categories"},
+        ),
+        "permissions": _dict_for(
+            ALL_PERMISSION_KEYS,
+            {
+                "articles.create_edit",
+                "articles.publish",
+                "imports.upload",
+                "ai.standardize",
+                "templates.manage",
+                "media.upload",
+            },
+        ),
+        "audiences": ["public", "internal", "developer"],
+    },
+    {
+        "slug": "support",
+        "name": "Support",
+        "description": "Frontline support staff managing Public guides and Internal SOPs.",
+        "base_role": "support",
+        "is_super_admin": 0,
+        "is_system": 1,
+        "sort_order": 50,
+        "menus": _dict_for(
+            ALL_MENU_KEYS,
+            {"dashboard", "import", "triage", "articles", "templates", "media", "categories"},
+        ),
+        "permissions": _dict_for(
+            ALL_PERMISSION_KEYS,
+            {
+                "articles.create_edit",
+                "articles.publish",
+                "imports.upload",
+                "ai.standardize",
+                "templates.manage",
+                "media.upload",
+            },
+        ),
+        "audiences": ["public", "internal"],
+    },
+]

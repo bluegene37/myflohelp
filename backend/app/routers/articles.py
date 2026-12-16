@@ -10,6 +10,8 @@ from ..auth import (
     can_view_article,
     ensure_can_access_audience,
     get_current_user_optional,
+    has_permission,
+    require_permission,
     require_roles,
     require_staff,
 )
@@ -257,9 +259,12 @@ def get_article(
 
 
 @router.post("/articles", status_code=201)
-def create_article(body: ArticleCreateRequest, user=Depends(require_staff), conn=Depends(get_db)):
+# def create_article(body: ArticleCreateRequest, user=Depends(require_staff), conn=Depends(get_db)):
+def create_article(body: ArticleCreateRequest, user=Depends(require_permission("articles.create_edit")), conn=Depends(get_db)):
     # Gene - Dec 15, 2026: Enforce audience permissions on article creation
     ensure_can_access_audience(user, body.audience)
+    if body.status in ("published", "archived") and not has_permission(user, "articles.publish"):
+        raise HTTPException(status_code=403, detail="Missing required permission: articles.publish")
     now = utc_now_iso()
     slug = _unique_slug(conn, body.slug or body.title)
     pub_at = now if body.status == "published" else None
@@ -312,7 +317,8 @@ def create_article(body: ArticleCreateRequest, user=Depends(require_staff), conn
 
 
 @router.patch("/articles/{article_id}")
-def update_article(article_id: int, body: ArticleUpdateRequest, user=Depends(require_staff), conn=Depends(get_db)):
+# def update_article(article_id: int, body: ArticleUpdateRequest, user=Depends(require_staff), conn=Depends(get_db)):
+def update_article(article_id: int, body: ArticleUpdateRequest, user=Depends(require_permission("articles.create_edit")), conn=Depends(get_db)):
     existing = conn.execute("SELECT * FROM articles WHERE id = ?", (article_id,)).fetchone()
     if not existing:
         raise HTTPException(status_code=404, detail="Article not found")
@@ -320,6 +326,9 @@ def update_article(article_id: int, body: ArticleUpdateRequest, user=Depends(req
     ensure_can_access_audience(user, existing["audience"])
     if body.audience is not None:
         ensure_can_access_audience(user, body.audience)
+    if body.status is not None and body.status != existing["status"] and body.status in ("published", "archived"):
+        if not has_permission(user, "articles.publish"):
+            raise HTTPException(status_code=403, detail="Missing required permission: articles.publish")
 
     now = utc_now_iso()
     title = body.title.strip() if body.title is not None else existing["title"]
@@ -382,6 +391,9 @@ def update_article(article_id: int, body: ArticleUpdateRequest, user=Depends(req
 
 @router.post("/articles/{article_id}/status")
 def transition_article_status(article_id: int, body: ArticleStatusRequest, user=Depends(require_staff), conn=Depends(get_db)):
+    needed = "articles.publish" if body.status in ("published", "archived") else "articles.create_edit"
+    if not has_permission(user, needed):
+        raise HTTPException(status_code=403, detail=f"Missing required permission: {needed}")
     existing = conn.execute("SELECT * FROM articles WHERE id = ?", (article_id,)).fetchone()
     if not existing:
         raise HTTPException(status_code=404, detail="Article not found")
@@ -401,7 +413,8 @@ def transition_article_status(article_id: int, body: ArticleStatusRequest, user=
 
 
 @router.delete("/articles/{article_id}")
-def delete_article(article_id: int, user=Depends(require_roles("admin", "editor")), conn=Depends(get_db)):
+# def delete_article(article_id: int, user=Depends(require_roles("admin", "editor")), conn=Depends(get_db)):
+def delete_article(article_id: int, user=Depends(require_permission("articles.delete")), conn=Depends(get_db)):
     # Gene - Dec 15, 2026: Restrict permanent deletion to admin/editor with audience check
     existing = conn.execute("SELECT id, audience FROM articles WHERE id = ?", (article_id,)).fetchone()
     if not existing:
@@ -414,7 +427,8 @@ def delete_article(article_id: int, user=Depends(require_roles("admin", "editor"
 
 # Gene - Dec, 16, 2026: Duplicate an existing article into a fresh draft copy
 @router.post("/articles/{article_id}/duplicate", status_code=201)
-def duplicate_article(article_id: int, user=Depends(require_staff), conn=Depends(get_db)):
+# def duplicate_article(article_id: int, user=Depends(require_staff), conn=Depends(get_db)):
+def duplicate_article(article_id: int, user=Depends(require_permission("articles.create_edit")), conn=Depends(get_db)):
     existing = conn.execute("SELECT * FROM articles WHERE id = ?", (article_id,)).fetchone()
     if not existing:
         raise HTTPException(status_code=404, detail="Article not found")
@@ -466,8 +480,16 @@ def duplicate_article(article_id: int, user=Depends(require_staff), conn=Depends
 # Gene - Dec, 16, 2026: Bulk publish, draft, archive, or delete articles in Studio All Articles
 @router.post("/articles/bulk-action")
 def bulk_article_action(body: ArticleBulkActionRequest, user=Depends(require_staff), conn=Depends(get_db)):
-    if body.action == "delete" and user["role"] not in ("admin", "editor"):
-        raise HTTPException(status_code=403, detail="Only admins and editors can permanently delete articles")
+    # Gene - Dec, 16, 2026: Check granular permissions per bulk action
+    # if body.action == "delete" and user["role"] not in ("admin", "editor"):
+    #     raise HTTPException(status_code=403, detail="Only admins and editors can permanently delete articles")
+    needed = (
+        "articles.delete"
+        if body.action == "delete"
+        else ("articles.publish" if body.action in ("publish", "archive") else "articles.create_edit")
+    )
+    if not has_permission(user, needed):
+        raise HTTPException(status_code=403, detail=f"Missing required permission: {needed}")
 
     now = utc_now_iso()
     updated = 0
@@ -516,7 +538,8 @@ def list_revisions(article_id: int, user=Depends(require_staff), conn=Depends(ge
 
 
 @router.post("/articles/{article_id}/revisions/{revision_id}/rollback")
-def rollback_revision(article_id: int, revision_id: int, user=Depends(require_staff), conn=Depends(get_db)):
+# def rollback_revision(article_id: int, revision_id: int, user=Depends(require_staff), conn=Depends(get_db)):
+def rollback_revision(article_id: int, revision_id: int, user=Depends(require_permission("articles.create_edit")), conn=Depends(get_db)):
     existing = conn.execute("SELECT id, audience FROM articles WHERE id = ?", (article_id,)).fetchone()
     if not existing:
         raise HTTPException(status_code=404, detail="Article not found")
@@ -562,7 +585,8 @@ def rollback_revision(article_id: int, revision_id: int, user=Depends(require_st
 
 
 @router.post("/media/upload")
-async def upload_media(file: UploadFile = File(...), user=Depends(require_staff), conn=Depends(get_db)):
+# async def upload_media(file: UploadFile = File(...), user=Depends(require_staff), conn=Depends(get_db)):
+async def upload_media(file: UploadFile = File(...), user=Depends(require_permission("media.upload")), conn=Depends(get_db)):
     raw = await file.read()
     if not raw:
         raise HTTPException(status_code=400, detail="Empty file")

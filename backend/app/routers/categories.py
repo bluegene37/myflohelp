@@ -1,6 +1,6 @@
 # Gene - Dec 12, 2026: Category tree endpoints with audience-scoped article counts
 from fastapi import APIRouter, Depends, HTTPException
-from ..auth import allowed_audiences_for_user, get_current_user_optional, require_roles
+from ..auth import allowed_audiences_for_user, get_current_user_optional, require_permission, require_roles
 from ..database import get_db, utc_now_iso
 from ..markdown_utils import slugify
 from ..models.schemas import CategoryCreateRequest, CategoryUpdateRequest
@@ -29,7 +29,8 @@ def list_categories(user=Depends(get_current_user_optional), conn=Depends(get_db
 
 
 @router.post("", status_code=201)
-def create_category(body: CategoryCreateRequest, user=Depends(require_roles("admin", "editor")), conn=Depends(get_db)):
+# def create_category(body: CategoryCreateRequest, user=Depends(require_roles("admin", "editor")), conn=Depends(get_db)):
+def create_category(body: CategoryCreateRequest, user=Depends(require_permission("categories.manage")), conn=Depends(get_db)):
     slug = slugify(body.slug or body.name)
     if conn.execute("SELECT 1 FROM categories WHERE slug = ?", (slug,)).fetchone():
         raise HTTPException(status_code=400, detail="Category slug already exists")
@@ -49,7 +50,8 @@ def create_category(body: CategoryCreateRequest, user=Depends(require_roles("adm
 def update_category(
     category_id: int,
     body: CategoryUpdateRequest,
-    user=Depends(require_roles("admin", "editor")),
+    # user=Depends(require_roles("admin", "editor")),
+    user=Depends(require_permission("categories.manage")),
     conn=Depends(get_db),
 ):
     existing = conn.execute("SELECT * FROM categories WHERE id = ?", (category_id,)).fetchone()
@@ -81,7 +83,8 @@ def update_category(
 
 
 @router.delete("/{category_id}")
-def delete_category(category_id: int, user=Depends(require_roles("admin")), conn=Depends(get_db)):
+# def delete_category(category_id: int, user=Depends(require_roles("admin")), conn=Depends(get_db)):
+def delete_category(category_id: int, user=Depends(require_permission("categories.delete")), conn=Depends(get_db)):
     res = conn.execute("DELETE FROM categories WHERE id = ?", (category_id,))
     if res.rowcount == 0:
         raise HTTPException(status_code=404, detail="Category not found")

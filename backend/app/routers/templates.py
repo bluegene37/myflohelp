@@ -6,6 +6,8 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from ..auth import (
     allowed_audiences_for_user,
     ensure_can_access_audience,
+    has_permission,
+    require_permission,
     require_roles,
     require_staff,
 )
@@ -96,7 +98,8 @@ def get_template(template_id: int, user=Depends(require_staff), conn=Depends(get
 
 
 @router.post("", status_code=201)
-def create_template(body: TemplateCreateRequest, user=Depends(require_staff), conn=Depends(get_db)):
+# def create_template(body: TemplateCreateRequest, user=Depends(require_staff), conn=Depends(get_db)):
+def create_template(body: TemplateCreateRequest, user=Depends(require_permission("templates.manage")), conn=Depends(get_db)):
     ensure_can_access_audience(user, body.audience)
     now = utc_now_iso()
     slug = _unique_template_slug(conn, body.slug or body.name)
@@ -132,7 +135,8 @@ def create_template(body: TemplateCreateRequest, user=Depends(require_staff), co
 def update_template(
     template_id: int,
     body: TemplateUpdateRequest,
-    user=Depends(require_staff),
+    # user=Depends(require_staff),
+    user=Depends(require_permission("templates.manage")),
     conn=Depends(get_db),
 ):
     existing = conn.execute("SELECT * FROM article_templates WHERE id = ?", (template_id,)).fetchone()
@@ -142,7 +146,13 @@ def update_template(
     if body.audience is not None:
         ensure_can_access_audience(user, body.audience)
 
-    if user["role"] not in ("admin", "editor") and existing["created_by"] != user["id"]:
+    # if user["role"] not in ("admin", "editor") and existing["created_by"] != user["id"]:
+    if (
+        not user.get("is_super_admin")
+        and not has_permission(user, "templates.delete")
+        and user["role"] not in ("admin", "editor")
+        and existing["created_by"] != user["id"]
+    ):
         raise HTTPException(status_code=403, detail="Only admins, editors, or the template creator can edit this template")
 
     name = body.name.strip() if body.name is not None else existing["name"]
@@ -171,7 +181,8 @@ def update_template(
 
 
 @router.post("/{template_id}/duplicate", status_code=201)
-def duplicate_template(template_id: int, user=Depends(require_staff), conn=Depends(get_db)):
+# def duplicate_template(template_id: int, user=Depends(require_staff), conn=Depends(get_db)):
+def duplicate_template(template_id: int, user=Depends(require_permission("templates.manage")), conn=Depends(get_db)):
     existing = conn.execute("SELECT * FROM article_templates WHERE id = ?", (template_id,)).fetchone()
     if not existing:
         raise HTTPException(status_code=404, detail="Template not found")
@@ -208,7 +219,8 @@ def duplicate_template(template_id: int, user=Depends(require_staff), conn=Depen
 
 
 @router.delete("/{template_id}")
-def delete_template(template_id: int, user=Depends(require_roles("admin", "editor")), conn=Depends(get_db)):
+# def delete_template(template_id: int, user=Depends(require_roles("admin", "editor")), conn=Depends(get_db)):
+def delete_template(template_id: int, user=Depends(require_permission("templates.delete")), conn=Depends(get_db)):
     existing = conn.execute("SELECT * FROM article_templates WHERE id = ?", (template_id,)).fetchone()
     if not existing:
         raise HTTPException(status_code=404, detail="Template not found")

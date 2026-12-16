@@ -7,7 +7,7 @@
     </div>
 
     <div class="grid gap-6 lg:grid-cols-3 items-start">
-      <form @submit.prevent="saveCat" class="rounded-2xl border border-[#E2EDE7] bg-white p-5 space-y-3 text-xs dark:border-[#1E332B] dark:bg-[#121F1A]">
+      <form v-if="canManageCategories" @submit.prevent="saveCat" class="rounded-2xl border border-[#E2EDE7] bg-white p-5 space-y-3 text-xs dark:border-[#1E332B] dark:bg-[#121F1A]">
         <div class="flex items-center justify-between">
           <h2 class="text-sm font-bold">{{ editingId ? 'Edit Category' : 'Add Category' }}</h2>
           <button v-if="editingId" type="button" @click="cancelEdit" class="text-[#4B6359] hover:text-[#0A8F5C]">
@@ -33,7 +33,7 @@
         </button>
       </form>
 
-      <div class="lg:col-span-2 rounded-2xl border border-[#E2EDE7] bg-white overflow-hidden dark:border-[#1E332B] dark:bg-[#121F1A]">
+      <div :class="canManageCategories ? 'lg:col-span-2' : 'lg:col-span-3'" class="rounded-2xl border border-[#E2EDE7] bg-white overflow-hidden dark:border-[#1E332B] dark:bg-[#121F1A]">
         <table class="w-full text-left text-xs">
           <thead class="border-b border-[#E2EDE7] bg-[#F6FAF8] text-[#4B6359] dark:border-[#1E332B] dark:bg-[#0F1B17]">
             <tr>
@@ -50,6 +50,7 @@
                 <div class="flex items-center gap-1">
                   <span>{{ c.sort_order }}</span>
                   <button
+                    v-if="canManageCategories"
                     type="button"
                     :disabled="idx === 0"
                     @click="bumpOrder(c, -10)"
@@ -59,6 +60,7 @@
                     &uarr;
                   </button>
                   <button
+                    v-if="canManageCategories"
                     type="button"
                     :disabled="idx === categories.length - 1"
                     @click="bumpOrder(c, 10)"
@@ -76,8 +78,9 @@
               <td class="p-3 uppercase font-semibold">{{ c.default_audience }}</td>
               <td class="p-3 font-mono font-bold text-[#0A8F5C]">{{ c.published_count }}</td>
               <td class="p-3 text-right space-x-2 whitespace-nowrap">
-                <button type="button" @click="startEdit(c)" class="font-semibold text-[#0A8F5C] hover:underline">Edit</button>
-                <button v-if="auth.isAdmin" type="button" @click="removeCat(c)" class="text-red-600 hover:underline">Delete</button>
+                <button v-if="canManageCategories" type="button" @click="startEdit(c)" class="font-semibold text-[#0A8F5C] hover:underline">Edit</button>
+                <button v-if="canDeleteCategories" type="button" @click="removeCat(c)" class="text-red-600 hover:underline">Delete</button>
+                <span v-if="!canManageCategories && !canDeleteCategories" class="text-[11px] text-[#4B6359]">Read only</span>
               </td>
             </tr>
           </tbody>
@@ -90,7 +93,8 @@
 <script setup>
 // Gene - Dec 12, 2026: Category listing and creation logic
 // Gene - Dec, 16, 2026: Added edit, icon selection, sort reorder, and admin delete
-import { onMounted, reactive, ref } from 'vue'
+// Gene - Dec, 16, 2026: Check granular category manage and delete permissions
+import { computed, onMounted, reactive, ref } from 'vue'
 import { apiRequest } from '@/services/api'
 import { useAuthStore } from '@/stores/auth'
 import { useUiStore } from '@/stores/ui'
@@ -99,6 +103,8 @@ const ICONS = ['BookOpen', 'Rocket', 'Calendar', 'BarChart3', 'Smartphone', 'Plu
 
 const auth = useAuthStore()
 const ui = useUiStore()
+const canManageCategories = computed(() => auth.hasPermission('categories.manage'))
+const canDeleteCategories = computed(() => auth.hasPermission('categories.delete'))
 const categories = ref([])
 const editingId = ref(null)
 const form = reactive({ name: '', slug: '', description: '', default_audience: 'public', icon: 'BookOpen', sort_order: 100 })

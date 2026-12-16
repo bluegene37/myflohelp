@@ -1,6 +1,12 @@
 # Gene - Dec 12, 2026: Optional Google Gemini AI standardization and grounded Q&A endpoints
 from fastapi import APIRouter, Depends, HTTPException, Request
-from ..auth import allowed_audiences_for_user, ensure_can_access_audience, get_current_user_optional, require_staff
+from ..auth import (
+    allowed_audiences_for_user,
+    ensure_can_access_audience,
+    get_current_user_optional,
+    require_permission,
+    require_staff,
+)
 from ..database import get_db, save_article_content_and_sync, utc_now_iso
 from ..models.schemas import AiStandardizeBatchRequest, AiStandardizeRequest, AskAiRequest
 from ..rate_limit import ai_ask_limiter
@@ -37,7 +43,8 @@ def ai_ask(body: AskAiRequest, request: Request, user=Depends(get_current_user_o
 def ai_standardize_article(
     article_id: int,
     body: AiStandardizeRequest,
-    user=Depends(require_staff),
+    # user=Depends(require_staff),
+    user=Depends(require_permission("ai.standardize")),
     conn=Depends(get_db),
 ):
     row = conn.execute("SELECT * FROM articles WHERE id = ?", (article_id,)).fetchone()
@@ -91,7 +98,8 @@ def ai_standardize_article(
 
 
 @router.post("/standardize-batch")
-def ai_standardize_batch(body: AiStandardizeBatchRequest, user=Depends(require_staff), conn=Depends(get_db)):
+# def ai_standardize_batch(body: AiStandardizeBatchRequest, user=Depends(require_staff), conn=Depends(get_db)):
+def ai_standardize_batch(body: AiStandardizeBatchRequest, user=Depends(require_permission("ai.standardize")), conn=Depends(get_db)):
     if not is_ai_configured(conn):
         raise HTTPException(status_code=503, detail="Gemini API key is not configured in Settings.")
 

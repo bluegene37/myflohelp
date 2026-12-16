@@ -7,7 +7,7 @@
         <p class="text-xs text-[#4B6359]">Manage Drafts, In Review, Published, Archived, and Triage documents.</p>
       </div>
       <!-- Gene - Dec, 16, 2026: Add template picker launch alongside blank article creation -->
-      <div class="flex flex-wrap gap-2">
+      <div v-if="canCreateEdit" class="flex flex-wrap gap-2">
         <button type="button" @click="showTemplatePicker = true" class="myflo-btn-secondary">
           New from Template
         </button>
@@ -53,9 +53,9 @@
     >
       <span class="font-bold text-[#077349] dark:text-[#52B667]">{{ selectedIds.length }} selected</span>
       <div class="flex flex-wrap items-center gap-2">
-        <button type="button" @click="runBulk('publish')" class="myflo-btn-primary !py-1 !text-xs">Publish</button>
-        <button type="button" @click="runBulk('draft')" class="myflo-btn-secondary !py-1 !text-xs">Move to Draft</button>
-        <button type="button" @click="runBulk('archive')" class="myflo-btn-secondary !py-1 !text-xs">Archive</button>
+        <button v-if="canPublish" type="button" @click="runBulk('publish')" class="myflo-btn-primary !py-1 !text-xs">Publish</button>
+        <button v-if="canCreateEdit" type="button" @click="runBulk('draft')" class="myflo-btn-secondary !py-1 !text-xs">Move to Draft</button>
+        <button v-if="canPublish" type="button" @click="runBulk('archive')" class="myflo-btn-secondary !py-1 !text-xs">Archive</button>
         <button
           v-if="canDelete"
           type="button"
@@ -107,8 +107,8 @@
               <td class="p-3 text-[#4B6359]">{{ (art.updated_at || '').slice(0, 10) }}</td>
               <td class="p-3 text-right space-x-2 whitespace-nowrap">
                 <RouterLink :to="`/docs/${art.slug}`" target="_blank" class="text-[#4B6359] hover:text-[#0A8F5C]">View</RouterLink>
-                <RouterLink :to="`/studio/editor/${art.id}`" class="font-semibold text-[#0A8F5C] hover:underline">Edit</RouterLink>
-                <button type="button" @click="duplicateArticle(art)" class="text-[#4B6359] hover:text-[#0A8F5C]">Copy</button>
+                <RouterLink v-if="canCreateEdit" :to="`/studio/editor/${art.id}`" class="font-semibold text-[#0A8F5C] hover:underline">Edit</RouterLink>
+                <button v-if="canCreateEdit" type="button" @click="duplicateArticle(art)" class="text-[#4B6359] hover:text-[#0A8F5C]">Copy</button>
                 <button v-if="canDelete" type="button" @click="removeArticle(art)" class="text-red-600 hover:underline">Delete</button>
               </td>
             </tr>
@@ -154,7 +154,11 @@ const categoryFilter = ref('')
 const showTemplatePicker = ref(false)
 let searchTimer = null
 
-const canDelete = computed(() => ['admin', 'editor'].includes(auth.user?.role))
+// Gene - Dec, 16, 2026: Check user permissions before showing create, publish, or delete controls
+// const canDelete = computed(() => ['admin', 'editor'].includes(auth.user?.role))
+const canCreateEdit = computed(() => auth.hasPermission('articles.create_edit'))
+const canPublish = computed(() => auth.hasPermission('articles.publish'))
+const canDelete = computed(() => auth.hasPermission('articles.delete'))
 const allSelected = computed(() => articles.value.length > 0 && selectedIds.value.length === articles.value.length)
 
 function toggleAll(e) {

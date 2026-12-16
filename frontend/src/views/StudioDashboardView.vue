@@ -21,8 +21,8 @@
           <RefreshCw class="h-4 w-4" :class="{ 'animate-spin text-[#0A8F5C]': studio.loading }" />
           <span class="hidden sm:inline">Refresh</span>
         </button>
-        <RouterLink to="/studio/import" class="myflo-btn-secondary">Bulk Upload Docs</RouterLink>
-        <RouterLink to="/studio/editor" class="myflo-btn-primary">Create Guide</RouterLink>
+        <RouterLink v-if="auth.hasMenu('import')" to="/studio/import" class="myflo-btn-secondary">Bulk Upload Docs</RouterLink>
+        <RouterLink v-if="auth.hasPermission('articles.create_edit')" to="/studio/editor" class="myflo-btn-primary">Create Guide</RouterLink>
       </div>
     </div>
 
@@ -398,7 +398,7 @@
             <Search class="h-4 w-4 text-amber-500" />
             <h2 class="text-base font-bold text-[#10221B] dark:text-[#EDF5F0]">Top Unanswered Search Queries</h2>
           </div>
-          <RouterLink to="/studio/editor" class="text-[11px] font-semibold text-[#0A8F5C] hover:underline dark:text-[#52B667]">
+          <RouterLink v-if="auth.hasPermission('articles.create_edit')" to="/studio/editor" class="text-[11px] font-semibold text-[#0A8F5C] hover:underline dark:text-[#52B667]">
             Write missing guide &rarr;
           </RouterLink>
         </div>
@@ -446,10 +446,12 @@ import {
   TrendingUp
 } from 'lucide-vue-next'
 import StudioChart from '@/components/studio/StudioChart.vue'
+import { useAuthStore } from '@/stores/auth'
 import { useStudioStore } from '@/stores/studio'
 import { useUiStore } from '@/stores/ui'
 
 const router = useRouter()
+const auth = useAuthStore()
 const studio = useStudioStore()
 const ui = useUiStore()
 

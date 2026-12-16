@@ -11,8 +11,9 @@ from .config import Settings, get_settings
 from .database import get_db
 from .init_db import initialize_database
 # Gene - Dec, 16, 2026: Mount templates and media routers and log ephemeral JWT warning
-# from .routers import ai, articles, auth, categories, context, exports, feedback_settings, imports, search
-from .routers import ai, articles, auth, categories, context, exports, feedback_settings, imports, media, search, templates
+# Gene - Dec, 16, 2026: Mount access_levels router for RBAC menus and permissions
+# from .routers import ai, articles, auth, categories, context, exports, feedback_settings, imports, media, search, templates
+from .routers import access_levels, ai, articles, auth, categories, context, exports, feedback_settings, imports, media, search, templates
 from .services.exporter_pdf import find_browser_executable
 from .services.gemini_service import is_ai_configured
 
@@ -125,6 +126,7 @@ app.include_router(context.router)
 app.include_router(feedback_settings.router)
 app.include_router(templates.router)
 app.include_router(media.router)
+app.include_router(access_levels.router)
 
 
 @app.get("/api/health")
