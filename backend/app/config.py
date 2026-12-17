@@ -79,6 +79,13 @@ class Settings(BaseSettings):
     myflo_smtp_from_email: str = ""
     myflo_smtp_from_name: str = ""
     myflo_reset_token_expire_hours: int = 24
+    # Gene - Dec 17, 2026: Optional DB-backed email toggle and Mandrill provider defaults
+    myflo_email_enabled: bool = True
+    myflo_email_provider: str = ""
+    myflo_mandrill_tags: str = "myflohelp"
+    myflo_mandrill_subaccount: str = ""
+    myflo_mandrill_track_opens: bool = False
+    myflo_mandrill_track_clicks: bool = False
 
     _jwt_secret_is_ephemeral: bool = PrivateAttr(default=False)
 

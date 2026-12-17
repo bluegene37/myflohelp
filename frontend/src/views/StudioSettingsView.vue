@@ -63,13 +63,14 @@
       </form>
 
       <!-- Gene - Dec, 17, 2026: SMTP email configuration and test-send card -->
+      <!-- Gene - Dec 17, 2026: DB-driven email delivery toggle, provider switcher, and Mandrill options -->
       <form
         @submit.prevent="saveEmailSettings"
         class="rounded-2xl border border-[#E2EDE7] bg-white p-6 space-y-4 text-xs dark:border-[#1E332B] dark:bg-[#121F1A]"
       >
         <div class="flex items-center justify-between gap-2">
           <div>
-            <h2 class="text-base font-bold">Email (SMTP) Settings</h2>
+            <h2 class="text-base font-bold">Email Delivery Settings</h2>
             <p class="mt-0.5 text-[11px] text-[#4B6359] dark:text-[#98B3A7]">
               Used for staff password links and sharing guides by email.
             </p>
@@ -92,10 +93,61 @@
             </RouterLink>
             <span
               class="rounded-full px-2.5 py-0.5 font-semibold"
-              :class="settings.smtp_configured ? 'bg-[#ECF7F1] text-[#0A8F5C]' : 'bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300'"
+              :class="emailStatusBadge.cls"
             >
-              {{ settings.smtp_configured ? 'Configured' : 'Not Configured' }}
+              {{ emailStatusBadge.label }}
             </span>
+          </div>
+        </div>
+
+        <!-- Gene - Dec 17, 2026: Live ON/OFF email toggle preserving stored credentials -->
+        <div class="flex items-center justify-between gap-3 rounded-xl border border-[#DCEAE2] bg-[#F6FAF8] px-3.5 py-2.5 dark:border-[#1E332B] dark:bg-[#0B1411]">
+          <div>
+            <p class="font-semibold text-[#10221B] dark:text-[#EDF5F0]">
+              {{ settings.email_enabled ? 'Email Sending Enabled' : 'Email Sending Disabled' }}
+            </p>
+            <p class="text-[11px] text-[#4B6359] dark:text-[#98B3A7]">
+              Turn off to pause all outgoing emails. Saved settings and keys are kept.
+            </p>
+          </div>
+          <button
+            type="button"
+            role="switch"
+            :aria-checked="settings.email_enabled"
+            :disabled="togglingEmail"
+            @click="toggleEmailEnabled"
+            class="relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors disabled:opacity-60"
+            :class="settings.email_enabled ? 'bg-[#0A8F5C]' : 'bg-slate-300 dark:bg-slate-700'"
+          >
+            <span
+              class="inline-block h-4 w-4 transform rounded-full bg-white shadow transition-transform"
+              :class="settings.email_enabled ? 'translate-x-6' : 'translate-x-1'"
+            />
+          </button>
+        </div>
+
+        <!-- Gene - Dec 17, 2026: Provider preset switcher (Mandrill, MailChannels, Custom SMTP) -->
+        <div>
+          <label class="block font-semibold mb-1.5">Email Provider</label>
+          <div class="grid grid-cols-3 gap-2">
+            <button
+              v-for="opt in [
+                { id: 'mandrill', label: 'Mandrill' },
+                { id: 'mailchannels', label: 'MailChannels' },
+                { id: 'smtp', label: 'Custom SMTP / Relay' }
+              ]"
+              :key="opt.id"
+              type="button"
+              @click="selectEmailProvider(opt.id)"
+              class="rounded-lg border px-2.5 py-2 text-center font-semibold transition-colors"
+              :class="
+                settings.email_provider === opt.id
+                  ? 'border-[#0A8F5C] bg-[#ECF7F1] text-[#055C3A] dark:border-[#0A8F5C] dark:bg-[#173026] dark:text-[#72CA9B]'
+                  : 'border-[#DCEAE2] bg-[#F6FAF8] text-[#4B6359] hover:border-[#A9DFC3] dark:border-[#1E332B] dark:bg-[#0B1411] dark:text-[#98B3A7]'
+              "
+            >
+              {{ opt.label }}
+            </button>
           </div>
         </div>
 
@@ -134,25 +186,88 @@
 
         <div class="grid grid-cols-2 gap-3">
           <div>
-            <label class="block font-semibold mb-1">SMTP Username</label>
+            <label class="block font-semibold mb-1">{{ isMandrill ? 'Mandrill Username' : 'SMTP Username' }}</label>
             <input
               v-model="settings.smtp_username"
               type="text"
               autocomplete="off"
-              placeholder="mailer@example.com"
+              :placeholder="isMandrill ? 'myflo or Mandrill account name' : 'mailer@example.com'"
               class="w-full rounded-lg border border-[#DCEAE2] bg-[#F6FAF8] px-3 py-2 font-mono dark:border-[#1E332B] dark:bg-[#0B1411]"
             />
+            <p v-if="isMandrill" class="mt-1 text-[11px] text-[#4B6359] dark:text-[#98B3A7]">
+              Optional — if blank, From Email is used for SMTP login.
+            </p>
           </div>
           <div>
-            <label class="block font-semibold mb-1">New SMTP Password</label>
+            <div class="flex items-center justify-between gap-2 mb-1">
+              <label class="font-semibold">{{ isMandrill ? 'Mandrill API Key' : 'New SMTP Password' }}</label>
+              <button
+                v-if="settings.smtp_password_set"
+                type="button"
+                :disabled="clearingSmtpPassword"
+                @click="clearSmtpPassword"
+                class="text-[11px] font-semibold text-red-600 hover:underline disabled:opacity-50 dark:text-red-400"
+              >
+                {{ isMandrill ? 'Clear saved key' : 'Clear saved password' }}
+              </button>
+            </div>
             <input
               v-model="newSmtpPassword"
               type="password"
               autocomplete="new-password"
-              :placeholder="settings.smtp_password_set ? 'Leave blank to keep current' : 'Enter SMTP password'"
+              :placeholder="
+                settings.smtp_password_set
+                  ? `Saved (${settings.smtp_password_masked || 'set'}) — leave blank to keep`
+                  : isMandrill
+                    ? 'Paste dedicated Mandrill API key'
+                    : 'Enter SMTP password'
+              "
               class="w-full rounded-lg border border-[#DCEAE2] bg-[#F6FAF8] px-3 py-2 font-mono dark:border-[#1E332B] dark:bg-[#0B1411]"
             />
           </div>
+        </div>
+
+        <!-- Gene - Dec 17, 2026: Mandrill-specific tags, subaccount, and safe tracking controls -->
+        <div
+          v-if="isMandrill"
+          class="rounded-xl border border-[#DCEAE2] bg-[#F6FAF8] p-3.5 space-y-3 dark:border-[#1E332B] dark:bg-[#0B1411]"
+        >
+          <p class="text-[11px] text-[#4B6359] dark:text-[#98B3A7]">
+            Use a dedicated send-only Mandrill API key (not your Mailchimp login password). No inbox or Sent folder is accessed.
+          </p>
+          <div class="grid grid-cols-2 gap-3">
+            <div>
+              <label class="block font-semibold mb-1">Mandrill Tags</label>
+              <input
+                v-model="settings.mandrill_tags"
+                type="text"
+                placeholder="myflohelp"
+                class="w-full rounded-lg border border-[#DCEAE2] bg-white px-3 py-1.5 font-mono dark:border-[#1E332B] dark:bg-[#121F1A]"
+              />
+            </div>
+            <div>
+              <label class="block font-semibold mb-1">Mandrill Subaccount (optional)</label>
+              <input
+                v-model="settings.mandrill_subaccount"
+                type="text"
+                placeholder="help-center"
+                class="w-full rounded-lg border border-[#DCEAE2] bg-white px-3 py-1.5 font-mono dark:border-[#1E332B] dark:bg-[#121F1A]"
+              />
+            </div>
+          </div>
+          <div class="flex flex-wrap items-center gap-5">
+            <label class="inline-flex items-center gap-2 font-semibold cursor-pointer">
+              <input v-model="settings.mandrill_track_opens" type="checkbox" class="rounded border-[#DCEAE2] text-[#0A8F5C]" />
+              Track opens (non-reset emails)
+            </label>
+            <label class="inline-flex items-center gap-2 font-semibold cursor-pointer">
+              <input v-model="settings.mandrill_track_clicks" type="checkbox" class="rounded border-[#DCEAE2] text-[#0A8F5C]" />
+              Track clicks (non-reset emails)
+            </label>
+          </div>
+          <p class="text-[11px] text-[#4B6359] dark:text-[#98B3A7]">
+            Password reset links always send <code class="font-mono">X-MC-Track: none</code> so one-time tokens are never wrapped.
+          </p>
         </div>
 
         <div class="grid grid-cols-2 gap-3">
@@ -204,7 +319,7 @@
             />
             <button
               type="button"
-              :disabled="sendingTest || !settings.smtp_configured"
+              :disabled="sendingTest || !settings.email_ready"
               @click="sendTestEmail"
               class="myflo-btn-secondary !text-xs"
             >
@@ -403,7 +518,11 @@
             v-if="!emailConfigured"
             class="rounded-xl border border-amber-300 bg-amber-50 p-3 text-xs text-amber-900 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-200"
           >
-            Email (SMTP) is not configured yet. Configure SMTP settings first before sending links.
+            {{
+              !emailEnabled
+                ? 'Email sending is currently disabled in Studio Settings.'
+                : 'Email is not configured yet. Configure email settings first before sending links.'
+            }}
           </div>
 
           <div
@@ -486,7 +605,11 @@ const settings = reactive({
   gemini_configured: false,
   gemini_key_masked: '',
   // Gene - Dec, 17, 2026: Track SMTP and public site URL fields in Settings
+  // Gene - Dec 17, 2026: Track DB-driven email toggle, provider preset, masked key, and Mandrill options
   public_base_url: '',
+  email_enabled: true,
+  email_provider: 'smtp',
+  email_ready: false,
   smtp_host: '',
   smtp_port: 587,
   smtp_username: '',
@@ -495,12 +618,19 @@ const settings = reactive({
   smtp_from_email: '',
   smtp_from_name: '',
   smtp_password_set: false,
-  smtp_configured: false
+  smtp_password_masked: '',
+  smtp_configured: false,
+  mandrill_tags: 'myflohelp',
+  mandrill_subaccount: '',
+  mandrill_track_opens: false,
+  mandrill_track_clicks: false
 })
 const settingsLoaded = ref(false)
 const newGeminiKey = ref('')
 const newSmtpPassword = ref('')
 const savingSmtp = ref(false)
+const togglingEmail = ref(false)
+const clearingSmtpPassword = ref(false)
 const testEmailTo = ref('')
 const sendingTest = ref(false)
 const users = ref([])
@@ -513,8 +643,37 @@ const emailUserRecipient = ref('')
 const emailUserError = ref('')
 const sendingUserEmail = ref(false)
 
+const isMandrill = computed(() => settings.email_provider === 'mandrill')
+
+const emailStatusBadge = computed(() => {
+  if (!settings.email_enabled) {
+    return {
+      label: 'Disabled',
+      cls: 'bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300'
+    }
+  }
+  if (settings.email_ready) {
+    const names = { mandrill: 'Mandrill', mailchannels: 'MailChannels', smtp: 'SMTP' }
+    const providerLabel = names[settings.email_provider] || 'SMTP'
+    return {
+      label: `Enabled · ${providerLabel}`,
+      cls: 'bg-[#ECF7F1] text-[#0A8F5C] dark:bg-[#173026] dark:text-[#72CA9B]'
+    }
+  }
+  return {
+    label: 'Not Configured',
+    cls: 'bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300'
+  }
+})
+
+const emailEnabled = computed(() => {
+  if (canManageSettings.value && settingsLoaded.value) return Boolean(settings.email_enabled)
+  if (runtime.loaded) return runtime.capabilities.email_enabled !== false
+  return true
+})
+
 const emailConfigured = computed(() => {
-  if (canManageSettings.value && settingsLoaded.value) return Boolean(settings.smtp_configured)
+  if (canManageSettings.value && settingsLoaded.value) return Boolean(settings.email_ready)
   if (runtime.loaded) return Boolean(runtime.capabilities.email_configured)
   return true
 })
@@ -582,18 +741,85 @@ function onToggleSsl() {
   if (settings.smtp_use_ssl) settings.smtp_use_tls = false
 }
 
+// Gene - Dec 17, 2026: Provider preset, immediate ON/OFF toggle, and saved credential clearing handlers
+function selectEmailProvider(provider) {
+  settings.email_provider = provider
+  if (provider === 'mandrill') {
+    settings.smtp_host = 'smtp.mandrillapp.com'
+    settings.smtp_port = 587
+    settings.smtp_use_tls = true
+    settings.smtp_use_ssl = false
+    if (!settings.smtp_from_email) settings.smtp_from_email = 'noreply@myflo.com.au'
+    if (!settings.mandrill_tags) settings.mandrill_tags = 'myflohelp'
+  } else if (provider === 'mailchannels') {
+    settings.smtp_host = 'smtp.mailchannels.net'
+    settings.smtp_port = 587
+    settings.smtp_use_tls = true
+    settings.smtp_use_ssl = false
+  }
+}
+
+async function toggleEmailEnabled() {
+  togglingEmail.value = true
+  const nextEnabled = !settings.email_enabled
+  try {
+    const updated = await apiRequest('/api/v1/settings', {
+      method: 'PATCH',
+      body: { email_enabled: nextEnabled }
+    })
+    settings.email_enabled = updated.email_enabled
+    settings.smtp_configured = updated.smtp_configured
+    settings.email_ready = updated.email_ready
+    settingsLoaded.value = true
+    await runtime.loadRuntime()
+    ui.notify(updated.email_enabled ? 'Email sending enabled' : 'Email sending disabled (saved settings kept)')
+  } catch (err) {
+    ui.notify(err.message || 'Failed to update email status', 'error')
+  } finally {
+    togglingEmail.value = false
+  }
+}
+
+async function clearSmtpPassword() {
+  if (!window.confirm('Clear the saved SMTP password / Mandrill API key?')) return
+  clearingSmtpPassword.value = true
+  try {
+    const updated = await apiRequest('/api/v1/settings', {
+      method: 'PATCH',
+      body: { clear_smtp_password: true }
+    })
+    settings.smtp_password_set = updated.smtp_password_set
+    settings.smtp_password_masked = updated.smtp_password_masked
+    settings.smtp_configured = updated.smtp_configured
+    settings.email_ready = updated.email_ready
+    newSmtpPassword.value = ''
+    await runtime.loadRuntime()
+    ui.notify('Saved key / password cleared')
+  } catch (err) {
+    ui.notify(err.message || 'Failed to clear saved key', 'error')
+  } finally {
+    clearingSmtpPassword.value = false
+  }
+}
+
 async function saveEmailSettings() {
   savingSmtp.value = true
   try {
     const body = {
       public_base_url: settings.public_base_url,
+      email_enabled: Boolean(settings.email_enabled),
+      email_provider: settings.email_provider,
       smtp_host: settings.smtp_host,
       smtp_port: Number(settings.smtp_port) || 587,
       smtp_username: settings.smtp_username,
       smtp_use_tls: Boolean(settings.smtp_use_tls),
       smtp_use_ssl: Boolean(settings.smtp_use_ssl),
       smtp_from_email: settings.smtp_from_email,
-      smtp_from_name: settings.smtp_from_name
+      smtp_from_name: settings.smtp_from_name,
+      mandrill_tags: settings.mandrill_tags,
+      mandrill_subaccount: settings.mandrill_subaccount,
+      mandrill_track_opens: Boolean(settings.mandrill_track_opens),
+      mandrill_track_clicks: Boolean(settings.mandrill_track_clicks)
     }
     if (newSmtpPassword.value.trim()) {
       body.smtp_password = newSmtpPassword.value.trim()

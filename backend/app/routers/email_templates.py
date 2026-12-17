@@ -20,6 +20,7 @@ from ..services.email_service import (
     EmailDeliveryError,
     extract_plain_preview,
     get_default_email_template_def,
+    get_email_unavailable_reason,
     get_smtp_config,
     is_valid_email,
     render_email_template_preview,
@@ -312,10 +313,10 @@ def test_send_email_template(
         raise HTTPException(status_code=404, detail="Email template not found")
 
     cfg = get_smtp_config(conn)
-    if not cfg["configured"]:
+    if not cfg["ready"]:
         raise HTTPException(
             status_code=503,
-            detail="Email (SMTP) is not configured yet. Save SMTP Host and From Email in Settings first.",
+            detail=get_email_unavailable_reason(cfg, "Save Email Settings first."),
         )
 
     rendered = render_email_template_preview(cfg, dict(row))
@@ -331,7 +332,7 @@ def test_send_email_template(
 
     t0 = time.perf_counter()
     try:
-        result = send_smtp_messages(cfg, [msg])
+        result = send_smtp_messages(cfg, [msg], template_category=str(row["category"] or "test_email"))
     except EmailDeliveryError as exc:
         duration_ms = int((time.perf_counter() - t0) * 1000)
         log_email_delivery(

@@ -24,7 +24,7 @@ from ..models.schemas import FeedbackCreateRequest, SettingsUpdateRequest
 from ..rate_limit import feedback_limiter
 # Gene - Dec, 17, 2026: Read and validate SMTP config alongside general settings
 from ..services.audit_service import log_audit
-from ..services.email_service import get_smtp_config, is_valid_email
+from ..services.email_service import get_smtp_config, is_valid_email, sanitize_email_header_value
 from ..services.gemini_service import get_gemini_config
 
 router = APIRouter(prefix="/api/v1", tags=["feedback-settings"])
@@ -286,6 +286,9 @@ def get_app_settings(user=Depends(require_permission("settings.manage")), conn=D
         "gemini_configured": bool(api_key),
         "gemini_key_masked": masked_key,
         "public_base_url": smtp["public_base_url"],
+        "email_enabled": smtp["enabled"],
+        "email_provider": smtp["provider"],
+        "email_ready": smtp["ready"],
         "smtp_host": smtp["host"],
         "smtp_port": smtp["port"],
         "smtp_username": smtp["username"],
@@ -294,7 +297,12 @@ def get_app_settings(user=Depends(require_permission("settings.manage")), conn=D
         "smtp_from_email": smtp["from_email"],
         "smtp_from_name": smtp["from_name"],
         "smtp_password_set": smtp["password_set"],
+        "smtp_password_masked": smtp["password_masked"],
         "smtp_configured": smtp["configured"],
+        "mandrill_tags": smtp["mandrill_tags"],
+        "mandrill_subaccount": smtp["mandrill_subaccount"],
+        "mandrill_track_opens": smtp["mandrill_track_opens"],
+        "mandrill_track_clicks": smtp["mandrill_track_clicks"],
     }
 
 
@@ -321,6 +329,11 @@ def update_app_settings(body: SettingsUpdateRequest, request: Request, user=Depe
             if parsed.scheme not in ("http", "https") or not parsed.netloc:
                 raise HTTPException(status_code=400, detail="Public Site URL must start with http:// or https://.")
         updates["public_base_url"] = raw_url
+    # Gene - Dec 17, 2026: Persist DB-driven email toggle, provider preset, key reset, and Mandrill settings
+    if body.email_enabled is not None:
+        updates["email_enabled"] = "true" if body.email_enabled else "false"
+    if body.email_provider is not None:
+        updates["email_provider"] = body.email_provider
     if body.smtp_host is not None:
         updates["smtp_host"] = body.smtp_host.strip()
     if body.smtp_port is not None:
@@ -329,7 +342,9 @@ def update_app_settings(body: SettingsUpdateRequest, request: Request, user=Depe
         updates["smtp_port"] = str(body.smtp_port)
     if body.smtp_username is not None:
         updates["smtp_username"] = body.smtp_username.strip()
-    if body.smtp_password is not None:
+    if body.clear_smtp_password:
+        updates["smtp_password"] = ""
+    elif body.smtp_password is not None:
         updates["smtp_password"] = body.smtp_password.strip()
     if body.smtp_use_tls is not None:
         updates["smtp_use_tls"] = "true" if body.smtp_use_tls else "false"
@@ -342,6 +357,14 @@ def update_app_settings(body: SettingsUpdateRequest, request: Request, user=Depe
         updates["smtp_from_email"] = from_email
     if body.smtp_from_name is not None:
         updates["smtp_from_name"] = body.smtp_from_name.strip()
+    if body.mandrill_tags is not None:
+        updates["mandrill_tags"] = sanitize_email_header_value(body.mandrill_tags, 200)
+    if body.mandrill_subaccount is not None:
+        updates["mandrill_subaccount"] = sanitize_email_header_value(body.mandrill_subaccount, 100)
+    if body.mandrill_track_opens is not None:
+        updates["mandrill_track_opens"] = "true" if body.mandrill_track_opens else "false"
+    if body.mandrill_track_clicks is not None:
+        updates["mandrill_track_clicks"] = "true" if body.mandrill_track_clicks else "false"
 
     for k, v in updates.items():
         if v is not None:

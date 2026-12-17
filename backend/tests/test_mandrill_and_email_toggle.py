@@ -1,0 +1,345 @@
+# Gene - Dec 17, 2026: Tests for DB-driven Mandrill SMTP headers, ON/OFF toggle, provider switching, and key clearing
+import os
+import secrets
+import smtplib
+import sqlite3
+import pytest
+
+
+def _login_super_admin(client):
+    resp = client.post(
+        "/api/v1/auth/login",
+        json={
+            "email": os.environ["MYFLO_DEFAULT_ADMIN_EMAIL"],
+            "password": os.environ["MYFLO_DEFAULT_ADMIN_PASSWORD"],
+        },
+    )
+    assert resp.status_code == 200, resp.text
+    return resp.json()["user"]
+
+
+class _FakeSmtpRecorder:
+    def __init__(self):
+        self.sessions = []
+        self.messages = []
+
+
+class _FakeSmtpClient:
+    def __init__(self, recorder: _FakeSmtpRecorder, host: str, port: int, use_ssl: bool):
+        self._rec = recorder
+        self._session = {
+            "host": host,
+            "port": port,
+            "use_ssl": use_ssl,
+            "starttls": False,
+            "login": None,
+            "sent_count": 0,
+        }
+        recorder.sessions.append(self._session)
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, exc_type, exc, tb):
+        return False
+
+    def ehlo(self):
+        return (250, b"ok")
+
+    def starttls(self, context=None):
+        self._session["starttls"] = True
+        return (220, b"ready")
+
+    def login(self, user: str, password: str):
+        self._session["login"] = (user, password)
+        return (235, b"authenticated")
+
+    def send_message(self, msg):
+        self._session["sent_count"] += 1
+        self._rec.messages.append(msg)
+        return {}
+
+
+@pytest.fixture()
+def fake_smtp(monkeypatch: pytest.MonkeyPatch):
+    for var in (
+        "MYFLO_PUBLIC_BASE_URL",
+        "MYFLO_SMTP_HOST",
+        "MYFLO_SMTP_USERNAME",
+        "MYFLO_SMTP_PASSWORD",
+        "MYFLO_SMTP_FROM_EMAIL",
+        "MYFLO_SMTP_FROM_NAME",
+        "MYFLO_EMAIL_PROVIDER",
+        "MYFLO_MANDRILL_SUBACCOUNT",
+    ):
+        monkeypatch.setenv(var, "")
+    monkeypatch.setenv("MYFLO_SMTP_PORT", "587")
+    monkeypatch.setenv("MYFLO_SMTP_USE_TLS", "true")
+    monkeypatch.setenv("MYFLO_SMTP_USE_SSL", "false")
+    monkeypatch.setenv("MYFLO_EMAIL_ENABLED", "true")
+    monkeypatch.setenv("MYFLO_MANDRILL_TAGS", "myflohelp")
+    monkeypatch.setenv("MYFLO_MANDRILL_TRACK_OPENS", "false")
+    monkeypatch.setenv("MYFLO_MANDRILL_TRACK_CLICKS", "false")
+
+    from app.config import get_settings
+
+    get_settings.cache_clear()
+
+    rec = _FakeSmtpRecorder()
+
+    def _smtp_factory(host, port=25, timeout=15, **kwargs):
+        return _FakeSmtpClient(rec, host, port, use_ssl=False)
+
+    def _smtp_ssl_factory(host, port=465, timeout=15, context=None, **kwargs):
+        return _FakeSmtpClient(rec, host, port, use_ssl=True)
+
+    monkeypatch.setattr(smtplib, "SMTP", _smtp_factory)
+    monkeypatch.setattr(smtplib, "SMTP_SSL", _smtp_ssl_factory)
+    yield rec
+    get_settings.cache_clear()
+
+
+def test_mandrill_db_config_masking_and_headers(isolated_env, fake_smtp):
+    client, _ = isolated_env
+    _login_super_admin(client)
+
+    # Gene - Dec 17, 2026: Selecting Mandrill without an API key defaults host but stays unconfigured
+    r_no_key = client.patch(
+        "/api/v1/settings",
+        json={
+            "email_provider": "mandrill",
+            "smtp_host": "",
+            "smtp_port": 587,
+            "smtp_use_tls": True,
+            "smtp_use_ssl": False,
+            "smtp_from_email": "noreply@myflo.com.au",
+            "smtp_from_name": "myFLO Help Center",
+        },
+    )
+    assert r_no_key.status_code == 200, r_no_key.text
+    d_no_key = r_no_key.json()
+    assert d_no_key["email_provider"] == "mandrill"
+    assert d_no_key["smtp_host"] == "smtp.mandrillapp.com"
+    assert d_no_key["smtp_configured"] is False
+    assert d_no_key["email_ready"] is False
+    assert d_no_key["smtp_password_set"] is False
+    assert d_no_key["smtp_password_masked"] == ""
+    assert "smtp_password" not in d_no_key
+
+    r_blocked = client.post("/api/v1/settings/test-email", json={"to_email": "check@example.invalid"})
+    assert r_blocked.status_code == 503
+    assert "Mandrill API key" in r_blocked.json()["detail"]
+
+    # Gene - Dec 17, 2026: Saving Mandrill API key enables sending and exposes only masked suffix
+    r_saved = client.patch(
+        "/api/v1/settings",
+        json={
+            "email_provider": "mandrill",
+            "smtp_username": "",
+            "smtp_password": "md-test-apikey-9876",
+            "smtp_from_email": "noreply@myflo.com.au",
+            "mandrill_tags": "myflohelp, prod-kb",
+            "mandrill_subaccount": "help-center",
+            "mandrill_track_opens": True,
+            "mandrill_track_clicks": True,
+        },
+    )
+    assert r_saved.status_code == 200, r_saved.text
+    saved = r_saved.json()
+    assert saved["smtp_password_set"] is True
+    assert saved["smtp_password_masked"] == "...9876"
+    assert "smtp_password" not in saved
+    assert saved["email_ready"] is True
+
+    rt = client.get("/api/v1/runtime").json()
+    assert rt["capabilities"]["email_configured"] is True
+    assert rt["capabilities"]["email_enabled"] is True
+    assert rt["capabilities"]["email_provider"] == "mandrill"
+
+    # Gene - Dec 17, 2026: Password reset emails must force X-MC-Track=none even when tracking is enabled
+    levels = {lvl["slug"]: lvl for lvl in client.get("/api/v1/access-levels").json()["items"]}
+    staff = client.post(
+        "/api/v1/users",
+        json={
+            "email": "staff-reset@example.invalid",
+            "full_name": "Staff Reset",
+            "password": f"Reset_{secrets.token_urlsafe(8)}!1",
+            "role": "support",
+            "access_level_id": levels["support"]["id"],
+        },
+    )
+    assert staff.status_code in (200, 201), staff.text
+    staff_id = staff.json()["id"]
+
+    r_reset = client.post(f"/api/v1/users/{staff_id}/send-reset-email")
+    assert r_reset.status_code == 200, r_reset.text
+    assert fake_smtp.sessions[-1]["login"] == ("noreply@myflo.com.au", "md-test-apikey-9876")
+    reset_msg = fake_smtp.messages[-1]
+    assert reset_msg["X-MC-Tags"] == "myflohelp,prod-kb,user_reset"
+    assert reset_msg["X-MC-Subaccount"] == "help-center"
+    assert reset_msg["X-MC-PreserveRecipients"] == "false"
+    assert reset_msg["X-MC-Track"] == "none"
+
+    # Gene - Dec 17, 2026: Non-reset emails apply configured Mandrill open and click tracking headers
+    art = client.post(
+        "/api/v1/articles",
+        json={
+            "title": "Mandrill Share Guide",
+            "audience": "public",
+            "status": "published",
+            "content_md": "Guide body",
+        },
+    )
+    assert art.status_code in (200, 201), art.text
+    slug = art.json()["slug"]
+
+    r_share = client.post(
+        f"/api/v1/articles/{slug}/email",
+        json={"recipients": "reader@example.invalid"},
+    )
+    assert r_share.status_code == 200, r_share.text
+    share_msg = fake_smtp.messages[-1]
+    assert share_msg["X-MC-Tags"] == "myflohelp,prod-kb,document_share"
+    assert share_msg["X-MC-Track"] == "opens,clicks_htmlonly"
+
+    # Gene - Dec 17, 2026: Disabling tracking flags switches non-reset emails to X-MC-Track=none
+    client.patch(
+        "/api/v1/settings",
+        json={"mandrill_track_opens": False, "mandrill_track_clicks": False},
+    )
+    r_test = client.post("/api/v1/settings/test-email", json={"to_email": "tester@example.invalid"})
+    assert r_test.status_code == 200, r_test.text
+    test_msg = fake_smtp.messages[-1]
+    assert test_msg["X-MC-Tags"] == "myflohelp,prod-kb,test_email"
+    assert test_msg["X-MC-Track"] == "none"
+
+
+def test_email_enabled_toggle_preserves_credentials_and_blocks_all_endpoints(isolated_env, fake_smtp):
+    client, _ = isolated_env
+    admin = _login_super_admin(client)
+
+    client.patch(
+        "/api/v1/settings",
+        json={
+            "email_provider": "mandrill",
+            "smtp_username": "myflo-acct",
+            "smtp_password": "md-keep-secret-4321",
+            "smtp_from_email": "noreply@myflo.com.au",
+        },
+    )
+
+    art = client.post(
+        "/api/v1/articles",
+        json={
+            "title": "Toggle Guard Guide",
+            "audience": "public",
+            "status": "published",
+            "content_md": "Hello",
+        },
+    ).json()
+    templates = client.get("/api/v1/email-templates").json()["items"]
+    tpl_id = templates[0]["id"]
+
+    # Gene - Dec 17, 2026: Turning email OFF keeps credentials intact while reporting email_ready=False
+    r_off = client.patch("/api/v1/settings", json={"email_enabled": False})
+    assert r_off.status_code == 200, r_off.text
+    off = r_off.json()
+    assert off["email_enabled"] is False
+    assert off["smtp_configured"] is True
+    assert off["email_ready"] is False
+    assert off["smtp_password_set"] is True
+    assert off["smtp_password_masked"] == "...4321"
+    assert off["smtp_username"] == "myflo-acct"
+
+    rt_off = client.get("/api/v1/runtime").json()
+    assert rt_off["capabilities"]["email_enabled"] is False
+    assert rt_off["capabilities"]["email_configured"] is False
+
+    # Gene - Dec 17, 2026: All 4 outgoing email endpoints must block with 503 before touching SMTP
+    checks = [
+        client.post(f"/api/v1/users/{admin['id']}/send-reset-email"),
+        client.post(f"/api/v1/articles/{art['slug']}/email", json={"recipients": "a@example.invalid"}),
+        client.post("/api/v1/settings/test-email", json={"to_email": "a@example.invalid"}),
+        client.post(f"/api/v1/email-templates/{tpl_id}/test-send", json={"to_email": "a@example.invalid"}),
+    ]
+    for resp in checks:
+        assert resp.status_code == 503
+        assert "disabled" in resp.json()["detail"].lower()
+    assert len(fake_smtp.sessions) == 0
+
+    # Gene - Dec 17, 2026: Re-enabling email resumes sending immediately with preserved credentials
+    r_on = client.patch("/api/v1/settings", json={"email_enabled": True})
+    assert r_on.status_code == 200
+    assert r_on.json()["email_ready"] is True
+
+    r_ok = client.post("/api/v1/settings/test-email", json={"to_email": "a@example.invalid"})
+    assert r_ok.status_code == 200, r_ok.text
+    assert len(fake_smtp.sessions) == 1
+    assert fake_smtp.sessions[0]["login"] == ("myflo-acct", "md-keep-secret-4321")
+
+
+def test_provider_switching_and_clear_password_without_audit_leak(isolated_env, fake_smtp, monkeypatch):
+    client, data_dir = isolated_env
+    _login_super_admin(client)
+
+    secret_key = "md-rotate-key-7777"
+    client.patch(
+        "/api/v1/settings",
+        json={
+            "email_provider": "mandrill",
+            "smtp_password": secret_key,
+            "smtp_from_email": "noreply@myflo.com.au",
+        },
+    )
+
+    # Gene - Dec 17, 2026: Switching to generic SMTP stops attaching X-MC-* Mandrill headers
+    client.patch(
+        "/api/v1/settings",
+        json={
+            "email_provider": "smtp",
+            "smtp_host": "relay.example.invalid",
+            "smtp_port": 25,
+            "smtp_use_tls": False,
+            "smtp_use_ssl": False,
+            "smtp_username": "",
+        },
+    )
+    r_smtp = client.post("/api/v1/settings/test-email", json={"to_email": "relay@example.invalid"})
+    assert r_smtp.status_code == 200, r_smtp.text
+    assert fake_smtp.sessions[-1]["host"] == "relay.example.invalid"
+    relay_msg = fake_smtp.messages[-1]
+    for hdr in ("X-MC-Tags", "X-MC-Subaccount", "X-MC-PreserveRecipients", "X-MC-Track"):
+        assert hdr not in relay_msg
+
+    # Gene - Dec 17, 2026: Switching to MailChannels with blank host fills default MailChannels host
+    r_mc = client.patch(
+        "/api/v1/settings",
+        json={"email_provider": "mailchannels", "smtp_host": ""},
+    )
+    assert r_mc.status_code == 200, r_mc.text
+    assert r_mc.json()["email_provider"] == "mailchannels"
+    assert r_mc.json()["smtp_host"] == "smtp.mailchannels.net"
+
+    # Gene - Dec 17, 2026: Clearing saved key stays empty even if MYFLO_SMTP_PASSWORD is set in env
+    env_secret = "env-fallback-should-not-resurface"
+    monkeypatch.setenv("MYFLO_SMTP_PASSWORD", env_secret)
+    from app.config import get_settings
+
+    get_settings.cache_clear()
+
+    r_cleared = client.patch(
+        "/api/v1/settings",
+        json={"email_provider": "mandrill", "smtp_host": "", "clear_smtp_password": True},
+    )
+    assert r_cleared.status_code == 200, r_cleared.text
+    cleared = r_cleared.json()
+    assert cleared["smtp_password_set"] is False
+    assert cleared["smtp_password_masked"] == ""
+    assert cleared["smtp_configured"] is False
+    assert cleared["email_ready"] is False
+
+    with sqlite3.connect(str(data_dir / "myflo_help.db")) as conn:
+        rows = conn.execute("SELECT summary, target_label, details_json FROM audit_logs").fetchall()
+    combined = "\n".join(" ".join(str(col or "") for col in row) for row in rows)
+    assert secret_key not in combined
+    assert env_secret not in combined

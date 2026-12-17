@@ -29,6 +29,7 @@ from ..services.email_service import (
     build_user_reset_email,
     extract_plain_preview,
     get_email_template_for_send,
+    get_email_unavailable_reason,
     get_smtp_config,
     is_valid_email,
     parse_recipient_emails,
@@ -109,10 +110,10 @@ def send_user_reset_email(
         to_email = requested_recipient.lower()
 
     cfg = get_smtp_config(conn)
-    if not cfg["configured"]:
+    if not cfg["ready"]:
         raise HTTPException(
             status_code=503,
-            detail="Email (SMTP) is not configured yet. Set it up in Studio Settings or .env.",
+            detail=get_email_unavailable_reason(cfg, "Set it up in Studio Settings or .env."),
         )
 
     raw_token = secrets.token_urlsafe(32)
@@ -152,7 +153,7 @@ def send_user_reset_email(
 
     t0 = time.perf_counter()
     try:
-        result = send_smtp_messages(cfg, [msg])
+        result = send_smtp_messages(cfg, [msg], template_category="user_reset")
     except EmailDeliveryError as exc:
         duration_ms = int((time.perf_counter() - t0) * 1000)
         conn.execute("DELETE FROM password_reset_tokens WHERE token_hash = ?", (token_hash,))
@@ -362,10 +363,10 @@ def email_article_link(
         raise HTTPException(status_code=400, detail=f"You can send to at most {MAX_RECIPIENTS} recipients at once.")
 
     cfg = get_smtp_config(conn)
-    if not cfg["configured"]:
+    if not cfg["ready"]:
         raise HTTPException(
             status_code=503,
-            detail="Email (SMTP) is not configured yet. Ask an admin to set it up in Studio Settings.",
+            detail=get_email_unavailable_reason(cfg, "Ask an admin to set it up in Studio Settings."),
         )
 
     # Gene - Dec 17, 2026: Resolve requested or default document_share template before building messages
@@ -401,7 +402,7 @@ def email_article_link(
 
     t0 = time.perf_counter()
     try:
-        result = send_smtp_messages(cfg, messages)
+        result = send_smtp_messages(cfg, messages, template_category="document_share")
     except EmailDeliveryError as exc:
         duration_ms = int((time.perf_counter() - t0) * 1000)
         for addr in valid_emails:
@@ -532,10 +533,10 @@ def send_settings_test_email(
         raise HTTPException(status_code=400, detail="Enter a valid recipient email address.")
 
     cfg = get_smtp_config(conn)
-    if not cfg["configured"]:
+    if not cfg["ready"]:
         raise HTTPException(
             status_code=503,
-            detail="Email (SMTP) is not configured yet. Save SMTP Host and From Email first.",
+            detail=get_email_unavailable_reason(cfg, "Save SMTP Host and From Email first."),
         )
 
     sender_name = (user.get("full_name") or user.get("email") or "Admin").strip()
@@ -546,7 +547,7 @@ def send_settings_test_email(
 
     t0 = time.perf_counter()
     try:
-        result = send_smtp_messages(cfg, [msg])
+        result = send_smtp_messages(cfg, [msg], template_category="test_email")
     except EmailDeliveryError as exc:
         duration_ms = int((time.perf_counter() - t0) * 1000)
         log_email_delivery(

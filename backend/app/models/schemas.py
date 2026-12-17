@@ -6,6 +6,8 @@ RoleType = Literal["admin", "editor", "developer", "support"]
 AudienceType = Literal["public", "internal", "developer"]
 DocType = Literal["user_guide", "release_note", "how_to", "dev_doc", "internal_sop"]
 StatusType = Literal["triage", "draft", "in_review", "published", "archived"]
+# Gene - Dec 17, 2026: Supported DB-driven email delivery provider modes
+EmailProviderType = Literal["mandrill", "mailchannels", "smtp"]
 
 
 class LoginRequest(BaseModel):
@@ -151,6 +153,14 @@ class SettingsUpdateRequest(BaseModel):
     smtp_use_ssl: bool | None = None
     smtp_from_email: str | None = None
     smtp_from_name: str | None = None
+    # Gene - Dec 17, 2026: DB-driven email toggle, provider preset, key reset, and Mandrill metadata fields
+    email_enabled: bool | None = None
+    email_provider: EmailProviderType | None = None
+    clear_smtp_password: bool | None = None
+    mandrill_tags: str | None = Field(default=None, max_length=200)
+    mandrill_subaccount: str | None = Field(default=None, max_length=100)
+    mandrill_track_opens: bool | None = None
+    mandrill_track_clicks: bool | None = None
 
 
 # Gene - Dec, 17, 2026: Schemas for user password reset emails, document sharing, and test emails

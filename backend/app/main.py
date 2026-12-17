@@ -17,7 +17,7 @@ from .init_db import initialize_database
 # Gene - Dec, 17, 2026: Mount email router and expose email_configured capability
 # Gene - Dec 17, 2026: Mount audit and email_templates routers
 from .routers import access_levels, ai, articles, audit, auth, categories, context, email, email_templates, exports, feedback_settings, imports, media, search, templates
-from .services.email_service import is_email_configured
+from .services.email_service import get_smtp_config
 from .services.exporter_pdf import find_browser_executable
 from .services.gemini_service import is_ai_configured
 
@@ -156,6 +156,8 @@ def health_check():
 def runtime_info(conn=Depends(get_db)):
     current = get_settings()
     active_users = conn.execute("SELECT COUNT(*) FROM users WHERE is_active = 1").fetchone()[0]
+    # Gene - Dec 17, 2026: Load resolved email readiness, enable flag, and active provider once for runtime capabilities
+    smtp_cfg = get_smtp_config(conn)
     label_map = {
         "preview": "PREVIEW ENVIRONMENT",
         "staging": "STAGING ENVIRONMENT",
@@ -187,7 +189,9 @@ def runtime_info(conn=Depends(get_db)):
             "folder_scan": current.folder_scan_enabled,
             "docx_export": True,
             "ai_configured": is_ai_configured(conn),
-            "email_configured": is_email_configured(conn),
+            "email_configured": bool(smtp_cfg["ready"]),
+            "email_enabled": bool(smtp_cfg["enabled"]),
+            "email_provider": smtp_cfg["provider"],
         },
     }
 

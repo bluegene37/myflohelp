@@ -18,6 +18,14 @@ _HOST_RE = re.compile(r"^[A-Za-z0-9.\-:[\]]+$")
 # Gene - Dec 17, 2026: Regexes for email template hex accent colors and {{variable}} placeholders
 HEX_COLOR_RE = re.compile(r"^#[0-9A-Fa-f]{6}$")
 PLACEHOLDER_RE = re.compile(r"\{\{\s*([a-zA-Z0-9_]+)\s*\}\}")
+# Gene - Dec 17, 2026: Supported email delivery providers and Mandrill SMTP metadata headers
+VALID_EMAIL_PROVIDERS = ("mandrill", "mailchannels", "smtp")
+EMAIL_PROVIDER_DEFAULT_HOSTS = {
+    "mandrill": "smtp.mandrillapp.com",
+    "mailchannels": "smtp.mailchannels.net",
+}
+_CONTROL_CHARS_RE = re.compile(r"[\x00-\x1f\x7f]+")
+_MANDRILL_HEADERS = ("X-MC-Tags", "X-MC-Subaccount", "X-MC-PreserveRecipients", "X-MC-Track")
 
 EMAIL_TEMPLATE_VARIABLES: dict[str, list[dict[str, str]]] = {
     "user_reset": [
@@ -276,6 +284,62 @@ def _parse_bool(raw: str | None, default: bool) -> bool:
     return default
 
 
+# Gene - Dec 17, 2026: Header sanitization, unavailability reasons, and Mandrill X-MC-* header helpers
+def sanitize_email_header_value(raw: str | None, max_len: int = 200) -> str:
+    """Strip CR/LF and control characters before writing SMTP header values."""
+    return _CONTROL_CHARS_RE.sub("", str(raw or "")).strip()[:max_len]
+
+
+def get_email_unavailable_reason(cfg: dict[str, Any], admin_hint: str = "Set it up in Studio Settings.") -> str:
+    """Return a user-facing 503 message explaining whether email is disabled or missing credentials."""
+    if not cfg.get("enabled", True):
+        return "Email sending is currently disabled in Studio Settings."
+    hint = f" {admin_hint.strip()}" if admin_hint.strip() else ""
+    if cfg.get("provider") == "mandrill" and not cfg.get("password"):
+        return f"Mandrill API key is not configured yet.{hint}"
+    return f"Email (SMTP) is not configured yet.{hint}"
+
+
+def _apply_mandrill_headers(msg: EmailMessage, cfg: dict[str, Any], template_category: str = "") -> None:
+    """Attach Mandrill SMTP headers cleanly; force click/open tracking off on password resets."""
+    for h in _MANDRILL_HEADERS:
+        if h in msg:
+            del msg[h]
+
+    raw_tags = str(cfg.get("mandrill_tags") or "").split(",")
+    tags: list[str] = []
+    seen_tags: set[str] = set()
+    for part in raw_tags:
+        cleaned = sanitize_email_header_value(part, 50).replace(" ", "")
+        if cleaned and cleaned.lower() not in seen_tags:
+            seen_tags.add(cleaned.lower())
+            tags.append(cleaned)
+    cat_tag = sanitize_email_header_value(template_category, 50).replace(" ", "")
+    if cat_tag and cat_tag.lower() not in seen_tags:
+        seen_tags.add(cat_tag.lower())
+        tags.append(cat_tag)
+    if not tags:
+        tags = ["myflohelp"]
+    msg["X-MC-Tags"] = ",".join(tags)
+
+    subaccount = sanitize_email_header_value(cfg.get("mandrill_subaccount"), 100)
+    if subaccount:
+        msg["X-MC-Subaccount"] = subaccount
+
+    msg["X-MC-PreserveRecipients"] = "false"
+
+    # Gene - Dec 17, 2026: Never wrap one-time password reset tokens in Mandrill click-tracking URLs
+    if str(template_category or "").strip().lower() == "user_reset":
+        msg["X-MC-Track"] = "none"
+    else:
+        track_parts: list[str] = []
+        if cfg.get("mandrill_track_opens"):
+            track_parts.append("opens")
+        if cfg.get("mandrill_track_clicks"):
+            track_parts.append("clicks_htmlonly")
+        msg["X-MC-Track"] = ",".join(track_parts) if track_parts else "none"
+
+
 def get_smtp_config(conn: sqlite3.Connection) -> dict[str, Any]:
     """Load SMTP and site email settings from app_settings with .env fallback."""
     settings = get_settings()
@@ -284,8 +348,10 @@ def get_smtp_config(conn: sqlite3.Connection) -> dict[str, Any]:
         SELECT key, value FROM app_settings
         WHERE key IN (
             'site_name', 'support_email', 'public_base_url',
+            'email_enabled', 'email_provider',
             'smtp_host', 'smtp_port', 'smtp_username', 'smtp_password',
-            'smtp_use_tls', 'smtp_use_ssl', 'smtp_from_email', 'smtp_from_name'
+            'smtp_use_tls', 'smtp_use_ssl', 'smtp_from_email', 'smtp_from_name',
+            'mandrill_tags', 'mandrill_subaccount', 'mandrill_track_opens', 'mandrill_track_clicks'
         )
         """
     ).fetchall()
@@ -294,7 +360,23 @@ def get_smtp_config(conn: sqlite3.Connection) -> dict[str, Any]:
     site_name = (kv.get("site_name") or "myFLO Help Center").strip() or "myFLO Help Center"
     support_email = (kv.get("support_email") or "support@myflo.com.au").strip()
     public_base_url = (kv.get("public_base_url") or settings.myflo_public_base_url or "").strip().rstrip("/")
+    enabled = _parse_bool(kv.get("email_enabled"), bool(settings.myflo_email_enabled))
     host = (kv.get("smtp_host") or settings.myflo_smtp_host or "").strip()
+
+    raw_provider = (kv.get("email_provider") or settings.myflo_email_provider or "").strip().lower()
+    if raw_provider in VALID_EMAIL_PROVIDERS:
+        provider = raw_provider
+    else:
+        lower_host = host.lower()
+        if lower_host == "smtp.mandrillapp.com":
+            provider = "mandrill"
+        elif lower_host in ("smtp.mailchannels.net", "relay.mailchannels.net"):
+            provider = "mailchannels"
+        else:
+            provider = "smtp"
+
+    if not host and provider in EMAIL_PROVIDER_DEFAULT_HOSTS:
+        host = EMAIL_PROVIDER_DEFAULT_HOSTS[provider]
 
     raw_port = (kv.get("smtp_port") or "").strip()
     if raw_port.isdigit() and 1 <= int(raw_port) <= 65535:
@@ -305,7 +387,12 @@ def get_smtp_config(conn: sqlite3.Connection) -> dict[str, Any]:
         port = 587
 
     username = (kv.get("smtp_username") or settings.myflo_smtp_username or "").strip()
-    password = (kv.get("smtp_password") or settings.myflo_smtp_password or "").strip()
+    # Gene - Dec 17, 2026: Honor explicit empty DB value after clearing a saved key instead of falling back to .env
+    if "smtp_password" in kv:
+        password = (kv["smtp_password"] or "").strip()
+    else:
+        password = (settings.myflo_smtp_password or "").strip()
+    password_masked = f"...{password[-4:]}" if len(password) >= 4 else ("set" if password else "")
     use_ssl = _parse_bool(kv.get("smtp_use_ssl"), bool(settings.myflo_smtp_use_ssl))
     use_tls = False if use_ssl else _parse_bool(kv.get("smtp_use_tls"), bool(settings.myflo_smtp_use_tls))
 
@@ -317,30 +404,47 @@ def get_smtp_config(conn: sqlite3.Connection) -> dict[str, Any]:
             from_email = support_email
 
     from_name = (kv.get("smtp_from_name") or settings.myflo_smtp_from_name or site_name).strip() or site_name
-    configured = bool(host and from_email and is_valid_email(from_email))
+    mandrill_tags = sanitize_email_header_value(kv.get("mandrill_tags") or settings.myflo_mandrill_tags or "myflohelp", 200) or "myflohelp"
+    mandrill_subaccount = sanitize_email_header_value(kv.get("mandrill_subaccount") or settings.myflo_mandrill_subaccount or "", 100)
+    mandrill_track_opens = _parse_bool(kv.get("mandrill_track_opens"), bool(settings.myflo_mandrill_track_opens))
+    mandrill_track_clicks = _parse_bool(kv.get("mandrill_track_clicks"), bool(settings.myflo_mandrill_track_clicks))
+
+    if provider == "mandrill":
+        configured = bool(host and from_email and is_valid_email(from_email) and password)
+    else:
+        configured = bool(host and from_email and is_valid_email(from_email))
+    ready = bool(enabled and configured)
     expire_hours = max(1, min(168, int(settings.myflo_reset_token_expire_hours or 24)))
 
     return {
         "site_name": site_name,
         "support_email": support_email,
         "public_base_url": public_base_url,
+        "enabled": enabled,
+        "provider": provider,
         "host": host,
         "port": port,
         "username": username,
         "password": password,
         "password_set": bool(password),
+        "password_masked": password_masked,
         "use_tls": use_tls,
         "use_ssl": use_ssl,
         "from_email": from_email,
         "from_name": from_name,
         "configured": configured,
+        "ready": ready,
+        "mandrill_tags": mandrill_tags,
+        "mandrill_subaccount": mandrill_subaccount,
+        "mandrill_track_opens": mandrill_track_opens,
+        "mandrill_track_clicks": mandrill_track_clicks,
         "reset_expire_hours": expire_hours,
     }
 
 
 def is_email_configured(conn: sqlite3.Connection) -> bool:
-    """Return True when minimum SMTP host and valid From address are set."""
-    return bool(get_smtp_config(conn)["configured"])
+    """Return True when email delivery is both enabled and properly configured."""
+    return bool(get_smtp_config(conn)["ready"])
 
 
 def resolve_public_base_url(request: Request, cfg: dict[str, Any]) -> str:
@@ -686,8 +790,14 @@ def render_email_template_preview(cfg: dict[str, Any], template: dict[str, Any])
     }
 
 
-def send_smtp_messages(cfg: dict[str, Any], messages: list[EmailMessage]) -> dict[str, Any]:
+def send_smtp_messages(
+    cfg: dict[str, Any],
+    messages: list[EmailMessage],
+    template_category: str = "",
+) -> dict[str, Any]:
     """Send one or more messages over a single SMTP session and report per-recipient outcomes."""
+    if not cfg.get("enabled", True):
+        raise EmailDeliveryError("Email sending is currently disabled.")
     if not cfg.get("configured"):
         raise EmailDeliveryError("Email (SMTP) is not configured.")
     if not messages:
@@ -709,14 +819,18 @@ def send_smtp_messages(cfg: dict[str, Any], messages: list[EmailMessage]) -> dic
             if cfg["use_tls"] and not cfg["use_ssl"]:
                 server.starttls(context=ssl.create_default_context())
                 server.ehlo()
-            if username:
-                server.login(username, password)
+            # Gene - Dec 17, 2026: Mandrill requires SMTP AUTH and accepts any non-empty username with the API key
+            login_user = username or ((cfg.get("from_email") or "myflohelp") if cfg.get("provider") == "mandrill" and password else "")
+            if login_user:
+                server.login(login_user, password)
 
             sent_to: list[str] = []
             failed: list[dict[str, str]] = []
             for msg in messages:
                 recipient = str(msg["To"] or "").strip()
                 try:
+                    if cfg.get("provider") == "mandrill":
+                        _apply_mandrill_headers(msg, cfg, template_category=template_category)
                     server.send_message(msg)
                     sent_to.append(recipient)
                 except smtplib.SMTPException as exc:

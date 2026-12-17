@@ -54,7 +54,11 @@
             v-if="runtime.loaded && !runtime.capabilities.email_configured"
             class="rounded-xl border border-amber-300 bg-amber-50 p-3 text-xs text-amber-900 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-200"
           >
-            Email (SMTP) is not configured yet. Ask an admin to set it up in Studio Settings.
+            {{
+              runtime.capabilities.email_enabled === false
+                ? 'Email sending is currently disabled in Studio Settings.'
+                : 'Email (SMTP) is not configured yet. Ask an admin to set it up in Studio Settings.'
+            }}
           </div>
 
           <div>
