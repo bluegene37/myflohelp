@@ -440,6 +440,8 @@ def test_send_email_template(
         # raise HTTPException(status_code=502, detail=f"Failed to send test email: {err_msg}")
         raise HTTPException(status_code=502, detail=f"Failed to send test email via {sender_desc}: {err_msg}")
 
+    # Gene - Dec, 17, 2026: Store provider message ID on template test send logs
+    tpl_msg_ids = result.get("message_ids") or {}
     log_email_delivery(
         conn,
         template_key=row["template_key"],
@@ -451,6 +453,7 @@ def test_send_email_template(
         smtp_host=cfg["delivery_host"],
         smtp_port=cfg["delivery_port"],
         from_email=cfg["from_email"],
+        provider_message_id=tpl_msg_ids.get(to_email, ""),
         user=user,
         related_entity_type="email_template",
         related_entity_id=template_id,

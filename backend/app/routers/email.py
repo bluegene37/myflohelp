@@ -1,6 +1,8 @@
 # Gene - Dec, 17, 2026: Endpoints for staff password reset emails, document sharing emails, and SMTP test emails
 from datetime import datetime, timedelta, timezone
 import hashlib
+# Gene - Dec, 17, 2026: Parse webhook JSON payloads and check webhook secret settings
+import json
 import secrets
 import time
 from fastapi import APIRouter, Body, Depends, HTTPException, Request, Response
@@ -11,15 +13,26 @@ from ..auth import (
     require_permission,
     require_staff,
 )
+from ..config import get_settings
 from ..database import get_db, utc_now_iso
+# from ..models.schemas import (
+#     EmailArticleRequest,
+#     PasswordResetConfirmRequest,
+#     PasswordResetVerifyRequest,
+#     SendUserResetEmailRequest,
+#     TestEmailRequest,
+# )
+# from ..rate_limit import email_send_limiter, password_reset_limiter
 from ..models.schemas import (
+    MIN_PASSWORD_LENGTH,
     EmailArticleRequest,
+    ForgotPasswordRequest,
     PasswordResetConfirmRequest,
     PasswordResetVerifyRequest,
     SendUserResetEmailRequest,
     TestEmailRequest,
 )
-from ..rate_limit import email_send_limiter, password_reset_limiter
+from ..rate_limit import email_send_limiter, forgot_password_limiter, password_reset_limiter
 from ..services.audit_service import log_audit, log_email_delivery
 from ..services.email_service import (
     MAX_RECIPIENTS,
@@ -37,6 +50,7 @@ from ..services.email_service import (
     # send_smtp_messages,
     # Gene - Dec, 17, 2026: Dispatch via Resend API or SMTP depending on active provider
     send_email_messages,
+    verify_resend_webhook_signature,
 )
 from .articles import get_article_row
 
@@ -74,6 +88,207 @@ def _lookup_valid_reset_token(conn, raw_token: str):
         """,
         (token_hash, now_iso),
     ).fetchone()
+
+
+# Gene - Dec, 17, 2026: Shared reset token creation and email dispatch for admin links, invites, and forgot-password
+def create_password_reset_token(
+    conn,
+    user_id: int,
+    expire_hours: int,
+    created_by: int | None = None,
+    revoke_existing: bool = False,
+) -> tuple[str, str, str]:
+    """Create and persist a one-time hashed password reset token."""
+    raw_token = secrets.token_urlsafe(32)
+    token_hash = _hash_token(raw_token)
+    now_dt = datetime.now(timezone.utc)
+    now_iso = now_dt.strftime("%Y-%m-%dT%H:%M:%SZ")
+    expires_iso = (now_dt + timedelta(hours=expire_hours)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    if revoke_existing:
+        conn.execute(
+            "DELETE FROM password_reset_tokens WHERE user_id = ? AND used_at IS NULL",
+            (user_id,),
+        )
+        conn.execute("DELETE FROM password_reset_tokens WHERE expires_at <= ?", (now_iso,))
+    conn.execute(
+        """
+        INSERT INTO password_reset_tokens (user_id, token_hash, created_by, expires_at, created_at)
+        VALUES (?, ?, ?, ?, ?)
+        """,
+        (user_id, token_hash, created_by, expires_iso, now_iso),
+    )
+    conn.commit()
+    return raw_token, token_hash, expires_iso
+
+
+def send_reset_email_for_user(
+    conn,
+    request: Request,
+    target,
+    to_email: str,
+    cfg: dict,
+    *,
+    actor_user: dict | None = None,
+    sender_name: str = "",
+    audit_action: str = "email.reset_send",
+) -> dict:
+    """Create a reset token, send the user_reset template, and log email + audit status."""
+    user_id = target["id"]
+    stored_login = (target["email"] or "").strip()
+    actor_email = to_email if actor_user is None else ""
+    raw_token, token_hash, expires_iso = create_password_reset_token(
+        conn,
+        user_id,
+        cfg["reset_expire_hours"],
+        created_by=actor_user["id"] if actor_user else None,
+        revoke_existing=False,
+    )
+    now_iso = utc_now_iso()
+    base_url = resolve_public_base_url(request, cfg)
+    reset_url = f"{base_url}/reset-password?token={raw_token}"
+    login_url = f"{base_url}/login"
+    resolved_sender = (
+        sender_name
+        or ((actor_user.get("full_name") or actor_user.get("email")) if actor_user else "")
+        or cfg.get("site_name")
+        or "myFLO Admin"
+    ).strip()
+    tpl = get_email_template_for_send(conn, "user_reset")
+    tpl_key = (tpl or {}).get("template_key") or "user_reset"
+    msg = build_user_reset_email(
+        cfg=cfg,
+        to_email=to_email,
+        full_name=target["full_name"] or stored_login,
+        login_id=stored_login,
+        sender_name=resolved_sender,
+        reset_url=reset_url,
+        login_url=login_url,
+        template=tpl,
+    )
+    preview_text = extract_plain_preview(msg, redact_tokens=True)
+
+    t0 = time.perf_counter()
+    try:
+        result = send_email_messages(cfg, [msg], template_category="user_reset")
+    except EmailDeliveryError as exc:
+        duration_ms = int((time.perf_counter() - t0) * 1000)
+        conn.execute("DELETE FROM password_reset_tokens WHERE token_hash = ?", (token_hash,))
+        log_email_delivery(
+            conn,
+            template_key=tpl_key,
+            recipient_email=to_email,
+            subject=msg["Subject"],
+            status="failed",
+            error_message=str(exc),
+            smtp_host=cfg["delivery_host"],
+            smtp_port=cfg["delivery_port"],
+            from_email=cfg["from_email"],
+            user=actor_user,
+            related_entity_type="user",
+            related_entity_id=user_id,
+            related_label=stored_login,
+            body_preview=preview_text,
+            duration_ms=duration_ms,
+            request=request,
+        )
+        log_audit(
+            conn,
+            action=audit_action,
+            entity_type="user",
+            entity_id=user_id,
+            target_label=to_email,
+            summary=f"Failed sending password reset email to {to_email}",
+            user=actor_user,
+            actor_email=actor_email,
+            status="failed",
+            request=request,
+            details={"template_key": tpl_key, "error": str(exc)},
+            commit=True,
+        )
+        raise
+
+    duration_ms = int((time.perf_counter() - t0) * 1000)
+    if not result["sent_to"]:
+        conn.execute("DELETE FROM password_reset_tokens WHERE token_hash = ?", (token_hash,))
+        err_msg = result["failed"][0]["error"] if result["failed"] else f"{cfg['provider_label']} rejected recipient"
+        log_email_delivery(
+            conn,
+            template_key=tpl_key,
+            recipient_email=to_email,
+            subject=msg["Subject"],
+            status="failed",
+            error_message=err_msg,
+            smtp_host=cfg["delivery_host"],
+            smtp_port=cfg["delivery_port"],
+            from_email=cfg["from_email"],
+            user=actor_user,
+            related_entity_type="user",
+            related_entity_id=user_id,
+            related_label=stored_login,
+            body_preview=preview_text,
+            duration_ms=duration_ms,
+            request=request,
+        )
+        log_audit(
+            conn,
+            action=audit_action,
+            entity_type="user",
+            entity_id=user_id,
+            target_label=to_email,
+            summary=f"{cfg['provider_label']} rejected password reset email to {to_email}",
+            user=actor_user,
+            actor_email=actor_email,
+            status="failed",
+            request=request,
+            details={"template_key": tpl_key, "error": err_msg},
+            commit=True,
+        )
+        raise EmailDeliveryError(err_msg)
+
+    msg_id = (result.get("message_ids") or {}).get(to_email, "")
+    log_email_delivery(
+        conn,
+        template_key=tpl_key,
+        recipient_email=to_email,
+        subject=msg["Subject"],
+        status="sent",
+        smtp_host=cfg["delivery_host"],
+        smtp_port=cfg["delivery_port"],
+        from_email=cfg["from_email"],
+        provider_message_id=msg_id,
+        user=actor_user,
+        related_entity_type="user",
+        related_entity_id=user_id,
+        related_label=stored_login,
+        body_preview=preview_text,
+        duration_ms=duration_ms,
+        request=request,
+    )
+    log_audit(
+        conn,
+        action=audit_action,
+        entity_type="user",
+        entity_id=user_id,
+        target_label=to_email,
+        summary=f"Sent password reset email to {to_email}",
+        user=actor_user,
+        actor_email=actor_email,
+        request=request,
+        details={"template_key": tpl_key},
+    )
+    conn.execute(
+        "DELETE FROM password_reset_tokens WHERE user_id = ? AND token_hash != ? AND used_at IS NULL",
+        (user_id, token_hash),
+    )
+    conn.execute("DELETE FROM password_reset_tokens WHERE expires_at <= ?", (now_iso,))
+    conn.commit()
+    return {
+        "ok": True,
+        "sent_to": to_email,
+        "expires_at": expires_iso,
+        "provider": cfg["provider"],
+        "from_email": cfg["from_email"],
+    }
 
 
 @router.post("/users/{user_id}/send-reset-email")
@@ -125,174 +340,120 @@ def send_user_reset_email(
             detail=get_email_unavailable_reason(cfg, "Set it up in Studio Settings or .env."),
         )
 
-    raw_token = secrets.token_urlsafe(32)
-    token_hash = _hash_token(raw_token)
-    now_dt = datetime.now(timezone.utc)
-    now_iso = now_dt.strftime("%Y-%m-%dT%H:%M:%SZ")
-    expires_iso = (now_dt + timedelta(hours=cfg["reset_expire_hours"])).strftime("%Y-%m-%dT%H:%M:%SZ")
-
-    conn.execute(
-        """
-        INSERT INTO password_reset_tokens (user_id, token_hash, created_by, expires_at, created_at)
-        VALUES (?, ?, ?, ?, ?)
-        """,
-        (user_id, token_hash, current_user["id"], expires_iso, now_iso),
-    )
-    # Commit before SMTP network I/O so SQLite never holds a write lock while sending
-    conn.commit()
-
-    base_url = resolve_public_base_url(request, cfg)
-    reset_url = f"{base_url}/reset-password?token={raw_token}"
-    login_url = f"{base_url}/login"
-    sender_name = (current_user.get("full_name") or current_user.get("email") or "myFLO Admin").strip()
-    # Gene - Dec 17, 2026: Render reset email from editable template and log delivery outcome
-    tpl = get_email_template_for_send(conn, "user_reset")
-    tpl_key = (tpl or {}).get("template_key") or "user_reset"
-    msg = build_user_reset_email(
-        cfg=cfg,
-        to_email=to_email,
-        full_name=target["full_name"] or stored_login,
-        login_id=stored_login,
-        sender_name=sender_name,
-        reset_url=reset_url,
-        login_url=login_url,
-        template=tpl,
-    )
-    preview_text = extract_plain_preview(msg, redact_tokens=True)
-
-    t0 = time.perf_counter()
+    # Gene - Dec, 17, 2026: Delegate token creation, template sending, and logging to shared helper
+    # raw_token = secrets.token_urlsafe(32)
+    # ...
+    # return {"ok": True, "sent_to": to_email, "expires_at": expires_iso, "provider": cfg["provider"], "from_email": cfg["from_email"]}
     try:
-        # result = send_smtp_messages(cfg, [msg], template_category="user_reset")
-        result = send_email_messages(cfg, [msg], template_category="user_reset")
+        return send_reset_email_for_user(
+            conn,
+            request,
+            target,
+            to_email,
+            cfg,
+            actor_user=current_user,
+            sender_name=(current_user.get("full_name") or current_user.get("email") or "myFLO Admin").strip(),
+            audit_action="email.reset_send",
+        )
     except EmailDeliveryError as exc:
-        duration_ms = int((time.perf_counter() - t0) * 1000)
-        conn.execute("DELETE FROM password_reset_tokens WHERE token_hash = ?", (token_hash,))
-        log_email_delivery(
-            conn,
-            template_key=tpl_key,
-            recipient_email=to_email,
-            subject=msg["Subject"],
-            status="failed",
-            error_message=str(exc),
-            # smtp_host=cfg["host"],
-            # smtp_port=cfg["port"],
-            smtp_host=cfg["delivery_host"],
-            smtp_port=cfg["delivery_port"],
-            from_email=cfg["from_email"],
-            user=current_user,
-            related_entity_type="user",
-            related_entity_id=user_id,
-            related_label=stored_login,
-            body_preview=preview_text,
-            duration_ms=duration_ms,
-            request=request,
-        )
-        log_audit(
-            conn,
-            action="email.reset_send",
-            entity_type="user",
-            entity_id=user_id,
-            target_label=to_email,
-            summary=f"Failed sending password reset email to {to_email}",
-            user=current_user,
-            status="failed",
-            request=request,
-            details={"template_key": tpl_key, "error": str(exc)},
-            commit=True,
-        )
-        # raise HTTPException(status_code=502, detail=f"Failed to send email: {exc}")
-        # Gene - Dec, 17, 2026: Include active provider and sender address in delivery failure details
         raise HTTPException(status_code=502, detail=f"Failed to send email via {_sender_desc(cfg)}: {exc}")
 
-    duration_ms = int((time.perf_counter() - t0) * 1000)
-    if not result["sent_to"]:
-        conn.execute("DELETE FROM password_reset_tokens WHERE token_hash = ?", (token_hash,))
-        # err_msg = result["failed"][0]["error"] if result["failed"] else "SMTP server rejected recipient"
-        err_msg = result["failed"][0]["error"] if result["failed"] else f"{cfg['provider_label']} rejected recipient"
-        log_email_delivery(
-            conn,
-            template_key=tpl_key,
-            recipient_email=to_email,
-            subject=msg["Subject"],
-            status="failed",
-            error_message=err_msg,
-            # smtp_host=cfg["host"],
-            # smtp_port=cfg["port"],
-            smtp_host=cfg["delivery_host"],
-            smtp_port=cfg["delivery_port"],
-            from_email=cfg["from_email"],
-            user=current_user,
-            related_entity_type="user",
-            related_entity_id=user_id,
-            related_label=stored_login,
-            body_preview=preview_text,
-            duration_ms=duration_ms,
-            request=request,
-        )
-        log_audit(
-            conn,
-            action="email.reset_send",
-            entity_type="user",
-            entity_id=user_id,
-            target_label=to_email,
-            # summary=f"SMTP rejected password reset email to {to_email}",
-            summary=f"{cfg['provider_label']} rejected password reset email to {to_email}",
-            user=current_user,
-            status="failed",
-            request=request,
-            details={"template_key": tpl_key, "error": err_msg},
-            commit=True,
-        )
-        # raise HTTPException(status_code=502, detail=f"Failed to send email: {err_msg}")
-        raise HTTPException(status_code=502, detail=f"Failed to send email via {_sender_desc(cfg)}: {err_msg}")
 
-    log_email_delivery(
+# Gene - Dec, 17, 2026: Admin endpoint to generate a one-time reset URL without sending email
+@router.post("/users/{user_id}/create-reset-link")
+def create_user_reset_link(
+    user_id: int,
+    request: Request,
+    current_user=Depends(require_permission("users.manage")),
+    conn=Depends(get_db),
+):
+    email_send_limiter.check(request)
+    target = conn.execute(
+        """
+        SELECT u.*, COALESCE(l.is_super_admin, 0) AS is_super
+        FROM users u
+        LEFT JOIN access_levels l ON l.id = u.access_level_id
+        WHERE u.id = ?
+        """,
+        (user_id,),
+    ).fetchone()
+    if not target:
+        raise HTTPException(status_code=404, detail="User not found")
+    if target["is_super"] and not current_user.get("is_super_admin"):
+        raise HTTPException(status_code=403, detail="Only Super Admin can create a reset link for a Super Admin account")
+    if not target["is_active"]:
+        raise HTTPException(status_code=400, detail="Cannot create a reset link for an inactive user")
+
+    cfg = get_smtp_config(conn)
+    raw_token, _, expires_iso = create_password_reset_token(
         conn,
-        template_key=tpl_key,
-        recipient_email=to_email,
-        subject=msg["Subject"],
-        status="sent",
-        # smtp_host=cfg["host"],
-        # smtp_port=cfg["port"],
-        smtp_host=cfg["delivery_host"],
-        smtp_port=cfg["delivery_port"],
-        from_email=cfg["from_email"],
-        user=current_user,
-        related_entity_type="user",
-        related_entity_id=user_id,
-        related_label=stored_login,
-        body_preview=preview_text,
-        duration_ms=duration_ms,
-        request=request,
+        user_id,
+        cfg["reset_expire_hours"],
+        created_by=current_user["id"],
+        revoke_existing=True,
     )
+    base_url = resolve_public_base_url(request, cfg)
+    reset_url = f"{base_url}/reset-password?token={raw_token}"
     log_audit(
         conn,
-        action="email.reset_send",
+        action="auth.reset_link_created",
         entity_type="user",
         entity_id=user_id,
-        target_label=to_email,
-        summary=f"Sent password reset email to {to_email}",
+        target_label=target["email"],
+        summary=f"Generated one-time password reset link for {target['email']}",
         user=current_user,
         request=request,
-        details={"template_key": tpl_key},
+        details={"expires_at": expires_iso},
+        commit=True,
     )
-
-    conn.execute(
-        "DELETE FROM password_reset_tokens WHERE user_id = ? AND token_hash != ? AND used_at IS NULL",
-        (user_id, token_hash),
-    )
-    conn.execute("DELETE FROM password_reset_tokens WHERE expires_at <= ?", (now_iso,))
-    conn.commit()
-
-    # return {"ok": True, "sent_to": to_email, "expires_at": expires_iso}
-    # Gene - Dec, 17, 2026: Return active provider and sender email with reset link response
     return {
         "ok": True,
-        "sent_to": to_email,
+        "reset_url": reset_url,
         "expires_at": expires_iso,
-        "provider": cfg["provider"],
-        "from_email": cfg["from_email"],
+        "email": target["email"],
     }
+
+
+# Gene - Dec, 17, 2026: Public self-service forgot-password endpoint with generic 200 response
+@router.post("/auth/forgot-password")
+def forgot_password(
+    body: ForgotPasswordRequest,
+    request: Request,
+    conn=Depends(get_db),
+):
+    forgot_password_limiter.check(request)
+    cfg = get_smtp_config(conn)
+    if not cfg["ready"]:
+        raise HTTPException(
+            status_code=503,
+            detail=get_email_unavailable_reason(cfg, "Ask an administrator to reset your password."),
+        )
+
+    generic = {
+        "ok": True,
+        "message": "If an active account matches that email, a password reset link has been sent.",
+    }
+    email = (body.email or "").strip().lower()
+    if is_valid_email(email):
+        target = conn.execute(
+            "SELECT id, email, full_name, is_active FROM users WHERE LOWER(email) = ? AND is_active = 1",
+            (email,),
+        ).fetchone()
+        if target:
+            try:
+                send_reset_email_for_user(
+                    conn,
+                    request,
+                    target,
+                    email,
+                    cfg,
+                    actor_user=None,
+                    sender_name=cfg["site_name"],
+                    audit_action="auth.forgot_password_send",
+                )
+            except EmailDeliveryError:
+                pass
+    return generic
 
 
 @router.post("/auth/password-reset/verify")
@@ -323,8 +484,11 @@ def confirm_password_reset(
     password_reset_limiter.check(request)
     raw_token = (body.token or "").strip()
     new_password = body.password or ""
-    if len(new_password) < 6 or not new_password.strip():
-        raise HTTPException(status_code=400, detail="Password must be at least 6 characters.")
+    # if len(new_password) < 6 or not new_password.strip():
+    #     raise HTTPException(status_code=400, detail="Password must be at least 6 characters.")
+    # Gene - Dec, 17, 2026: Enforce minimum 8-char password on reset confirmation
+    if len(new_password) < MIN_PASSWORD_LENGTH or not new_password.strip():
+        raise HTTPException(status_code=400, detail=f"Password must be at least {MIN_PASSWORD_LENGTH} characters.")
     if len(new_password) > 128:
         raise HTTPException(status_code=400, detail="Password must be 128 characters or fewer.")
 
@@ -344,8 +508,13 @@ def confirm_password_reset(
     if cur.rowcount != 1:
         raise HTTPException(status_code=400, detail=_INVALID_RESET_MSG)
 
+    # conn.execute(
+    #     "UPDATE users SET password_hash = ? WHERE id = ?",
+    #     (hash_password(new_password), row["user_id"]),
+    # )
+    # Gene - Dec, 17, 2026: Bump token_version on reset so existing JWT sessions expire immediately
     conn.execute(
-        "UPDATE users SET password_hash = ? WHERE id = ?",
+        "UPDATE users SET password_hash = ?, token_version = COALESCE(token_version, 1) + 1 WHERE id = ?",
         (hash_password(new_password), row["user_id"]),
     )
     conn.execute(
@@ -475,6 +644,8 @@ def email_article_link(
         raise HTTPException(status_code=502, detail=f"Failed to send email via {_sender_desc(cfg)}: {exc}")
 
     duration_ms = int((time.perf_counter() - t0) * 1000)
+    # Gene - Dec, 17, 2026: Record provider message ID for webhook delivery updates
+    share_msg_ids = result.get("message_ids") or {}
     for addr in result["sent_to"]:
         m = msg_by_recipient.get(addr)
         log_email_delivery(
@@ -488,6 +659,7 @@ def email_article_link(
             smtp_host=cfg["delivery_host"],
             smtp_port=cfg["delivery_port"],
             from_email=cfg["from_email"],
+            provider_message_id=share_msg_ids.get(addr, ""),
             user=user,
             related_entity_type="article",
             related_entity_id=row["id"],
@@ -679,6 +851,8 @@ def send_settings_test_email(
         # raise HTTPException(status_code=502, detail=f"Failed to send test email: {err_msg}")
         raise HTTPException(status_code=502, detail=f"Failed to send test email via {_sender_desc(cfg)}: {err_msg}")
 
+    # Gene - Dec, 17, 2026: Store returned provider message ID on test email log row
+    test_msg_ids = result.get("message_ids") or {}
     log_email_delivery(
         conn,
         template_key=tpl_key,
@@ -690,6 +864,7 @@ def send_settings_test_email(
         smtp_host=cfg["delivery_host"],
         smtp_port=cfg["delivery_port"],
         from_email=cfg["from_email"],
+        provider_message_id=test_msg_ids.get(to_email, ""),
         user=user,
         related_entity_type="settings",
         # related_label="SMTP Test Email",
@@ -712,3 +887,68 @@ def send_settings_test_email(
 
     # return {"ok": True, "sent_to": to_email}
     return {"ok": True, "sent_to": to_email, "provider": cfg["provider"], "from_email": cfg["from_email"]}
+
+
+# Gene - Dec, 17, 2026: Signed Resend delivery webhook to update email_logs delivery status
+_RESEND_WEBHOOK_EVENT_MAP = {
+    "email.sent": "sent",
+    "email.delivered": "delivered",
+    "email.delivery_delayed": "delayed",
+    "email.bounced": "bounced",
+    "email.complained": "complained",
+}
+
+
+@router.post("/webhooks/resend")
+async def resend_webhook(request: Request, conn=Depends(get_db)):
+    secret = (get_settings().myflo_resend_webhook_secret or "").strip()
+    if not secret:
+        raise HTTPException(status_code=503, detail="Resend webhook secret is not configured.")
+
+    raw_body = await request.body()
+    if len(raw_body) > 262144:
+        raise HTTPException(status_code=413, detail="Webhook payload too large.")
+
+    valid = verify_resend_webhook_signature(
+        raw_body=raw_body,
+        svix_id=request.headers.get("svix-id", ""),
+        svix_timestamp=request.headers.get("svix-timestamp", ""),
+        svix_signature=request.headers.get("svix-signature", ""),
+        secret=secret,
+    )
+    if not valid:
+        raise HTTPException(status_code=400, detail="Invalid webhook signature.")
+
+    try:
+        payload = json.loads(raw_body.decode("utf-8"))
+    except Exception:
+        raise HTTPException(status_code=400, detail="Invalid webhook JSON.")
+    if not isinstance(payload, dict):
+        raise HTTPException(status_code=400, detail="Invalid webhook payload.")
+
+    event_type = str(payload.get("type") or "").strip()
+    delivery_event = _RESEND_WEBHOOK_EVENT_MAP.get(event_type, "")
+    data = payload.get("data") if isinstance(payload.get("data"), dict) else {}
+    msg_id = str(data.get("email_id") or "").strip()[:120]
+
+    updated = 0
+    if delivery_event and msg_id:
+        if delivery_event in ("bounced", "complained"):
+            bounce_obj = data.get("bounce") if isinstance(data.get("bounce"), dict) else {}
+            reason = str(bounce_obj.get("message") or data.get("reason") or delivery_event)[:500]
+            cur = conn.execute(
+                """
+                UPDATE email_logs
+                SET delivery_event = ?,
+                    error_message = CASE WHEN error_message = '' THEN ? ELSE error_message END
+                WHERE provider_message_id = ?
+                """,
+                (delivery_event, reason, msg_id),
+            )
+        else:
+            cur = conn.execute(
+                "UPDATE email_logs SET delivery_event = ? WHERE provider_message_id = ?",
+                (delivery_event, msg_id),
+            )
+        updated = int(cur.rowcount or 0)
+    return {"ok": True, "updated": updated}

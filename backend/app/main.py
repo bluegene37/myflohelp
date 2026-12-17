@@ -61,6 +61,11 @@ async def lifespan(app: FastAPI):
         logging.getLogger(__name__).warning(
             "MYFLO_JWT_SECRET is unset; using an ephemeral random signing key (sessions reset on restart)."
         )
+    # Gene - Dec, 17, 2026: Warn if production starts with wildcard CORS origin
+    if settings.is_production and "*" in settings.allowed_origins_list:
+        logging.getLogger(__name__).warning(
+            "MYFLO_ALLOWED_ORIGINS includes '*' in production; set explicit origins to allow credentialed CORS."
+        )
     initialize_database(seed_welcome=True)
     yield
 
@@ -110,10 +115,13 @@ async def security_headers_and_prod_guards(request: Request, call_next):
     return response
 
 
+# Gene - Dec, 17, 2026: Never pair wildcard CORS origins with allow_credentials=True
+has_wildcard_origin = "*" in settings.allowed_origins_list
 app.add_middleware(
     CORSMiddleware,
     allow_origins=settings.allowed_origins_list,
-    allow_credentials=True,
+    # allow_credentials=True,
+    allow_credentials=not has_wildcard_origin,
     allow_methods=["*"],
     allow_headers=["*"],
 )
@@ -138,11 +146,28 @@ app.include_router(audit.router)
 app.include_router(email_templates.router)
 
 
+# Gene - Dec, 17, 2026: Verify SQLite connectivity inside /api/health
+# @app.get("/api/health")
+# def health_check():
+#     current = get_settings()
+#     return {
+#         "status": "ok",
+#         "service": "myflo-help-center",
+#         "environment": current.resolved_app_env,
+#         "is_serverless": current.is_vercel,
+#         "ephemeral_storage": current.is_vercel,
+#         "release": current.release_info,
+#     }
 @app.get("/api/health")
-def health_check():
+def health_check(conn=Depends(get_db)):
+    try:
+        conn.execute("SELECT 1").fetchone()
+    except Exception:
+        raise HTTPException(status_code=503, detail="Database check failed")
     current = get_settings()
     return {
         "status": "ok",
+        "database": "ok",
         "service": "myflo-help-center",
         "environment": current.resolved_app_env,
         "is_serverless": current.is_vercel,
@@ -229,7 +254,9 @@ def spa_fallback(full_path: str):
 
     if dist_dir.exists():
         candidate = (dist_dir / full_path).resolve()
-        if full_path and str(candidate).startswith(str(dist_dir.resolve())) and candidate.is_file():
+        # Gene - Dec, 17, 2026: Use is_relative_to instead of string prefix check for path traversal safety
+        # if full_path and str(candidate).startswith(str(dist_dir.resolve())) and candidate.is_file():
+        if full_path and candidate.is_relative_to(dist_dir.resolve()) and candidate.is_file():
             return FileResponse(str(candidate))
         index_html = dist_dir / "index.html"
         if index_html.exists():

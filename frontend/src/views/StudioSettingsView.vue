@@ -550,8 +550,13 @@
           class="rounded-2xl border border-[#A9DFC3] bg-[#ECF7F1] p-6 space-y-3 dark:border-[#1E332B] dark:bg-[#173026]"
         >
           <h2 class="text-base font-bold text-[#055C3A] dark:text-[#72CA9B]">Portable Server Migration &amp; Backup</h2>
+          <!-- Gene - Dec, 17, 2026: Clarify that secrets and reset tokens are excluded from portable backup ZIP
           <p class="text-xs text-[#354F44] dark:text-[#98B3A7]">
             Downloads a consistent hot SQLite snapshot (<code class="font-mono">myflo_help.db</code>) and all deduplicated screenshots (<code class="font-mono">data/media/</code>) in a single ZIP archive ready to copy to any server.
+          </p>
+          -->
+          <p class="text-xs text-[#354F44] dark:text-[#98B3A7]">
+            Downloads a consistent hot SQLite snapshot (<code class="font-mono">myflo_help.db</code>) and all deduplicated screenshots (<code class="font-mono">data/media/</code>) in a single ZIP archive ready to copy to any server. API keys, SMTP/Resend secrets, and active password reset tokens are stripped automatically from the exported copy.
           </p>
           <a href="/api/v1/studio/backup" class="myflo-btn-primary !text-xs">
             Download Full Backup (.zip)
@@ -573,7 +578,17 @@
             <input v-model="newUser.full_name" required type="text" placeholder="Full Name" class="rounded-lg border border-[#DCEAE2] bg-[#F6FAF8] px-2.5 py-2 dark:border-[#1E332B] dark:bg-[#0B1411]" />
             <!-- Gene - Dec 15, 2026: Allow usernames or email addresses when creating staff accounts -->
             <input v-model="newUser.email" required type="text" placeholder="Username or Email" class="rounded-lg border border-[#DCEAE2] bg-[#F6FAF8] px-2.5 py-2 dark:border-[#1E332B] dark:bg-[#0B1411]" />
+            <!-- Gene - Dec, 17, 2026: Support 8-char min passwords and optional welcome invite email
             <input v-model="newUser.password" required minlength="6" type="password" placeholder="Temp Password" class="rounded-lg border border-[#DCEAE2] bg-[#F6FAF8] px-2.5 py-2 dark:border-[#1E332B] dark:bg-[#0B1411]" />
+            -->
+            <input
+              v-model="newUser.password"
+              :required="!newUser.send_invite"
+              minlength="8"
+              type="password"
+              :placeholder="newUser.send_invite ? 'Optional (invite sent)' : 'Temp Password (min 8)'"
+              class="rounded-lg border border-[#DCEAE2] bg-[#F6FAF8] px-2.5 py-2 dark:border-[#1E332B] dark:bg-[#0B1411]"
+            />
             <div class="flex gap-1.5">
               <!-- Replaced fixed 4-role select with customizable Access Level dropdown
               <select v-model="newUser.role" ...><option value="editor">Editor</option>...</select>
@@ -589,6 +604,11 @@
               </select>
               <button type="submit" class="myflo-btn-primary !px-3 !text-xs">Add</button>
             </div>
+            <!-- Gene - Dec, 17, 2026: Optional welcome email toggle when creating a staff user -->
+            <label class="col-span-2 flex items-center gap-2 text-[11px] text-[#354F44] dark:text-[#98B3A7]">
+              <input v-model="newUser.send_invite" type="checkbox" class="rounded accent-[#0A8F5C]" />
+              <span>Send welcome setup link via email (requires an email address above)</span>
+            </label>
           </form>
 
           <!-- Gene - Dec 15, 2026: Inline staff role, password reset, enable/disable, and Super Admin delete controls -->
@@ -677,12 +697,22 @@
                 @submit.prevent="saveUserPassword(u)"
                 class="flex flex-wrap items-center gap-2 pt-1"
               >
+                <!-- Gene - Dec, 17, 2026: Require 8+ characters when resetting staff passwords
                 <input
                   v-model="resetPasswordValue"
                   type="password"
                   required
                   minlength="6"
                   placeholder="New password (min 6 chars)"
+                  class="flex-1 min-w-[180px] rounded-lg border border-[#DCEAE2] bg-[#F6FAF8] px-2.5 py-1.5 text-xs dark:border-[#1E332B] dark:bg-[#0B1411]"
+                />
+                -->
+                <input
+                  v-model="resetPasswordValue"
+                  type="password"
+                  required
+                  minlength="8"
+                  placeholder="New password (min 8 chars)"
                   class="flex-1 min-w-[180px] rounded-lg border border-[#DCEAE2] bg-[#F6FAF8] px-2.5 py-1.5 text-xs dark:border-[#1E332B] dark:bg-[#0B1411]"
                 />
                 <button type="submit" class="myflo-btn-primary !px-2.5 !py-1 !text-[11px]">Save</button>
@@ -795,6 +825,7 @@
             {{ emailUserError }}
           </div>
 
+          <!-- Gene - Dec, 17, 2026: Keep previous footer intact and add Copy One-Time Link support
           <div class="flex justify-end gap-2 pt-1">
             <button type="button" :disabled="sendingUserEmail" @click="closeUserEmailModal" class="myflo-btn-secondary !text-xs">
               Cancel
@@ -808,6 +839,56 @@
               {{ sendingUserEmail ? 'Sending...' : 'Send Link' }}
             </button>
           </div>
+          -->
+          <!-- Gene - Dec, 17, 2026: Allow generating and copying a one-time reset link directly -->
+          <div
+            v-if="generatedResetUrl"
+            class="rounded-xl border border-[#A9DFC3] bg-[#ECF7F1] p-3 space-y-2 dark:border-[#1E332B] dark:bg-[#173026]"
+          >
+            <div class="flex items-center justify-between gap-2">
+              <span class="font-semibold text-[#055C3A] dark:text-[#72CA9B]">One-Time Link Ready</span>
+              <button
+                type="button"
+                @click="copyGeneratedResetUrl"
+                class="inline-flex items-center gap-1 rounded-lg bg-[#0A8F5C] px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-[#08774D]"
+              >
+                <Check v-if="copiedResetLink" class="h-3 w-3" />
+                <Copy v-else class="h-3 w-3" />
+                {{ copiedResetLink ? 'Copied' : 'Copy Link' }}
+              </button>
+            </div>
+            <input
+              :value="generatedResetUrl"
+              readonly
+              @focus="$event.target.select()"
+              class="w-full rounded-lg border border-[#DCEAE2] bg-white px-2.5 py-1.5 font-mono text-[11px] dark:border-[#1E332B] dark:bg-[#0B1411]"
+            />
+          </div>
+
+          <div class="flex flex-wrap items-center justify-between gap-2 pt-1">
+            <button
+              type="button"
+              :disabled="sendingUserEmail || generatingResetLink"
+              @click="createResetLinkForModal"
+              class="myflo-btn-secondary !text-xs"
+            >
+              <Link2 class="h-3.5 w-3.5" />
+              {{ generatingResetLink ? 'Generating...' : 'Copy One-Time Link' }}
+            </button>
+            <div class="flex gap-2">
+              <button type="button" :disabled="sendingUserEmail || generatingResetLink" @click="closeUserEmailModal" class="myflo-btn-secondary !text-xs">
+                Cancel
+              </button>
+              <button
+                type="submit"
+                :disabled="sendingUserEmail || generatingResetLink || !emailConfigured"
+                class="myflo-btn-primary !text-xs"
+              >
+                <Mail class="h-3.5 w-3.5" />
+                {{ sendingUserEmail ? 'Sending...' : 'Send Link' }}
+              </button>
+            </div>
+          </div>
         </form>
       </div>
     </Teleport>
@@ -819,7 +900,9 @@
 // Gene - Dec, 16, 2026: Integrate access level dropdowns and Super Admin user deletion guards
 // import { computed, onMounted, reactive, ref } from 'vue'
 // Gene - Dec, 17, 2026: Add Mail/X icons and unmount cleanup for SMTP settings and user email links
-import { Mail, X } from 'lucide-vue-next'
+// import { Mail, X } from 'lucide-vue-next'
+// Gene - Dec, 17, 2026: Add Copy, Check, Link2 icons for manual one-time reset link generation
+import { Check, Copy, Link2, Mail, X } from 'lucide-vue-next'
 import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { apiRequest } from '@/services/api'
 import { useAuthStore } from '@/stores/auth'
@@ -857,6 +940,8 @@ const settings = reactive({
   smtp_use_ssl: false,
   smtp_from_email: '',
   smtp_from_name: '',
+  // Gene - Dec, 17, 2026: Track per-provider saved sender addresses
+  provider_senders: {},
   smtp_password_set: false,
   smtp_password_masked: '',
   smtp_configured: false,
@@ -906,13 +991,18 @@ const testEmailTo = ref('')
 const sendingTest = ref(false)
 const users = ref([])
 const levels = ref([])
-const newUser = reactive({ full_name: '', email: '', password: '', role: 'editor', access_level_id: null })
+// const newUser = reactive({ full_name: '', email: '', password: '', role: 'editor', access_level_id: null })
+// Gene - Dec, 17, 2026: Track send_invite option and manual reset link modal state
+const newUser = reactive({ full_name: '', email: '', password: '', role: 'editor', access_level_id: null, send_invite: false })
 const resettingUserId = ref(null)
 const resetPasswordValue = ref('')
 const emailUserTarget = ref(null)
 const emailUserRecipient = ref('')
 const emailUserError = ref('')
 const sendingUserEmail = ref(false)
+const generatedResetUrl = ref('')
+const generatingResetLink = ref(false)
+const copiedResetLink = ref(false)
 
 const isResend = computed(() => settings.email_provider === 'resend')
 const isMandrill = computed(() => settings.email_provider === 'mandrill')
@@ -1171,6 +1261,8 @@ async function saveSettings() {
     if (!preserveUnsavedEmail) {
       settings.smtp_from_email = updated.smtp_from_email
       settings.smtp_from_name = updated.smtp_from_name
+      // Gene - Dec, 17, 2026: Keep saved per-provider sender overrides in sync
+      settings.provider_senders = updated.provider_senders || {}
       syncSavedEmailSnapshot(updated)
     }
     newGeminiKey.value = ''
@@ -1191,8 +1283,56 @@ function onToggleSsl() {
 }
 
 // Gene - Dec 17, 2026: Provider preset, immediate ON/OFF toggle, and saved credential clearing handlers
+/*
 function selectEmailProvider(provider) {
   settings.email_provider = provider
+  if (provider === 'mandrill') {
+    settings.smtp_host = 'smtp.mandrillapp.com'
+    settings.smtp_port = 587
+    settings.smtp_use_tls = true
+    settings.smtp_use_ssl = false
+    if (!settings.smtp_from_email) settings.smtp_from_email = 'noreply@myflo.com.au'
+    if (!settings.mandrill_tags) settings.mandrill_tags = 'myflohelp'
+  } else if (provider === 'mailchannels') {
+    settings.smtp_host = 'smtp.mailchannels.net'
+    settings.smtp_port = 587
+    settings.smtp_use_tls = true
+    settings.smtp_use_ssl = false
+  }
+}
+*/
+function selectEmailProvider(provider) {
+  // Gene - Dec, 17, 2026: Keep per-provider sender overrides when switching presets
+  const prev = settings.email_provider
+  if (prev && prev !== provider) {
+    const currentFrom = normStr(settings.smtp_from_email)
+    const currentName = normStr(settings.smtp_from_name)
+    const canStoreEmail = Boolean(
+      currentFrom && (prev === 'resend' || !currentFrom.toLowerCase().endsWith('@resend.dev'))
+    )
+    if (canStoreEmail || currentName) {
+      settings.provider_senders = {
+        ...(settings.provider_senders || {}),
+        [prev]: {
+          ...(settings.provider_senders?.[prev] || {}),
+          ...(canStoreEmail ? { from_email: currentFrom } : {}),
+          ...(currentName ? { from_name: currentName } : {})
+        }
+      }
+    }
+  }
+  settings.email_provider = provider
+  const remembered = settings.provider_senders?.[provider]
+  const rememberedEmail = normStr(remembered?.from_email)
+  const rememberedName = normStr(remembered?.from_name)
+  if (rememberedEmail) {
+    settings.smtp_from_email = rememberedEmail
+  } else if (provider !== 'resend' && normStr(settings.smtp_from_email).toLowerCase().endsWith('@resend.dev')) {
+    settings.smtp_from_email = ''
+  }
+  if (rememberedName) {
+    settings.smtp_from_name = rememberedName
+  }
   if (provider === 'mandrill') {
     settings.smtp_host = 'smtp.mandrillapp.com'
     settings.smtp_port = 587
@@ -1396,6 +1536,7 @@ async function sendTestEmail() {
   }
 }
 
+/*
 async function createUser() {
   try {
     const selectedLevel = levels.value.find((l) => l.id === newUser.access_level_id)
@@ -1413,6 +1554,47 @@ async function createUser() {
     newUser.email = ''
     newUser.password = ''
     ui.notify('Staff user created')
+    await load()
+  } catch (err) {
+    ui.notify(err.message || 'Failed to create user', 'error')
+  }
+}
+*/
+async function createUser() {
+  try {
+    // Gene - Dec, 17, 2026: Validate 8-char password when set and pass send_invite flag to backend
+    const trimmedPw = newUser.password.trim()
+    if (trimmedPw && trimmedPw.length < 8) {
+      ui.notify('Password must be at least 8 characters', 'error')
+      return
+    }
+    const selectedLevel = levels.value.find((l) => l.id === newUser.access_level_id)
+    const body = {
+      full_name: newUser.full_name,
+      email: newUser.email,
+      role: selectedLevel?.base_role || newUser.role,
+      access_level_id: newUser.access_level_id,
+      send_invite: Boolean(newUser.send_invite)
+    }
+    if (trimmedPw) {
+      body.password = newUser.password
+    }
+    const res = await apiRequest('/api/v1/users', {
+      method: 'POST',
+      body
+    })
+    newUser.full_name = ''
+    newUser.email = ''
+    newUser.password = ''
+    const invited = newUser.send_invite
+    newUser.send_invite = false
+    if (invited && res.invite_sent) {
+      ui.notify('Staff user created and invite email sent')
+    } else if (invited && res.invite_error) {
+      ui.notify(`Staff user created, but invite email failed: ${res.invite_error}`, 'error')
+    } else {
+      ui.notify('Staff user created')
+    }
     await load()
   } catch (err) {
     ui.notify(err.message || 'Failed to create user', 'error')
@@ -1479,6 +1661,7 @@ function hasEmailLogin(user) {
   return Boolean(user && typeof user.email === 'string' && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(user.email.trim()))
 }
 
+/*
 function openUserEmailModal(user) {
   emailUserTarget.value = user
   emailUserRecipient.value = ''
@@ -1490,6 +1673,59 @@ function closeUserEmailModal() {
     emailUserTarget.value = null
     emailUserRecipient.value = ''
     emailUserError.value = ''
+  }
+}
+*/
+function openUserEmailModal(user) {
+  emailUserTarget.value = user
+  emailUserRecipient.value = ''
+  emailUserError.value = ''
+  generatedResetUrl.value = ''
+  copiedResetLink.value = false
+}
+
+function closeUserEmailModal() {
+  if (!sendingUserEmail.value && !generatingResetLink.value) {
+    emailUserTarget.value = null
+    emailUserRecipient.value = ''
+    emailUserError.value = ''
+    generatedResetUrl.value = ''
+    copiedResetLink.value = false
+  }
+}
+
+// Gene - Dec, 17, 2026: Generate and copy a one-time reset URL when email is offline or sandboxed
+async function copyGeneratedResetUrl() {
+  if (!generatedResetUrl.value) return
+  try {
+    if (navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(generatedResetUrl.value)
+      copiedResetLink.value = true
+      ui.notify('Reset link copied to clipboard')
+      return
+    }
+  } catch {
+    // Fall back to keeping URL selected in the readonly input below
+  }
+  ui.notify('Copy the reset link from the box below')
+}
+
+async function createResetLinkForModal() {
+  if (!emailUserTarget.value) return
+  emailUserError.value = ''
+  copiedResetLink.value = false
+  generatingResetLink.value = true
+  try {
+    const res = await apiRequest(`/api/v1/users/${emailUserTarget.value.id}/create-reset-link`, {
+      method: 'POST',
+      body: {}
+    })
+    generatedResetUrl.value = res.reset_url || ''
+    await copyGeneratedResetUrl()
+  } catch (err) {
+    emailUserError.value = err.message || 'Failed to generate reset link'
+  } finally {
+    generatingResetLink.value = false
   }
 }
 
