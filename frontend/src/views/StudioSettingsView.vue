@@ -101,6 +101,8 @@
         </div>
 
         <!-- Gene - Dec 17, 2026: Live ON/OFF email toggle preserving stored credentials -->
+        <!-- Gene - Dec, 17, 2026: Show active 1-of-4 provider status in toggle banner -->
+        <!--
         <div class="flex items-center justify-between gap-3 rounded-xl border border-[#DCEAE2] bg-[#F6FAF8] px-3.5 py-2.5 dark:border-[#1E332B] dark:bg-[#0B1411]">
           <div>
             <p class="font-semibold text-[#10221B] dark:text-[#EDF5F0]">
@@ -108,6 +110,23 @@
             </p>
             <p class="text-[11px] text-[#4B6359] dark:text-[#98B3A7]">
               Turn off to pause all outgoing emails. Saved settings and keys are kept.
+            </p>
+          </div>
+        -->
+        <div class="flex items-center justify-between gap-3 rounded-xl border border-[#DCEAE2] bg-[#F6FAF8] px-3.5 py-2.5 dark:border-[#1E332B] dark:bg-[#0B1411]">
+          <div>
+            <p class="font-semibold text-[#10221B] dark:text-[#EDF5F0]">
+              <template v-if="!settings.email_enabled">Email Sending Disabled (All 4 Off)</template>
+              <template v-else-if="settings.email_ready">Email Sending Enabled - Active: {{ savedProviderLabel }}</template>
+              <template v-else>Email Sending Enabled - {{ savedProviderLabel }} (needs setup)</template>
+            </p>
+            <p class="text-[11px] text-[#4B6359] dark:text-[#98B3A7]">
+              <template v-if="settings.email_enabled">
+                Only {{ savedProviderLabel }} is used for outgoing emails. The other 3 are off, and their saved keys stay intact.
+              </template>
+              <template v-else>
+                All outgoing emails are paused. Saved settings and keys are kept.
+              </template>
             </p>
           </div>
           <button
@@ -128,6 +147,8 @@
 
         <!-- Gene - Dec 17, 2026: Provider preset switcher (Mandrill, MailChannels, Custom SMTP) -->
         <!-- Gene - Dec, 17, 2026: Add Resend REST API as first email provider option -->
+        <!-- Gene - Dec, 17, 2026: Make 1-of-4 email provider selection explicit with Active / Off badges -->
+        <!--
         <div>
           <label class="block font-semibold mb-1.5">Email Provider</label>
           <div class="grid grid-cols-2 sm:grid-cols-4 gap-2">
@@ -150,6 +171,56 @@
             >
               {{ opt.label }}
             </button>
+          </div>
+        </div>
+        -->
+        <div>
+          <div class="mb-1.5 flex flex-wrap items-center justify-between gap-2">
+            <label class="block font-semibold">Active Email Provider (1 of 4)</label>
+            <span class="text-[11px] text-[#4B6359] dark:text-[#98B3A7]">
+              Only 1 provider can be enabled at a time. The other 3 stay off.
+            </span>
+          </div>
+          <div role="radiogroup" aria-label="Active Email Provider" class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+            <button
+              v-for="opt in EMAIL_PROVIDERS"
+              :key="opt.id"
+              type="button"
+              role="radio"
+              :aria-checked="savedEmailProvider === opt.id"
+              @click="selectEmailProvider(opt.id)"
+              class="flex items-center justify-between gap-2 rounded-xl border px-3 py-2.5 text-left transition-all"
+              :class="providerCardClass(opt.id)"
+            >
+              <div class="flex items-center gap-2.5 min-w-0">
+                <span
+                  class="flex h-4 w-4 shrink-0 items-center justify-center rounded-full border-2"
+                  :class="providerDotClass(opt.id)"
+                >
+                  <span
+                    v-if="savedEmailProvider === opt.id || settings.email_provider === opt.id"
+                    class="h-1.5 w-1.5 rounded-full"
+                    :class="savedEmailProvider === opt.id ? 'bg-white' : 'bg-[#0A8F5C]'"
+                  />
+                </span>
+                <div class="min-w-0">
+                  <div class="truncate font-bold text-[#10221B] dark:text-[#EDF5F0]">{{ opt.label }}</div>
+                  <div class="truncate text-[10px] text-[#4B6359] dark:text-[#98B3A7]">{{ opt.subtitle }}</div>
+                </div>
+              </div>
+              <span
+                class="shrink-0 rounded-full px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide"
+                :class="providerCardBadge(opt.id).cls"
+              >
+                {{ providerCardBadge(opt.id).label }}
+              </span>
+            </button>
+          </div>
+          <div
+            v-if="hasUnsavedProvider"
+            class="mt-2 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-[11px] text-amber-900 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-200"
+          >
+            Currently saved: <strong>{{ savedProviderLabel }}</strong>. Click <strong>Save &amp; Activate {{ selectedProviderLabel }}</strong> below to switch (the other 3 stay off).
           </div>
         </div>
 
@@ -344,6 +415,8 @@
           </p>
         </div>
 
+        <!-- Gene - Dec, 17, 2026: Dynamic save button and test-send guard aligned with saved active provider -->
+        <!--
         <button type="submit" :disabled="savingSmtp" class="myflo-btn-primary">
           {{ savingSmtp ? 'Saving...' : 'Save Email Settings' }}
         </button>
@@ -367,6 +440,45 @@
               {{ sendingTest ? 'Sending...' : 'Send Test' }}
             </button>
           </div>
+        </div>
+        -->
+        <button type="submit" :disabled="savingSmtp" class="myflo-btn-primary">
+          {{ savingSmtp ? 'Saving...' : (hasUnsavedProvider ? `Save & Activate ${selectedProviderLabel}` : 'Save Email Settings') }}
+        </button>
+
+        <div class="border-t border-[#E2EDE7] pt-3 space-y-2 dark:border-[#1E332B]">
+          <label class="block font-semibold">Send Test Email</label>
+          <div class="flex flex-wrap gap-2">
+            <input
+              v-model="testEmailTo"
+              type="email"
+              placeholder="you@example.com"
+              class="flex-1 min-w-[180px] rounded-lg border border-[#DCEAE2] bg-[#F6FAF8] px-3 py-2 dark:border-[#1E332B] dark:bg-[#0B1411]"
+            />
+            <button
+              type="button"
+              :disabled="sendingTest || !settings.email_ready || hasUnsavedProvider"
+              @click="sendTestEmail"
+              class="myflo-btn-secondary !text-xs"
+            >
+              <Mail class="h-3.5 w-3.5 text-[#0A8F5C]" />
+              {{ sendingTest ? 'Sending...' : 'Send Test' }}
+            </button>
+          </div>
+          <p class="text-[11px] text-[#4B6359] dark:text-[#98B3A7]">
+            <template v-if="hasUnsavedProvider">
+              Save to activate {{ selectedProviderLabel }} before sending a test email.
+            </template>
+            <template v-else-if="!settings.email_enabled">
+              Turn on Email Sending above to send a test email.
+            </template>
+            <template v-else-if="settings.email_ready">
+              Sends via {{ savedProviderLabel }} (the only active provider).
+            </template>
+            <template v-else>
+              Finish configuring {{ savedProviderLabel }} and save before testing.
+            </template>
+          </p>
         </div>
       </form>
       </div>
@@ -669,6 +781,14 @@ const settings = reactive({
   mandrill_track_clicks: false
 })
 const settingsLoaded = ref(false)
+// Gene - Dec, 17, 2026: Track saved provider separately so unsaved tab clicks stay distinct from active state
+const savedEmailProvider = ref('smtp')
+const EMAIL_PROVIDERS = [
+  { id: 'resend', label: 'Resend', subtitle: 'HTTPS API (Recommended)' },
+  { id: 'mandrill', label: 'Mandrill', subtitle: 'SMTP API key' },
+  { id: 'mailchannels', label: 'MailChannels', subtitle: 'SMTP relay' },
+  { id: 'smtp', label: 'Custom SMTP', subtitle: 'SMTP server / relay' }
+]
 const newGeminiKey = ref('')
 const newSmtpPassword = ref('')
 const newResendApiKey = ref('')
@@ -691,28 +811,113 @@ const sendingUserEmail = ref(false)
 const isResend = computed(() => settings.email_provider === 'resend')
 const isMandrill = computed(() => settings.email_provider === 'mandrill')
 
+function providerLabelFor(id) {
+  return EMAIL_PROVIDERS.find((p) => p.id === id)?.label || 'SMTP'
+}
+
+const savedProviderLabel = computed(() => providerLabelFor(savedEmailProvider.value))
+const selectedProviderLabel = computed(() => providerLabelFor(settings.email_provider))
+const hasUnsavedProvider = computed(
+  () => settingsLoaded.value && settings.email_provider !== savedEmailProvider.value
+)
+
+// Gene - Dec, 17, 2026: Reflect saved provider in top status badge instead of unsaved tab clicks
+// const emailStatusBadge = computed(() => {
+//   if (!settings.email_enabled) {
+//     return {
+//       label: 'Disabled',
+//       cls: 'bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300'
+//     }
+//   }
+//   if (settings.email_ready) {
+//     // const names = { mandrill: 'Mandrill', mailchannels: 'MailChannels', smtp: 'SMTP' }
+//     // Gene - Dec, 17, 2026: Include Resend in status badge label map
+//     const names = { resend: 'Resend', mandrill: 'Mandrill', mailchannels: 'MailChannels', smtp: 'SMTP' }
+//     const providerLabel = names[settings.email_provider] || 'SMTP'
+//     return {
+//       label: `Enabled · ${providerLabel}`,
+//       cls: 'bg-[#ECF7F1] text-[#0A8F5C] dark:bg-[#173026] dark:text-[#72CA9B]'
+//     }
+//   }
+//   return {
+//     label: 'Not Configured',
+//     cls: 'bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300'
+//   }
+// })
 const emailStatusBadge = computed(() => {
   if (!settings.email_enabled) {
     return {
-      label: 'Disabled',
+      label: 'All Off',
       cls: 'bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300'
     }
   }
   if (settings.email_ready) {
-    // const names = { mandrill: 'Mandrill', mailchannels: 'MailChannels', smtp: 'SMTP' }
-    // Gene - Dec, 17, 2026: Include Resend in status badge label map
-    const names = { resend: 'Resend', mandrill: 'Mandrill', mailchannels: 'MailChannels', smtp: 'SMTP' }
-    const providerLabel = names[settings.email_provider] || 'SMTP'
     return {
-      label: `Enabled · ${providerLabel}`,
+      label: `Active: ${savedProviderLabel.value}`,
       cls: 'bg-[#ECF7F1] text-[#0A8F5C] dark:bg-[#173026] dark:text-[#72CA9B]'
     }
   }
   return {
-    label: 'Not Configured',
+    label: `${savedProviderLabel.value} - Not Configured`,
     cls: 'bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300'
   }
 })
+
+function providerCardBadge(id) {
+  if (savedEmailProvider.value === id) {
+    if (!settings.email_enabled) {
+      return {
+        label: 'Paused',
+        cls: 'bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300'
+      }
+    }
+    if (settings.email_ready) {
+      return {
+        label: 'Active',
+        cls: 'bg-[#0A8F5C] text-white'
+      }
+    }
+    return {
+      label: 'Needs Setup',
+      cls: 'bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300'
+    }
+  }
+  if (settings.email_provider === id) {
+    return {
+      label: 'Editing',
+      cls: 'bg-sky-100 text-sky-800 dark:bg-sky-950/60 dark:text-sky-300'
+    }
+  }
+  return {
+    label: 'Off',
+    cls: 'bg-slate-100 text-slate-500 dark:bg-slate-800 dark:text-slate-400'
+  }
+}
+
+function providerCardClass(id) {
+  if (savedEmailProvider.value === id) {
+    if (settings.email_enabled && settings.email_ready) {
+      return 'border-2 border-[#0A8F5C] bg-[#ECF7F1] dark:border-[#0A8F5C] dark:bg-[#173026]'
+    }
+    return 'border-2 border-amber-400 bg-amber-50/60 dark:border-amber-700 dark:bg-amber-950/20'
+  }
+  if (settings.email_provider === id) {
+    return 'border-2 border-dashed border-[#0A8F5C] bg-[#F6FAF8] dark:border-[#52B667] dark:bg-[#0B1411]'
+  }
+  return 'border-[#DCEAE2] bg-[#F6FAF8]/60 opacity-70 hover:opacity-100 hover:border-[#A9DFC3] dark:border-[#1E332B] dark:bg-[#0B1411]'
+}
+
+function providerDotClass(id) {
+  if (savedEmailProvider.value === id) {
+    return settings.email_enabled && settings.email_ready
+      ? 'border-[#0A8F5C] bg-[#0A8F5C]'
+      : 'border-amber-500 bg-amber-500'
+  }
+  if (settings.email_provider === id) {
+    return 'border-[#0A8F5C] bg-transparent'
+  }
+  return 'border-slate-300 bg-transparent dark:border-slate-600'
+}
 
 const emailEnabled = computed(() => {
   if (canManageSettings.value && settingsLoaded.value) return Boolean(settings.email_enabled)
@@ -736,6 +941,7 @@ async function load() {
     tasks.push(
       apiRequest('/api/v1/settings').then((sRes) => {
         Object.assign(settings, sRes)
+        if (sRes.email_provider) savedEmailProvider.value = sRes.email_provider
         settingsLoaded.value = true
         if (!testEmailTo.value) {
           const userEmail = auth.user?.email || ''
@@ -818,9 +1024,15 @@ async function toggleEmailEnabled() {
     settings.email_enabled = updated.email_enabled
     settings.smtp_configured = updated.smtp_configured
     settings.email_ready = updated.email_ready
+    if (updated.email_provider) savedEmailProvider.value = updated.email_provider
     settingsLoaded.value = true
     await runtime.loadRuntime()
-    ui.notify(updated.email_enabled ? 'Email sending enabled' : 'Email sending disabled (saved settings kept)')
+    // ui.notify(updated.email_enabled ? 'Email sending enabled' : 'Email sending disabled (saved settings kept)')
+    ui.notify(
+      updated.email_enabled
+        ? `Email sending enabled (${savedProviderLabel.value} is active)`
+        : 'Email sending disabled (all 4 providers are off)'
+    )
   } catch (err) {
     ui.notify(err.message || 'Failed to update email status', 'error')
   } finally {
@@ -840,6 +1052,7 @@ async function clearSmtpPassword() {
     settings.smtp_password_masked = updated.smtp_password_masked
     settings.smtp_configured = updated.smtp_configured
     settings.email_ready = updated.email_ready
+    if (updated.email_provider) savedEmailProvider.value = updated.email_provider
     newSmtpPassword.value = ''
     await runtime.loadRuntime()
     ui.notify('Saved key / password cleared')
@@ -862,6 +1075,7 @@ async function clearResendKey() {
     settings.resend_api_key_masked = updated.resend_api_key_masked
     settings.smtp_configured = updated.smtp_configured
     settings.email_ready = updated.email_ready
+    if (updated.email_provider) savedEmailProvider.value = updated.email_provider
     newResendApiKey.value = ''
     await runtime.loadRuntime()
     ui.notify('Saved Resend API key cleared')
@@ -922,13 +1136,24 @@ async function saveEmailSettings() {
         body.smtp_password = newSmtpPassword.value.trim()
       }
     }
+    const switched = settings.email_provider !== savedEmailProvider.value
     const updated = await apiRequest('/api/v1/settings', { method: 'PATCH', body })
     Object.assign(settings, updated)
+    if (updated.email_provider) savedEmailProvider.value = updated.email_provider
     settingsLoaded.value = true
     newSmtpPassword.value = ''
     newResendApiKey.value = ''
     await runtime.loadRuntime()
-    ui.notify('Email settings saved')
+    // ui.notify('Email settings saved')
+    if (switched) {
+      ui.notify(
+        updated.email_enabled
+          ? `Active email provider switched to ${savedProviderLabel.value} (other 3 are off)`
+          : `Saved active provider as ${savedProviderLabel.value} (email sending is paused)`
+      )
+    } else {
+      ui.notify('Email settings saved')
+    }
   } catch (err) {
     ui.notify(err.message || 'Failed to save email settings', 'error')
   } finally {
