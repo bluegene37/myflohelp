@@ -20,12 +20,13 @@
     </div>
 
     <div class="grid gap-6 lg:grid-cols-2 items-start">
-      <!-- Site & Gemini AI Settings -->
-      <form
-        v-if="canManageSettings"
-        @submit.prevent="saveSettings"
-        class="rounded-2xl border border-[#E2EDE7] bg-white p-6 space-y-4 text-xs dark:border-[#1E332B] dark:bg-[#121F1A]"
-      >
+      <!-- Gene - Dec, 17, 2026: Group General/AI and SMTP settings cards in the left column -->
+      <div v-if="canManageSettings" class="space-y-6">
+        <!-- Site & Gemini AI Settings -->
+        <form
+          @submit.prevent="saveSettings"
+          class="rounded-2xl border border-[#E2EDE7] bg-white p-6 space-y-4 text-xs dark:border-[#1E332B] dark:bg-[#121F1A]"
+        >
         <h2 class="text-base font-bold">General &amp; Google Gemini AI Settings</h2>
 
         <div>
@@ -60,6 +61,143 @@
         </div>
         <button type="submit" class="myflo-btn-primary">Save Settings</button>
       </form>
+
+      <!-- Gene - Dec, 17, 2026: SMTP email configuration and test-send card -->
+      <form
+        @submit.prevent="saveEmailSettings"
+        class="rounded-2xl border border-[#E2EDE7] bg-white p-6 space-y-4 text-xs dark:border-[#1E332B] dark:bg-[#121F1A]"
+      >
+        <div class="flex items-center justify-between gap-2">
+          <div>
+            <h2 class="text-base font-bold">Email (SMTP) Settings</h2>
+            <p class="mt-0.5 text-[11px] text-[#4B6359] dark:text-[#98B3A7]">
+              Used for staff password links and sharing guides by email.
+            </p>
+          </div>
+          <span
+            class="rounded-full px-2.5 py-0.5 font-semibold"
+            :class="settings.smtp_configured ? 'bg-[#ECF7F1] text-[#0A8F5C]' : 'bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300'"
+          >
+            {{ settings.smtp_configured ? 'Configured' : 'Not Configured' }}
+          </span>
+        </div>
+
+        <div class="grid grid-cols-3 gap-3">
+          <div class="col-span-2">
+            <label class="block font-semibold mb-1">SMTP Host</label>
+            <input
+              v-model="settings.smtp_host"
+              type="text"
+              placeholder="smtp.example.com"
+              class="w-full rounded-lg border border-[#DCEAE2] bg-[#F6FAF8] px-3 py-2 font-mono dark:border-[#1E332B] dark:bg-[#0B1411]"
+            />
+          </div>
+          <div>
+            <label class="block font-semibold mb-1">SMTP Port</label>
+            <input
+              v-model.number="settings.smtp_port"
+              type="number"
+              min="1"
+              max="65535"
+              class="w-full rounded-lg border border-[#DCEAE2] bg-[#F6FAF8] px-3 py-2 font-mono dark:border-[#1E332B] dark:bg-[#0B1411]"
+            />
+          </div>
+        </div>
+
+        <div class="flex flex-wrap items-center gap-5">
+          <label class="inline-flex items-center gap-2 font-semibold cursor-pointer">
+            <input v-model="settings.smtp_use_tls" type="checkbox" @change="onToggleTls" class="rounded border-[#DCEAE2] text-[#0A8F5C]" />
+            Use STARTTLS
+          </label>
+          <label class="inline-flex items-center gap-2 font-semibold cursor-pointer">
+            <input v-model="settings.smtp_use_ssl" type="checkbox" @change="onToggleSsl" class="rounded border-[#DCEAE2] text-[#0A8F5C]" />
+            Use SSL/TLS
+          </label>
+        </div>
+
+        <div class="grid grid-cols-2 gap-3">
+          <div>
+            <label class="block font-semibold mb-1">SMTP Username</label>
+            <input
+              v-model="settings.smtp_username"
+              type="text"
+              autocomplete="off"
+              placeholder="mailer@example.com"
+              class="w-full rounded-lg border border-[#DCEAE2] bg-[#F6FAF8] px-3 py-2 font-mono dark:border-[#1E332B] dark:bg-[#0B1411]"
+            />
+          </div>
+          <div>
+            <label class="block font-semibold mb-1">New SMTP Password</label>
+            <input
+              v-model="newSmtpPassword"
+              type="password"
+              autocomplete="new-password"
+              :placeholder="settings.smtp_password_set ? 'Leave blank to keep current' : 'Enter SMTP password'"
+              class="w-full rounded-lg border border-[#DCEAE2] bg-[#F6FAF8] px-3 py-2 font-mono dark:border-[#1E332B] dark:bg-[#0B1411]"
+            />
+          </div>
+        </div>
+
+        <div class="grid grid-cols-2 gap-3">
+          <div>
+            <label class="block font-semibold mb-1">From Email</label>
+            <input
+              v-model="settings.smtp_from_email"
+              type="email"
+              placeholder="noreply@example.com"
+              class="w-full rounded-lg border border-[#DCEAE2] bg-[#F6FAF8] px-3 py-2 dark:border-[#1E332B] dark:bg-[#0B1411]"
+            />
+          </div>
+          <div>
+            <label class="block font-semibold mb-1">From Name</label>
+            <input
+              v-model="settings.smtp_from_name"
+              type="text"
+              placeholder="myFLO Help Center"
+              class="w-full rounded-lg border border-[#DCEAE2] bg-[#F6FAF8] px-3 py-2 dark:border-[#1E332B] dark:bg-[#0B1411]"
+            />
+          </div>
+        </div>
+
+        <div>
+          <label class="block font-semibold mb-1">Public Site URL (optional)</label>
+          <input
+            v-model="settings.public_base_url"
+            type="url"
+            placeholder="https://help.myflo.com.au"
+            class="w-full rounded-lg border border-[#DCEAE2] bg-[#F6FAF8] px-3 py-2 font-mono dark:border-[#1E332B] dark:bg-[#0B1411]"
+          />
+          <p class="mt-1 text-[11px] text-[#4B6359] dark:text-[#98B3A7]">
+            Base URL used inside email links. Leave blank to use the active browser host.
+          </p>
+        </div>
+
+        <button type="submit" :disabled="savingSmtp" class="myflo-btn-primary">
+          {{ savingSmtp ? 'Saving...' : 'Save Email Settings' }}
+        </button>
+
+        <div class="border-t border-[#E2EDE7] pt-3 space-y-2 dark:border-[#1E332B]">
+          <label class="block font-semibold">Send Test Email</label>
+          <div class="flex flex-wrap gap-2">
+            <input
+              v-model="testEmailTo"
+              type="email"
+              placeholder="you@example.com"
+              class="flex-1 min-w-[180px] rounded-lg border border-[#DCEAE2] bg-[#F6FAF8] px-3 py-2 dark:border-[#1E332B] dark:bg-[#0B1411]"
+            />
+            <button
+              type="button"
+              :disabled="sendingTest || !settings.smtp_configured"
+              @click="sendTestEmail"
+              class="myflo-btn-secondary !text-xs"
+            >
+              <Mail class="h-3.5 w-3.5 text-[#0A8F5C]" />
+              {{ sendingTest ? 'Sending...' : 'Send Test' }}
+            </button>
+          </div>
+        </div>
+      </form>
+      </div>
 
       <!-- One-Click Portable Backup & Users -->
       <div class="space-y-6" :class="{ 'lg:col-span-2': !canManageSettings }">
@@ -157,6 +295,18 @@
                   >
                     Reset PW
                   </button>
+                  <!-- Gene - Dec, 17, 2026: Send one-time password change and sign-in screen link by email -->
+                  <button
+                    v-if="canManageUsers"
+                    type="button"
+                    :disabled="!u.is_active || (u.is_super_admin && !auth.isSuperAdmin)"
+                    @click="openUserEmailModal(u)"
+                    class="myflo-btn-secondary !px-2 !py-1 !text-[11px] disabled:opacity-50"
+                    title="Send password setup & login link by email"
+                  >
+                    <Mail class="h-3 w-3 text-[#0A8F5C]" />
+                    Email Link
+                  </button>
                   <button
                     v-if="canManageUsers"
                     type="button"
@@ -199,13 +349,102 @@
         </div>
       </div>
     </div>
+
+    <!-- Gene - Dec, 17, 2026: Modal to email a staff user a one-time password change and login link -->
+    <Teleport to="body">
+      <div
+        v-if="emailUserTarget"
+        class="fixed inset-0 z-[75] flex items-center justify-center bg-black/55 p-4 backdrop-blur-sm"
+        @click.self="closeUserEmailModal"
+      >
+        <form
+          @submit.prevent="submitUserEmailLink"
+          class="w-full max-w-md rounded-2xl border border-[#DCEAE2] bg-white p-6 space-y-4 shadow-2xl text-xs dark:border-[#1E332B] dark:bg-[#121F1A]"
+        >
+          <div class="flex items-start justify-between gap-2">
+            <div>
+              <h3 class="flex items-center gap-2 text-base font-bold text-[#10221B] dark:text-[#EDF5F0]">
+                <Mail class="h-4 w-4 text-[#0A8F5C]" />
+                Send Password &amp; Sign-In Link
+              </h3>
+              <p class="mt-0.5 text-[#4B6359] dark:text-[#98B3A7]">
+                {{ emailUserTarget.full_name }} ({{ emailUserTarget.email }})
+              </p>
+            </div>
+            <button
+              type="button"
+              :disabled="sendingUserEmail"
+              @click="closeUserEmailModal"
+              class="rounded-lg p-1 text-[#4B6359] hover:bg-[#ECF7F1] dark:text-[#98B3A7]"
+              aria-label="Close"
+            >
+              <X class="h-4 w-4" />
+            </button>
+          </div>
+
+          <div
+            v-if="!emailConfigured"
+            class="rounded-xl border border-amber-300 bg-amber-50 p-3 text-xs text-amber-900 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-200"
+          >
+            Email (SMTP) is not configured yet. Configure SMTP settings first before sending links.
+          </div>
+
+          <div
+            v-if="hasEmailLogin(emailUserTarget)"
+            class="rounded-xl border border-[#DCEAE2] bg-[#F6FAF8] p-3 dark:border-[#1E332B] dark:bg-[#0B1411]"
+          >
+            <span class="font-semibold">Recipient:</span>
+            <span class="ml-1 font-mono">{{ emailUserTarget.email }}</span>
+          </div>
+
+          <div v-else>
+            <label class="block font-semibold mb-1">Recipient Email</label>
+            <input
+              v-model="emailUserRecipient"
+              type="email"
+              required
+              placeholder="staff.member@example.com"
+              class="w-full rounded-lg border border-[#DCEAE2] bg-[#F6FAF8] px-3 py-2 dark:border-[#1E332B] dark:bg-[#0B1411]"
+            />
+            <p class="mt-1 text-[11px] text-[#4B6359] dark:text-[#98B3A7]">
+              This account signs in with username <code class="font-mono">{{ emailUserTarget.email }}</code>. Enter where to deliver the link.
+            </p>
+          </div>
+
+          <p class="text-[11px] text-[#4B6359] dark:text-[#98B3A7]">
+            Sends a one-time link (valid for 24 hours) so this user can change their password and sign in.
+          </p>
+
+          <div v-if="emailUserError" class="rounded-xl bg-red-50 p-3 text-xs text-red-700 dark:bg-red-950/50 dark:text-red-300">
+            {{ emailUserError }}
+          </div>
+
+          <div class="flex justify-end gap-2 pt-1">
+            <button type="button" :disabled="sendingUserEmail" @click="closeUserEmailModal" class="myflo-btn-secondary !text-xs">
+              Cancel
+            </button>
+            <button
+              type="submit"
+              :disabled="sendingUserEmail || !emailConfigured"
+              class="myflo-btn-primary !text-xs"
+            >
+              <Mail class="h-3.5 w-3.5" />
+              {{ sendingUserEmail ? 'Sending...' : 'Send Link' }}
+            </button>
+          </div>
+        </form>
+      </div>
+    </Teleport>
   </div>
 </template>
 
 <script setup>
 // Gene - Dec 12, 2026: Admin settings and user creation logic
 // Gene - Dec, 16, 2026: Integrate access level dropdowns and Super Admin user deletion guards
-import { computed, onMounted, reactive, ref } from 'vue'
+// import { computed, onMounted, reactive, ref } from 'vue'
+// Gene - Dec, 17, 2026: Add Mail/X icons and unmount cleanup for SMTP settings and user email links
+import { Mail, X } from 'lucide-vue-next'
+import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { apiRequest } from '@/services/api'
 import { useAuthStore } from '@/stores/auth'
 import { useRuntimeStore } from '@/stores/runtime'
@@ -228,14 +467,40 @@ const settings = reactive({
   support_phone: '',
   gemini_model: 'gemini-2.5-flash',
   gemini_configured: false,
-  gemini_key_masked: ''
+  gemini_key_masked: '',
+  // Gene - Dec, 17, 2026: Track SMTP and public site URL fields in Settings
+  public_base_url: '',
+  smtp_host: '',
+  smtp_port: 587,
+  smtp_username: '',
+  smtp_use_tls: true,
+  smtp_use_ssl: false,
+  smtp_from_email: '',
+  smtp_from_name: '',
+  smtp_password_set: false,
+  smtp_configured: false
 })
+const settingsLoaded = ref(false)
 const newGeminiKey = ref('')
+const newSmtpPassword = ref('')
+const savingSmtp = ref(false)
+const testEmailTo = ref('')
+const sendingTest = ref(false)
 const users = ref([])
 const levels = ref([])
 const newUser = reactive({ full_name: '', email: '', password: '', role: 'editor', access_level_id: null })
 const resettingUserId = ref(null)
 const resetPasswordValue = ref('')
+const emailUserTarget = ref(null)
+const emailUserRecipient = ref('')
+const emailUserError = ref('')
+const sendingUserEmail = ref(false)
+
+const emailConfigured = computed(() => {
+  if (canManageSettings.value && settingsLoaded.value) return Boolean(settings.smtp_configured)
+  if (runtime.loaded) return Boolean(runtime.capabilities.email_configured)
+  return true
+})
 
 const assignableLevels = computed(() =>
   levels.value.filter((lvl) => auth.isSuperAdmin || !lvl.is_super_admin)
@@ -244,7 +509,16 @@ const assignableLevels = computed(() =>
 async function load() {
   const tasks = []
   if (canManageSettings.value) {
-    tasks.push(apiRequest('/api/v1/settings').then((sRes) => Object.assign(settings, sRes)))
+    tasks.push(
+      apiRequest('/api/v1/settings').then((sRes) => {
+        Object.assign(settings, sRes)
+        settingsLoaded.value = true
+        if (!testEmailTo.value) {
+          const userEmail = auth.user?.email || ''
+          testEmailTo.value = userEmail.includes('@') ? userEmail : (sRes.support_email || '')
+        }
+      })
+    )
   }
   if (canViewUsers.value) {
     tasks.push(apiRequest('/api/v1/users').then((uRes) => { users.value = uRes.items || [] }))
@@ -271,11 +545,73 @@ async function saveSettings() {
   if (newGeminiKey.value.trim()) {
     body.gemini_api_key = newGeminiKey.value.trim()
   }
-  const updated = await apiRequest('/api/v1/settings', { method: 'PATCH', body })
-  Object.assign(settings, updated)
-  newGeminiKey.value = ''
-  searchStore.loadSearchIndex(true)
-  ui.notify('Settings saved')
+  // Gene - Dec, 17, 2026: Catch API validation or network errors on settings save
+  try {
+    const updated = await apiRequest('/api/v1/settings', { method: 'PATCH', body })
+    Object.assign(settings, updated)
+    newGeminiKey.value = ''
+    searchStore.loadSearchIndex(true)
+    ui.notify('Settings saved')
+  } catch (err) {
+    ui.notify(err.message || 'Failed to save settings', 'error')
+  }
+}
+
+function onToggleTls() {
+  if (settings.smtp_use_tls) settings.smtp_use_ssl = false
+}
+
+function onToggleSsl() {
+  if (settings.smtp_use_ssl) settings.smtp_use_tls = false
+}
+
+async function saveEmailSettings() {
+  savingSmtp.value = true
+  try {
+    const body = {
+      public_base_url: settings.public_base_url,
+      smtp_host: settings.smtp_host,
+      smtp_port: Number(settings.smtp_port) || 587,
+      smtp_username: settings.smtp_username,
+      smtp_use_tls: Boolean(settings.smtp_use_tls),
+      smtp_use_ssl: Boolean(settings.smtp_use_ssl),
+      smtp_from_email: settings.smtp_from_email,
+      smtp_from_name: settings.smtp_from_name
+    }
+    if (newSmtpPassword.value.trim()) {
+      body.smtp_password = newSmtpPassword.value.trim()
+    }
+    const updated = await apiRequest('/api/v1/settings', { method: 'PATCH', body })
+    Object.assign(settings, updated)
+    settingsLoaded.value = true
+    newSmtpPassword.value = ''
+    await runtime.loadRuntime()
+    ui.notify('Email settings saved')
+  } catch (err) {
+    ui.notify(err.message || 'Failed to save email settings', 'error')
+  } finally {
+    savingSmtp.value = false
+  }
+}
+
+async function sendTestEmail() {
+  if (!testEmailTo.value.trim()) {
+    ui.notify('Enter a recipient email address first', 'error')
+    return
+  }
+  sendingTest.value = true
+  try {
+    const res = await apiRequest('/api/v1/settings/test-email', {
+      method: 'POST',
+      body: { to_email: testEmailTo.value.trim() },
+      timeoutMs: 30000
+    })
+    ui.notify(`Test email sent to ${res.sent_to}`)
+  } catch (err) {
+    ui.notify(err.message || 'Failed to send test email', 'error')
+  } finally {
+    sendingTest.value = false
+  }
 }
 
 async function createUser() {
@@ -357,5 +693,57 @@ async function removeUser(user) {
   }
 }
 
-onMounted(load)
+function hasEmailLogin(user) {
+  return Boolean(user && typeof user.email === 'string' && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(user.email.trim()))
+}
+
+function openUserEmailModal(user) {
+  emailUserTarget.value = user
+  emailUserRecipient.value = ''
+  emailUserError.value = ''
+}
+
+function closeUserEmailModal() {
+  if (!sendingUserEmail.value) {
+    emailUserTarget.value = null
+    emailUserRecipient.value = ''
+    emailUserError.value = ''
+  }
+}
+
+async function submitUserEmailLink() {
+  if (!emailUserTarget.value) return
+  emailUserError.value = ''
+  sendingUserEmail.value = true
+  try {
+    const body = hasEmailLogin(emailUserTarget.value)
+      ? {}
+      : { recipient_email: emailUserRecipient.value.trim() }
+    const res = await apiRequest(`/api/v1/users/${emailUserTarget.value.id}/send-reset-email`, {
+      method: 'POST',
+      body,
+      timeoutMs: 30000
+    })
+    ui.notify(`Password & login link sent to ${res.sent_to}`)
+    emailUserTarget.value = null
+    emailUserRecipient.value = ''
+  } catch (err) {
+    emailUserError.value = err.message || 'Failed to send email link'
+  } finally {
+    sendingUserEmail.value = false
+  }
+}
+
+function handleEscape(e) {
+  if (e.key === 'Escape') closeUserEmailModal()
+}
+
+// onMounted(load)
+onMounted(() => {
+  load()
+  window.addEventListener('keydown', handleEscape)
+})
+onBeforeUnmount(() => {
+  window.removeEventListener('keydown', handleEscape)
+})
 </script>

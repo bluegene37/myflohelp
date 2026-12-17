@@ -9,6 +9,8 @@ import SearchView from '@/views/SearchView.vue'
 import ContextRedirectView from '@/views/ContextRedirectView.vue'
 import EmbedView from '@/views/EmbedView.vue'
 import LoginView from '@/views/LoginView.vue'
+// Gene - Dec, 17, 2026: Lazy-load password reset screen for email links
+const ResetPasswordView = () => import('@/views/ResetPasswordView.vue')
 // Gene - Dec 14, 2026: Lazy-load Staff Studio layout and views so TipTap/editor code stays out of public bundles
 const StudioLayout = () => import('@/components/layout/StudioLayout.vue')
 const StudioDashboardView = () => import('@/views/StudioDashboardView.vue')
@@ -33,6 +35,7 @@ const routes = [
   { path: '/embed', name: 'embed', component: EmbedView, meta: { chromeless: true } },
   { path: '/embed/articles/:slug', name: 'embed-article', component: EmbedView, meta: { chromeless: true } },
   { path: '/login', name: 'login', component: LoginView },
+  { path: '/reset-password', name: 'reset-password', component: ResetPasswordView },
   {
     path: '/studio',
     component: StudioLayout,

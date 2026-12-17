@@ -67,7 +67,9 @@ export const useRuntimeStore = defineStore('runtime', () => {
     pdf_export: !initialIsVercel,
     folder_scan: !initialIsVercel,
     docx_export: true,
-    ai_configured: false
+    // Gene - Dec, 17, 2026: Track whether SMTP email sending is configured
+    ai_configured: false,
+    email_configured: false
   })
   // Gene - Dec, 16, 2026: Track live release info and auth setup status from /api/v1/runtime
   const release = ref({

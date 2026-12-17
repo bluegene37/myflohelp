@@ -19,6 +19,13 @@
         <code class="font-mono">MYFLO_DEFAULT_ADMIN_PASSWORD</code> in <code class="font-mono">.env</code> and restart the server.
       </div>
 
+      <div
+        v-if="resetSuccess"
+        class="mb-4 rounded-xl border border-[#A9DFC3] bg-[#ECF7F1] p-3 text-xs text-[#055C3A] dark:border-[#1E332B] dark:bg-[#173026] dark:text-[#72CA9B]"
+      >
+        Password updated. Sign in with your new password.
+      </div>
+
       <form @submit.prevent="submit" class="space-y-4">
         <div>
           <label class="block text-xs font-semibold mb-1">Username or Email</label>
@@ -91,7 +98,10 @@ const auth = useAuthStore()
 const runtime = useRuntimeStore()
 const search = useSearchStore()
 
-const email = ref('')
+// const email = ref('')
+// Gene - Dec, 17, 2026: Pre-fill email and show banner after password reset redirect
+const email = ref(String(route.query.email || ''))
+const resetSuccess = ref(route.query.reset === '1')
 const password = ref('')
 const showPassword = ref(false)
 const loading = ref(false)
@@ -103,6 +113,7 @@ async function submit() {
   loading.value = true
   slowNote.value = false
   errorMsg.value = ''
+  resetSuccess.value = false
   slowTimer = setTimeout(() => {
     slowNote.value = true
   }, 2000)

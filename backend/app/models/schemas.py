@@ -141,6 +141,40 @@ class SettingsUpdateRequest(BaseModel):
     support_phone: str | None = None
     gemini_api_key: str | None = None
     gemini_model: str | None = None
+    # Gene - Dec, 17, 2026: Add SMTP and public base URL fields to settings update schema
+    public_base_url: str | None = None
+    smtp_host: str | None = None
+    smtp_port: int | None = None
+    smtp_username: str | None = None
+    smtp_password: str | None = None
+    smtp_use_tls: bool | None = None
+    smtp_use_ssl: bool | None = None
+    smtp_from_email: str | None = None
+    smtp_from_name: str | None = None
+
+
+# Gene - Dec, 17, 2026: Schemas for user password reset emails, document sharing, and test emails
+class SendUserResetEmailRequest(BaseModel):
+    recipient_email: str | None = None
+
+
+class PasswordResetVerifyRequest(BaseModel):
+    token: str = ""
+
+
+class PasswordResetConfirmRequest(BaseModel):
+    token: str = ""
+    password: str = ""
+
+
+class EmailArticleRequest(BaseModel):
+    recipients: str = ""
+    subject: str | None = None
+    message: str | None = None
+
+
+class TestEmailRequest(BaseModel):
+    to_email: str = ""
 
 
 # Gene - Dec, 16, 2026: Schemas for article/snippet templates, media metadata, and article bulk actions

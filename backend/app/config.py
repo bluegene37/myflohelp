@@ -68,6 +68,17 @@ class Settings(BaseSettings):
     myflo_seed_demo_data: str = ""
     # Gene - Dec 15, 2026: Optional restricted folder root for production server scans
     myflo_import_scan_root: str = ""
+    # Gene - Dec, 17, 2026: Optional SMTP and public base URL defaults for outgoing emails
+    myflo_public_base_url: str = ""
+    myflo_smtp_host: str = ""
+    myflo_smtp_port: int = 587
+    myflo_smtp_username: str = ""
+    myflo_smtp_password: str = ""
+    myflo_smtp_use_tls: bool = True
+    myflo_smtp_use_ssl: bool = False
+    myflo_smtp_from_email: str = ""
+    myflo_smtp_from_name: str = ""
+    myflo_reset_token_expire_hours: int = 24
 
     _jwt_secret_is_ephemeral: bool = PrivateAttr(default=False)
 

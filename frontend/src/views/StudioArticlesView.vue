@@ -107,6 +107,8 @@
               <td class="p-3 text-[#4B6359]">{{ (art.updated_at || '').slice(0, 10) }}</td>
               <td class="p-3 text-right space-x-2 whitespace-nowrap">
                 <RouterLink :to="`/docs/${art.slug}`" target="_blank" class="text-[#4B6359] hover:text-[#0A8F5C]">View</RouterLink>
+                <!-- Gene - Dec, 17, 2026: Open document email popup from Studio article list -->
+                <button type="button" @click="emailArticle = art" class="text-[#4B6359] hover:text-[#0A8F5C]">Email</button>
                 <RouterLink v-if="canCreateEdit" :to="`/studio/editor/${art.id}`" class="font-semibold text-[#0A8F5C] hover:underline">Edit</RouterLink>
                 <button v-if="canCreateEdit" type="button" @click="duplicateArticle(art)" class="text-[#4B6359] hover:text-[#0A8F5C]">Copy</button>
                 <button v-if="canDelete" type="button" @click="removeArticle(art)" class="text-red-600 hover:underline">Delete</button>
@@ -122,6 +124,12 @@
       @close="showTemplatePicker = false"
       @select="startFromTemplate"
     />
+
+    <EmailDocumentModal
+      v-if="emailArticle"
+      :article="emailArticle"
+      @close="emailArticle = null"
+    />
   </div>
 </template>
 
@@ -130,6 +138,8 @@
 // Gene - Dec, 16, 2026: Added search, bulk actions, duplicate, and template picker modal
 import { computed, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
+// Gene - Dec, 17, 2026: Import document email modal for sharing links from All Articles
+import EmailDocumentModal from '@/components/shared/EmailDocumentModal.vue'
 import TemplatePickerModal from '@/components/studio/TemplatePickerModal.vue'
 import { apiRequest } from '@/services/api'
 import { useAuthStore } from '@/stores/auth'
@@ -152,6 +162,7 @@ const statusFilter = ref('all')
 const audienceFilter = ref('')
 const categoryFilter = ref('')
 const showTemplatePicker = ref(false)
+const emailArticle = ref(null)
 let searchTimer = null
 
 // Gene - Dec, 16, 2026: Check user permissions before showing create, publish, or delete controls

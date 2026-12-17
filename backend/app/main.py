@@ -13,7 +13,10 @@ from .init_db import initialize_database
 # Gene - Dec, 16, 2026: Mount templates and media routers and log ephemeral JWT warning
 # Gene - Dec, 16, 2026: Mount access_levels router for RBAC menus and permissions
 # from .routers import ai, articles, auth, categories, context, exports, feedback_settings, imports, media, search, templates
-from .routers import access_levels, ai, articles, auth, categories, context, exports, feedback_settings, imports, media, search, templates
+# from .routers import access_levels, ai, articles, auth, categories, context, exports, feedback_settings, imports, media, search, templates
+# Gene - Dec, 17, 2026: Mount email router and expose email_configured capability
+from .routers import access_levels, ai, articles, auth, categories, context, email, exports, feedback_settings, imports, media, search, templates
+from .services.email_service import is_email_configured
 from .services.exporter_pdf import find_browser_executable
 from .services.gemini_service import is_ai_configured
 
@@ -127,6 +130,8 @@ app.include_router(feedback_settings.router)
 app.include_router(templates.router)
 app.include_router(media.router)
 app.include_router(access_levels.router)
+# Gene - Dec, 17, 2026: Register outgoing email and password reset routes
+app.include_router(email.router)
 
 
 @app.get("/api/health")
@@ -178,6 +183,7 @@ def runtime_info(conn=Depends(get_db)):
             "folder_scan": current.folder_scan_enabled,
             "docx_export": True,
             "ai_configured": is_ai_configured(conn),
+            "email_configured": is_email_configured(conn),
         },
     }
 

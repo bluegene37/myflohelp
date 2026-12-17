@@ -5,6 +5,7 @@ import io
 import os
 import sqlite3
 import tempfile
+from urllib.parse import urlsplit
 import zipfile
 # from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
@@ -21,6 +22,8 @@ from ..config import get_settings
 from ..database import get_db, utc_now_iso
 from ..models.schemas import FeedbackCreateRequest, SettingsUpdateRequest
 from ..rate_limit import feedback_limiter
+# Gene - Dec, 17, 2026: Read and validate SMTP config alongside general settings
+from ..services.email_service import get_smtp_config, is_valid_email
 from ..services.gemini_service import get_gemini_config
 
 router = APIRouter(prefix="/api/v1", tags=["feedback-settings"])
@@ -272,6 +275,8 @@ def get_app_settings(user=Depends(require_permission("settings.manage")), conn=D
     kv = {r["key"]: r["value"] for r in rows}
     api_key, model = get_gemini_config(conn)
     masked_key = f"...{api_key[-4:]}" if len(api_key) >= 4 else ("set" if api_key else "")
+    # Gene - Dec, 17, 2026: Expose non-secret SMTP settings and status flags
+    smtp = get_smtp_config(conn)
     return {
         "site_name": kv.get("site_name", "myFLO Help Center"),
         "support_email": kv.get("support_email", "support@myflo.com.au"),
@@ -279,6 +284,16 @@ def get_app_settings(user=Depends(require_permission("settings.manage")), conn=D
         "gemini_model": model,
         "gemini_configured": bool(api_key),
         "gemini_key_masked": masked_key,
+        "public_base_url": smtp["public_base_url"],
+        "smtp_host": smtp["host"],
+        "smtp_port": smtp["port"],
+        "smtp_username": smtp["username"],
+        "smtp_use_tls": smtp["use_tls"],
+        "smtp_use_ssl": smtp["use_ssl"],
+        "smtp_from_email": smtp["from_email"],
+        "smtp_from_name": smtp["from_name"],
+        "smtp_password_set": smtp["password_set"],
+        "smtp_configured": smtp["configured"],
     }
 
 
@@ -294,6 +309,38 @@ def update_app_settings(body: SettingsUpdateRequest, user=Depends(require_permis
     }
     if body.gemini_api_key is not None:
         updates["gemini_api_key"] = body.gemini_api_key.strip()
+
+    # Gene - Dec, 17, 2026: Validate and store SMTP and public site URL settings
+    if body.public_base_url is not None:
+        raw_url = body.public_base_url.strip().rstrip("/")
+        if raw_url:
+            if any(ch.isspace() for ch in raw_url):
+                raise HTTPException(status_code=400, detail="Public Site URL cannot contain spaces.")
+            parsed = urlsplit(raw_url)
+            if parsed.scheme not in ("http", "https") or not parsed.netloc:
+                raise HTTPException(status_code=400, detail="Public Site URL must start with http:// or https://.")
+        updates["public_base_url"] = raw_url
+    if body.smtp_host is not None:
+        updates["smtp_host"] = body.smtp_host.strip()
+    if body.smtp_port is not None:
+        if body.smtp_port < 1 or body.smtp_port > 65535:
+            raise HTTPException(status_code=400, detail="SMTP port must be between 1 and 65535.")
+        updates["smtp_port"] = str(body.smtp_port)
+    if body.smtp_username is not None:
+        updates["smtp_username"] = body.smtp_username.strip()
+    if body.smtp_password is not None:
+        updates["smtp_password"] = body.smtp_password.strip()
+    if body.smtp_use_tls is not None:
+        updates["smtp_use_tls"] = "true" if body.smtp_use_tls else "false"
+    if body.smtp_use_ssl is not None:
+        updates["smtp_use_ssl"] = "true" if body.smtp_use_ssl else "false"
+    if body.smtp_from_email is not None:
+        from_email = body.smtp_from_email.strip()
+        if from_email and not is_valid_email(from_email):
+            raise HTTPException(status_code=400, detail="From Email must be a valid email address.")
+        updates["smtp_from_email"] = from_email
+    if body.smtp_from_name is not None:
+        updates["smtp_from_name"] = body.smtp_from_name.strip()
 
     for k, v in updates.items():
         if v is not None:

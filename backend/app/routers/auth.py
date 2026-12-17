@@ -217,6 +217,12 @@ def update_user(
         "UPDATE users SET full_name = ?, role = ?, access_level_id = ?, is_active = ?, password_hash = ? WHERE id = ?",
         (full_name, next_role, next_level_id, is_active, pw_hash, user_id),
     )
+    # Gene - Dec, 17, 2026: Drop unused reset links when an admin resets a password or disables an account
+    if body.password or is_active == 0:
+        conn.execute(
+            "DELETE FROM password_reset_tokens WHERE user_id = ? AND used_at IS NULL",
+            (user_id,),
+        )
     return _fetch_user_detail(conn, user_id)
 
 

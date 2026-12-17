@@ -173,6 +173,17 @@
               <Printer class="h-3.5 w-3.5" />
               Print
             </button>
+            <!-- Gene - Dec, 17, 2026: Open popup to email this guide link to one or more recipients -->
+            <button
+              v-if="auth.isAuthenticated"
+              type="button"
+              @click="showEmailModal = true"
+              class="myflo-btn-secondary !px-2.5 !py-1 !text-xs"
+              title="Email guide link"
+            >
+              <Mail class="h-3.5 w-3.5 text-[#0A8F5C]" />
+              Email
+            </button>
             <RouterLink
               v-if="auth.canEdit"
               :to="`/studio/editor/${article.id}`"
@@ -246,6 +257,12 @@
       <!-- Gene - Dec, 16, 2026: Removed fixed right-rail TOC so screenshots and details have full width -->
       <!-- <RightToc :toc="article.toc || []" /> -->
     </div>
+
+    <EmailDocumentModal
+      v-if="showEmailModal && article"
+      :article="article"
+      @close="showEmailModal = false"
+    />
   </div>
 </template>
 
@@ -254,7 +271,10 @@
 // Gene - Dec, 16, 2026: Added header section jumper, sidebar collapse, and mobile guide drawer
 import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
-import { ChevronDown, Edit3, FileDown, FileText, List, Lock, Menu, PanelLeftClose, PanelLeftOpen, Printer, X } from 'lucide-vue-next'
+// import { ChevronDown, Edit3, FileDown, FileText, List, Lock, Menu, PanelLeftClose, PanelLeftOpen, Printer, X } from 'lucide-vue-next'
+// Gene - Dec, 17, 2026: Import Mail icon and document email popup modal
+import { ChevronDown, Edit3, FileDown, FileText, List, Lock, Mail, Menu, PanelLeftClose, PanelLeftOpen, Printer, X } from 'lucide-vue-next'
+import EmailDocumentModal from '@/components/shared/EmailDocumentModal.vue'
 import { apiRequest } from '@/services/api'
 import { useAuthStore } from '@/stores/auth'
 import { useRuntimeStore } from '@/stores/runtime'
@@ -274,6 +294,7 @@ const loading = ref(true)
 const errorMsg = ref('')
 const tocMenuOpen = ref(false)
 const tocMenuRef = ref(null)
+const showEmailModal = ref(false)
 
 function printPage() {
   window.print()
@@ -305,6 +326,7 @@ async function loadArticle() {
   loading.value = true
   errorMsg.value = ''
   tocMenuOpen.value = false
+  showEmailModal.value = false
   ui.mobileSidebarOpen = false
   try {
     article.value = await apiRequest(`/api/v1/articles/${encodeURIComponent(route.params.slug)}`)

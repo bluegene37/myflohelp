@@ -69,6 +69,16 @@
         >
           Word
         </a>
+        <!-- Gene - Dec, 17, 2026: Share article link via email modal from the editor toolbar -->
+        <button
+          v-if="isEdit && form.slug"
+          type="button"
+          @click="showEmailModal = true"
+          class="myflo-btn-secondary !text-xs"
+        >
+          <Mail class="h-3.5 w-3.5 text-[#0A8F5C]" />
+          Email
+        </button>
 
         <button type="button" :disabled="saving" @click="saveArticle()" class="myflo-btn-secondary !text-xs">
           {{ saving ? 'Saving...' : 'Save Changes' }}
@@ -221,6 +231,12 @@
       @select="applyTemplate"
     />
 
+    <EmailDocumentModal
+      v-if="showEmailModal && isEdit && form.slug"
+      :article="emailArticlePayload"
+      @close="showEmailModal = false"
+    />
+
     <!-- Save As Template Modal -->
     <Teleport to="body">
       <div
@@ -268,11 +284,14 @@
 // Gene - Dec, 16, 2026: Add template loading/saving, collapsible metadata inspector, Ctrl+S save, and PDF fallback
 import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { History, LayoutTemplate, PanelRightClose, PanelRightOpen, Sparkles } from 'lucide-vue-next'
+// import { History, LayoutTemplate, PanelRightClose, PanelRightOpen, Sparkles } from 'lucide-vue-next'
+// Gene - Dec, 17, 2026: Import Mail icon and document email modal for editor sharing
+import { History, LayoutTemplate, Mail, PanelRightClose, PanelRightOpen, Sparkles } from 'lucide-vue-next'
 import { apiRequest } from '@/services/api'
 import { useRuntimeStore } from '@/stores/runtime'
 import { useSearchStore } from '@/stores/search'
 import { useUiStore } from '@/stores/ui'
+import EmailDocumentModal from '@/components/shared/EmailDocumentModal.vue'
 import TipTapEditor from '@/components/studio/TipTapEditor.vue'
 import RevisionDiffModal from '@/components/studio/RevisionDiffModal.vue'
 import TemplatePickerModal from '@/components/studio/TemplatePickerModal.vue'
@@ -291,6 +310,7 @@ const showRevisions = ref(false)
 const showInspector = ref(true)
 const showTemplatePicker = ref(false)
 const showSaveTemplate = ref(false)
+const showEmailModal = ref(false)
 const savingTemplate = ref(false)
 const editorRef = ref(null)
 const aiLoading = ref(false)
@@ -317,6 +337,16 @@ const form = reactive({
   screen_keys: [],
   change_note: ''
 })
+
+const emailArticlePayload = computed(() => ({
+  id: Number(route.params.id),
+  slug: form.slug,
+  title: form.title,
+  summary: form.summary,
+  audience: form.audience,
+  status: form.status,
+  doc_type: form.doc_type
+}))
 
 function addScreenKey() {
   form.screen_keys.push({ screen_key: '', legacy_doc_id: '', is_primary: form.screen_keys.length === 0 })
