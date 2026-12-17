@@ -4,8 +4,14 @@
     <div class="flex flex-wrap items-center justify-between gap-3">
       <div>
         <h1 class="text-2xl font-extrabold text-[#10221B] dark:text-[#EDF5F0]">Email Templates</h1>
+        <!-- Gene - Dec, 17, 2026: Drop hardcoded SMTP wording for test emails -->
+        <!--
         <p class="text-xs text-[#4B6359] dark:text-[#98B3A7]">
           Customize outgoing password-reset, document-share, and SMTP test emails with live HTML preview.
+        </p>
+        -->
+        <p class="text-xs text-[#4B6359] dark:text-[#98B3A7]">
+          Customize outgoing password-reset, document-share, and test emails with live HTML preview.
         </p>
       </div>
       <div class="flex flex-wrap items-center gap-2">
@@ -249,6 +255,8 @@
         </form>
 
         <!-- Gene - Dec 17, 2026: Test Send Strip -->
+        <!-- Gene - Dec, 17, 2026: Guard test send when email is disabled/unconfigured and warn on Resend sandbox -->
+        <!--
         <div
           v-if="!creatingNew && selectedTemplate"
           class="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#E2EDE7] bg-white p-4 text-xs dark:border-[#1E332B] dark:bg-[#121F1A]"
@@ -275,6 +283,53 @@
               <Mail class="h-3.5 w-3.5" />
               {{ sendingTest ? 'Sending...' : 'Send Test' }}
             </button>
+          </div>
+        </div>
+        -->
+        <div
+          v-if="!creatingNew && selectedTemplate"
+          class="rounded-2xl border border-[#E2EDE7] bg-white p-4 space-y-3 text-xs dark:border-[#1E332B] dark:bg-[#121F1A]"
+        >
+          <div class="flex flex-wrap items-center justify-between gap-3">
+            <div class="font-semibold text-[#10221B] dark:text-[#EDF5F0]">
+              Send Test Preview Email
+              <span class="block text-[11px] font-normal text-[#4B6359] dark:text-[#98B3A7]">
+                Uses sample placeholder values and records the result in Email Logs.
+              </span>
+            </div>
+            <div class="flex flex-1 min-w-[260px] max-w-md items-center gap-2">
+              <input
+                v-model="testEmailTo"
+                type="email"
+                placeholder="recipient@example.com"
+                class="w-full rounded-lg border border-[#DCEAE2] bg-[#F6FAF8] px-3 py-1.5 dark:border-[#1E332B] dark:bg-[#0B1411]"
+              />
+              <button
+                type="button"
+                @click="sendTemplateTest"
+                :disabled="sendingTest || !testEmailTo.trim() || !emailReady"
+                class="myflo-btn-secondary !text-xs shrink-0 disabled:opacity-50"
+              >
+                <Mail class="h-3.5 w-3.5" />
+                {{ sendingTest ? 'Sending...' : 'Send Test' }}
+              </button>
+            </div>
+          </div>
+          <div
+            v-if="!emailReady"
+            class="rounded-xl border border-amber-300 bg-amber-50 px-3 py-2 text-[11px] text-amber-900 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-200"
+          >
+            {{
+              runtime.capabilities.email_enabled === false
+                ? 'Email sending is currently disabled in Studio Settings.'
+                : 'Email is not configured yet. Configure an email provider in Studio Settings before sending tests.'
+            }}
+          </div>
+          <div
+            v-else-if="emailSandbox"
+            class="rounded-xl border border-amber-300 bg-amber-50 px-3 py-2 text-[11px] text-amber-900 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-200"
+          >
+            Resend's <code class="font-mono">@resend.dev</code> test sender only delivers to your own Resend account email. Verify a domain in Studio Settings to email other recipients.
           </div>
         </div>
 
@@ -330,10 +385,18 @@ import { Mail, Plus, RotateCcw, Save } from 'lucide-vue-next'
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { apiRequest } from '@/services/api'
 import { useAuthStore } from '@/stores/auth'
+// Gene - Dec, 17, 2026: Check runtime email readiness and Resend sandbox state
+import { useRuntimeStore } from '@/stores/runtime'
 import { useUiStore } from '@/stores/ui'
 
 const auth = useAuthStore()
+const runtime = useRuntimeStore()
 const ui = useUiStore()
+
+const emailReady = computed(() => !runtime.loaded || Boolean(runtime.capabilities.email_configured))
+const emailSandbox = computed(() =>
+  Boolean(runtime.loaded && runtime.capabilities.email_configured && runtime.capabilities.email_sandbox)
+)
 
 const loading = ref(true)
 const saving = ref(false)
@@ -547,7 +610,12 @@ async function sendTemplateTest() {
       body: { to_email: testEmailTo.value.trim() },
       timeoutMs: 30000
     })
-    ui.notify(`Test preview emailed to ${res.sent_to}`)
+    // ui.notify(`Test preview emailed to ${res.sent_to}`)
+    // Gene - Dec, 17, 2026: Include active provider and sender in template test confirmation
+    const providerLabels = { resend: 'Resend', mandrill: 'Mandrill', mailchannels: 'MailChannels', smtp: 'SMTP' }
+    const viaLabel = res.provider ? (providerLabels[res.provider] || res.provider) : ''
+    const senderInfo = viaLabel ? ` via ${viaLabel}${res.from_email ? ` (${res.from_email})` : ''}` : ''
+    ui.notify(`Test preview emailed to ${res.sent_to}${senderInfo}`)
   } catch (err) {
     ui.notify(err.message || 'Failed to send test preview', 'error')
   } finally {

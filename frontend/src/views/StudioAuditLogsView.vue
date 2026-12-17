@@ -4,8 +4,14 @@
     <div class="flex flex-wrap items-center justify-between gap-3">
       <div>
         <h1 class="text-2xl font-extrabold text-[#10221B] dark:text-[#EDF5F0]">Audit &amp; Email Logs</h1>
+        <!-- Gene - Dec, 17, 2026: Use provider-neutral delivery log wording -->
+        <!--
         <p class="text-xs text-[#4B6359] dark:text-[#98B3A7]">
           Inspect staff activity, security events, and per-recipient SMTP delivery outcomes.
+        </p>
+        -->
+        <p class="text-xs text-[#4B6359] dark:text-[#98B3A7]">
+          Inspect staff activity, security events, and per-recipient email delivery outcomes.
         </p>
       </div>
       <div class="flex flex-wrap items-center gap-2">
@@ -365,7 +371,9 @@
                   <td colspan="7" class="px-5 py-3 space-y-2.5">
                     <div class="flex flex-wrap gap-4 text-[11px] text-[#4B6359] dark:text-[#98B3A7]">
                       <span><strong>From:</strong> {{ row.from_email || '-' }}</span>
-                      <span><strong>SMTP:</strong> {{ row.smtp_host ? `${row.smtp_host}:${row.smtp_port}` : '-' }}</span>
+                      <!-- Gene - Dec, 17, 2026: Show Server / API instead of SMTP so Resend API logs fit -->
+                      <!-- <span><strong>SMTP:</strong> {{ row.smtp_host ? `${row.smtp_host}:${row.smtp_port}` : '-' }}</span> -->
+                      <span><strong>Server / API:</strong> {{ row.smtp_host ? `${row.smtp_host}:${row.smtp_port}` : '-' }}</span>
                       <span v-if="row.related_label"><strong>Related:</strong> {{ row.related_label }}</span>
                       <span v-if="row.ip_address"><strong>IP:</strong> {{ row.ip_address }}</span>
                       <span><strong>UTC:</strong> <code class="font-mono">{{ row.created_at }}</code></span>
@@ -374,7 +382,8 @@
                       v-if="row.error_message"
                       class="rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700 dark:border-red-900 dark:bg-red-950/40 dark:text-red-300"
                     >
-                      <strong>SMTP Error:</strong> {{ row.error_message }}
+                      <!-- <strong>SMTP Error:</strong> {{ row.error_message }} -->
+                      <strong>Delivery Error:</strong> {{ row.error_message }}
                     </div>
                     <div v-if="row.body_preview">
                       <div class="text-[11px] font-semibold uppercase text-[#4B6359] dark:text-[#98B3A7] mb-1">

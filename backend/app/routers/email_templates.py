@@ -24,6 +24,9 @@ from ..services.email_service import (
     get_smtp_config,
     is_valid_email,
     render_email_template_preview,
+    # Gene - Dec, 17, 2026: Resolve preview base URL and sanitize template test-send headers
+    resolve_public_base_url,
+    sanitize_email_header_value,
     # send_smtp_messages,
     # Gene - Dec, 17, 2026: Dispatch template test sends through active provider (Resend or SMTP)
     send_email_messages,
@@ -63,9 +66,22 @@ def get_email_template_variables(user=Depends(require_staff)):
     return {"variables": EMAIL_TEMPLATE_VARIABLES}
 
 
+# Gene - Dec, 17, 2026: Pass request-resolved base URL to preview links
+# @router.post("/preview")
+# def preview_email_template(
+#     body: EmailTemplatePreviewRequest,
+#     user=Depends(require_permission("email_templates.manage")),
+#     conn=Depends(get_db),
+# ):
+#     accent = _validate_accent_or_400(body.accent_color or "#0A8F5C")
+#     cfg = get_smtp_config(conn)
+#     payload = body.model_dump()
+#     payload["accent_color"] = accent
+#     return render_email_template_preview(cfg, payload)
 @router.post("/preview")
 def preview_email_template(
     body: EmailTemplatePreviewRequest,
+    request: Request,
     user=Depends(require_permission("email_templates.manage")),
     conn=Depends(get_db),
 ):
@@ -73,7 +89,8 @@ def preview_email_template(
     cfg = get_smtp_config(conn)
     payload = body.model_dump()
     payload["accent_color"] = accent
-    return render_email_template_preview(cfg, payload)
+    base_url = resolve_public_base_url(request, cfg)
+    return render_email_template_preview(cfg, payload, base_url=base_url)
 
 
 @router.get("")
@@ -321,16 +338,25 @@ def test_send_email_template(
             detail=get_email_unavailable_reason(cfg, "Save Email Settings first."),
         )
 
-    rendered = render_email_template_preview(cfg, dict(row))
+    # Gene - Dec, 17, 2026: Resolve preview base URL, sanitize headers, and report active provider/sender
+    # rendered = render_email_template_preview(cfg, dict(row))
+    # msg = EmailMessage()
+    # msg["Subject"] = f"[Preview] {rendered['subject']}"[:200]
+    # msg["From"] = formataddr((cfg["from_name"], cfg["from_email"]))
+    # msg["To"] = to_email
+    # if is_valid_email(cfg["support_email"]):
+    #     msg["Reply-To"] = cfg["support_email"]
+    rendered = render_email_template_preview(cfg, dict(row), base_url=resolve_public_base_url(request, cfg))
     msg = EmailMessage()
-    msg["Subject"] = f"[Preview] {rendered['subject']}"[:200]
-    msg["From"] = formataddr((cfg["from_name"], cfg["from_email"]))
+    msg["Subject"] = sanitize_email_header_value(f"[Preview] {rendered['subject']}", 200)
+    msg["From"] = formataddr((sanitize_email_header_value(cfg["from_name"], 200), cfg["from_email"]))
     msg["To"] = to_email
     if is_valid_email(cfg["support_email"]):
-        msg["Reply-To"] = cfg["support_email"]
+        msg["Reply-To"] = sanitize_email_header_value(cfg["support_email"], 254)
     msg.set_content(rendered["plain"])
     msg.add_alternative(rendered["html"], subtype="html")
     preview_text = extract_plain_preview(msg, redact_tokens=True)
+    sender_desc = f"{cfg['provider_label']} ({cfg['from_email']})" if cfg.get("from_email") else cfg["provider_label"]
 
     t0 = time.perf_counter()
     try:
@@ -371,11 +397,13 @@ def test_send_email_template(
             details={"template_key": row["template_key"], "error": str(exc)},
             commit=True,
         )
-        raise HTTPException(status_code=502, detail=f"Failed to send test email: {exc}")
+        # raise HTTPException(status_code=502, detail=f"Failed to send test email: {exc}")
+        raise HTTPException(status_code=502, detail=f"Failed to send test email via {sender_desc}: {exc}")
 
     duration_ms = int((time.perf_counter() - t0) * 1000)
     if not result["sent_to"]:
-        err_msg = result["failed"][0]["error"] if result["failed"] else "SMTP server rejected recipient"
+        # err_msg = result["failed"][0]["error"] if result["failed"] else "SMTP server rejected recipient"
+        err_msg = result["failed"][0]["error"] if result["failed"] else f"{cfg['provider_label']} rejected recipient"
         log_email_delivery(
             conn,
             template_key=row["template_key"],
@@ -409,7 +437,8 @@ def test_send_email_template(
             details={"template_key": row["template_key"], "error": err_msg},
             commit=True,
         )
-        raise HTTPException(status_code=502, detail=f"Failed to send test email: {err_msg}")
+        # raise HTTPException(status_code=502, detail=f"Failed to send test email: {err_msg}")
+        raise HTTPException(status_code=502, detail=f"Failed to send test email via {sender_desc}: {err_msg}")
 
     log_email_delivery(
         conn,
@@ -441,7 +470,8 @@ def test_send_email_template(
         request=request,
         details={"template_key": row["template_key"]},
     )
-    return {"ok": True, "sent_to": to_email}
+    # return {"ok": True, "sent_to": to_email}
+    return {"ok": True, "sent_to": to_email, "provider": cfg["provider"], "from_email": cfg["from_email"]}
 
 
 @router.delete("/{template_id}")

@@ -687,3 +687,186 @@ def test_resend_provider_single_batch_toggle_clear_and_errors(isolated_env, monk
     assert r_auto["resend_api_key_masked"] == "...9999"
     assert r_auto["email_ready"] is True
     get_settings.cache_clear()
+
+
+# Gene - Dec, 17, 2026: Verify Resend sandbox flag, runtime site config, settings propagation, and 450-char errors
+def test_resend_sandbox_flag_runtime_site_and_settings_used_across_endpoints(isolated_env, monkeypatch):
+    import httpx
+
+    for var in (
+        "MYFLO_PUBLIC_BASE_URL",
+        "MYFLO_SMTP_HOST",
+        "MYFLO_SMTP_USERNAME",
+        "MYFLO_SMTP_PASSWORD",
+        "MYFLO_SMTP_FROM_EMAIL",
+        "MYFLO_SMTP_FROM_NAME",
+        "MYFLO_EMAIL_PROVIDER",
+        "RESEND_API_KEY",
+    ):
+        monkeypatch.setenv(var, "")
+    monkeypatch.setenv("MYFLO_EMAIL_ENABLED", "true")
+
+    from app.config import get_settings
+
+    get_settings.cache_clear()
+
+    recorded_calls = []
+    next_error_response = {"status_code": None, "json": None}
+
+    class _FakeResp:
+        def __init__(self, status_code: int, json_body: dict, text: str = ""):
+            self.status_code = status_code
+            self._json = json_body
+            self.text = text
+
+        def json(self):
+            return self._json
+
+    class _FakeHttpxClient:
+        def __init__(self, timeout=20.0):
+            self.timeout = timeout
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, exc_type, exc, tb):
+            return False
+
+        def post(self, url: str, headers=None, json=None):
+            recorded_calls.append({"url": url, "headers": dict(headers or {}), "json": json})
+            if next_error_response["status_code"] is not None:
+                sc = next_error_response["status_code"]
+                body = next_error_response["json"] or {"message": "Forbidden"}
+                return _FakeResp(sc, body, str(body))
+            if isinstance(json, list):
+                return _FakeResp(200, {"data": [{"id": f"re_msg_{i}"} for i in range(len(json))]})
+            return _FakeResp(200, {"id": "re_msg_single"})
+
+    monkeypatch.setattr(httpx, "Client", _FakeHttpxClient)
+
+    client, _ = isolated_env
+    _login_super_admin(client)
+
+    resend_key = "re_test_sandbox_1234"
+    r_save = client.patch(
+        "/api/v1/settings",
+        json={
+            "email_provider": "resend",
+            "resend_api_key": resend_key,
+            "smtp_from_email": "onboarding@resend.dev",
+            "smtp_from_name": "Custom Help Desk",
+            "site_name": "Acme Help",
+            "public_base_url": "https://docs.example.invalid",
+        },
+    )
+    assert r_save.status_code == 200, r_save.text
+
+    s_data = client.get("/api/v1/settings").json()
+    assert s_data["resend_sandbox"] is True
+    assert s_data["smtp_from_email"] == "onboarding@resend.dev"
+    assert s_data["reset_expire_hours"] == 24
+
+    rt_resp = client.get("/api/v1/runtime")
+    assert rt_resp.status_code == 200
+    rt_data = rt_resp.json()
+    assert rt_data["capabilities"]["email_sandbox"] is True
+    assert rt_data["site"] == {"name": "Acme Help", "public_base_url": "https://docs.example.invalid"}
+    assert "resend_api_key" not in rt_resp.text
+    assert "onboarding@resend.dev" not in rt_resp.text
+
+    r_test = client.post("/api/v1/settings/test-email", json={"to_email": "owner@example.invalid"})
+    assert r_test.status_code == 200, r_test.text
+    assert r_test.json()["provider"] == "resend"
+    assert r_test.json()["from_email"] == "onboarding@resend.dev"
+
+    levels = {l["slug"]: l for l in client.get("/api/v1/access-levels").json()["items"]}
+    staff = client.post(
+        "/api/v1/users",
+        json={
+            "email": "owner@example.invalid",
+            "full_name": "Owner Staff",
+            "password": f"Own_{secrets.token_urlsafe(8)}!1",
+            "role": "support",
+            "access_level_id": levels["support"]["id"],
+        },
+    ).json()
+    r_reset = client.post(f"/api/v1/users/{staff['id']}/send-reset-email")
+    assert r_reset.status_code == 200, r_reset.text
+    assert r_reset.json()["provider"] == "resend"
+    assert r_reset.json()["from_email"] == "onboarding@resend.dev"
+
+    art = client.post(
+        "/api/v1/articles",
+        json={"title": "Sandbox Share Guide", "audience": "public", "status": "published", "content_md": "Body"},
+    ).json()
+    r_share = client.post(
+        f"/api/v1/articles/{art['slug']}/email",
+        json={"recipients": "reader@example.invalid", "subject": None},
+    )
+    assert r_share.status_code == 200, r_share.text
+    share_json = r_share.json()
+    assert share_json["provider"] == "resend"
+    assert share_json["from_email"] == "onboarding@resend.dev"
+    assert share_json["url"] == f"https://docs.example.invalid/docs/{art['slug']}"
+
+    tpl_id = client.get("/api/v1/email-templates").json()["items"][0]["id"]
+    r_tpl = client.post(f"/api/v1/email-templates/{tpl_id}/test-send", json={"to_email": "owner@example.invalid"})
+    assert r_tpl.status_code == 200, r_tpl.text
+    assert r_tpl.json()["provider"] == "resend"
+    assert r_tpl.json()["from_email"] == "onboarding@resend.dev"
+
+    assert len(recorded_calls) == 4
+    for call in recorded_calls:
+        assert call["json"]["from"] == "Custom Help Desk <onboarding@resend.dev>"
+    assert recorded_calls[2]["json"]["subject"] == "Sandbox Share Guide - Acme Help"
+
+    # Preview uses saved public_base_url, then falls back to proxy headers when cleared
+    prev_saved = client.post(
+        "/api/v1/email-templates/preview",
+        json={"category": "document_share", "subject_template": "{{article_title}}", "body_text": "See {{doc_url}}"},
+    )
+    assert prev_saved.status_code == 200
+    assert "https://docs.example.invalid/docs/" in prev_saved.json()["plain"]
+
+    assert client.patch("/api/v1/settings", json={"public_base_url": ""}).status_code == 200
+    prev_proxy = client.post(
+        "/api/v1/email-templates/preview",
+        json={"category": "document_share", "subject_template": "{{article_title}}", "body_text": "See {{doc_url}}"},
+        headers={"X-Forwarded-Proto": "https", "X-Forwarded-Host": "preview.example.invalid"},
+    )
+    assert prev_proxy.status_code == 200
+    assert "https://preview.example.invalid/docs/" in prev_proxy.json()["plain"]
+
+    # Long (>320 char) Resend 403 sandbox error keeps context past 300 chars and scrubs key
+    long_msg = (
+        f"You can only send testing emails to your own email address (owner@example.invalid) using key {resend_key}. "
+        "To send emails to other recipients, please verify a domain at resend.com/domains, "
+        "and change the `from` address to an email using this domain before retrying production sends. "
+        + ("x" * 120)
+        + "TAIL_MARKER"
+    )
+    assert len(long_msg) > 320
+    next_error_response["status_code"] = 403
+    next_error_response["json"] = {"message": long_msg}
+    r_err = client.post("/api/v1/settings/test-email", json={"to_email": "other@example.invalid"})
+    assert r_err.status_code == 502
+    detail = r_err.json()["detail"]
+    assert "Resend (onboarding@resend.dev)" in detail
+    assert "resend.com/domains" in detail
+    assert len(detail) > 300
+    assert resend_key not in detail
+    assert "***" in detail
+    next_error_response["status_code"] = None
+    next_error_response["json"] = None
+
+    # Verified domain sender clears sandbox flag; non-Resend provider also keeps sandbox false
+    r_domain = client.patch("/api/v1/settings", json={"smtp_from_email": "noreply@example.invalid"}).json()
+    assert r_domain["resend_sandbox"] is False
+    assert client.get("/api/v1/runtime").json()["capabilities"]["email_sandbox"] is False
+
+    r_smtp = client.patch(
+        "/api/v1/settings",
+        json={"email_provider": "smtp", "smtp_from_email": "onboarding@resend.dev"},
+    ).json()
+    assert r_smtp["resend_sandbox"] is False
+    get_settings.cache_clear()

@@ -402,6 +402,19 @@
           </div>
         </div>
 
+        <!-- Gene - Dec, 17, 2026: Warn when @resend.dev test sender is entered in From Email -->
+        <div
+          v-if="draftFromIsResendDev"
+          class="rounded-xl border border-amber-300 bg-amber-50 p-3 text-[11px] text-amber-900 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-200"
+        >
+          <template v-if="isResend">
+            <strong>Resend test mode:</strong> Addresses on <code class="font-mono">@resend.dev</code> can only send to your own Resend account email (other recipients fail with 403). Verify your domain at <code class="font-mono">resend.com/domains</code> and set a domain address in <strong>From Email</strong>, or switch to another provider.
+          </template>
+          <template v-else>
+            <strong>Invalid sender for {{ selectedProviderLabel }}:</strong> <code class="font-mono">@resend.dev</code> only works with Resend. Enter a sender address for {{ selectedProviderLabel }}.
+          </template>
+        </div>
+
         <div>
           <label class="block font-semibold mb-1">Public Site URL (optional)</label>
           <input
@@ -442,10 +455,19 @@
           </div>
         </div>
         -->
+        <!-- Gene - Dec, 17, 2026: Warn on unsaved email field edits and show saved sender on test button -->
+        <div
+          v-if="hasUnsavedEmailSettings && !hasUnsavedProvider"
+          class="rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-[11px] text-amber-900 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-200"
+        >
+          You have unsaved email settings changes. Click <strong>Save Email Settings</strong> before testing or sending.
+        </div>
+
         <button type="submit" :disabled="savingSmtp" class="myflo-btn-primary">
           {{ savingSmtp ? 'Saving...' : (hasUnsavedProvider ? `Save & Activate ${selectedProviderLabel}` : 'Save Email Settings') }}
         </button>
 
+        <!--
         <div class="border-t border-[#E2EDE7] pt-3 space-y-2 dark:border-[#1E332B]">
           <label class="block font-semibold">Send Test Email</label>
           <div class="flex flex-wrap gap-2">
@@ -474,6 +496,44 @@
             </template>
             <template v-else-if="settings.email_ready">
               Sends via {{ savedProviderLabel }} (the only active provider).
+            </template>
+            <template v-else>
+              Finish configuring {{ savedProviderLabel }} and save before testing.
+            </template>
+          </p>
+        </div>
+        -->
+        <div class="border-t border-[#E2EDE7] pt-3 space-y-2 dark:border-[#1E332B]">
+          <label class="block font-semibold">Send Test Email</label>
+          <div class="flex flex-wrap gap-2">
+            <input
+              v-model="testEmailTo"
+              type="email"
+              placeholder="you@example.com"
+              class="flex-1 min-w-[180px] rounded-lg border border-[#DCEAE2] bg-[#F6FAF8] px-3 py-2 dark:border-[#1E332B] dark:bg-[#0B1411]"
+            />
+            <button
+              type="button"
+              :disabled="sendingTest || !settings.email_ready || hasUnsavedEmailSettings"
+              @click="sendTestEmail"
+              class="myflo-btn-secondary !text-xs"
+            >
+              <Mail class="h-3.5 w-3.5 text-[#0A8F5C]" />
+              {{ sendingTest ? 'Sending...' : 'Send Test' }}
+            </button>
+          </div>
+          <p class="text-[11px] text-[#4B6359] dark:text-[#98B3A7]">
+            <template v-if="hasUnsavedProvider">
+              Save to activate {{ selectedProviderLabel }} before sending a test email.
+            </template>
+            <template v-else-if="hasUnsavedEmailSettings">
+              Save your updated email settings before sending a test email.
+            </template>
+            <template v-else-if="!settings.email_enabled">
+              Turn on Email Sending above to send a test email.
+            </template>
+            <template v-else-if="settings.email_ready">
+              Sends via {{ savedProviderLabel }} from {{ savedEmailSnapshot.smtp_from_email || 'default sender' }} (the only active provider).
             </template>
             <template v-else>
               Finish configuring {{ savedProviderLabel }} and save before testing.
@@ -699,8 +759,36 @@
             </p>
           </div>
 
+          <!-- Gene - Dec, 17, 2026: Show active sender, unsaved edits warning, sandbox warning, and live expiry hours -->
+          <div
+            v-if="emailConfigured"
+            class="rounded-xl border border-[#DCEAE2] bg-[#F6FAF8] px-3 py-2 text-[11px] text-[#4B6359] dark:border-[#1E332B] dark:bg-[#0B1411] dark:text-[#98B3A7]"
+          >
+            <span class="font-semibold text-[#10221B] dark:text-[#EDF5F0]">Sending via:</span>
+            <span class="ml-1 font-mono">{{ modalSenderSummary }}</span>
+          </div>
+
+          <div
+            v-if="canManageSettings && hasUnsavedEmailSettings"
+            class="rounded-xl border border-amber-300 bg-amber-50 p-3 text-xs text-amber-900 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-200"
+          >
+            You have unsaved changes in Email Delivery Settings. Save them first if you want this email to use them.
+          </div>
+
+          <div
+            v-if="emailConfigured && savedEmailSandbox"
+            class="rounded-xl border border-amber-300 bg-amber-50 p-3 text-xs text-amber-900 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-200"
+          >
+            Resend's <code class="font-mono">@resend.dev</code> test sender only delivers to your own Resend account email. Verify a domain at <code class="font-mono">resend.com/domains</code> and update From Email to email other staff.
+          </div>
+
+          <!--
           <p class="text-[11px] text-[#4B6359] dark:text-[#98B3A7]">
             Sends a one-time link (valid for 24 hours) so this user can change their password and sign in.
+          </p>
+          -->
+          <p class="text-[11px] text-[#4B6359] dark:text-[#98B3A7]">
+            Sends a one-time link (valid for {{ settings.reset_expire_hours || 24 }} hours) so this user can change their password and sign in.
           </p>
 
           <div v-if="emailUserError" class="rounded-xl bg-red-50 p-3 text-xs text-red-700 dark:bg-red-950/50 dark:text-red-300">
@@ -772,17 +860,35 @@ const settings = reactive({
   smtp_password_set: false,
   smtp_password_masked: '',
   smtp_configured: false,
-  // Gene - Dec, 17, 2026: Track saved Resend API key status
+  // Gene - Dec, 17, 2026: Track saved Resend API key status, sandbox flag, and reset expiry hours
   resend_api_key_set: false,
   resend_api_key_masked: '',
+  resend_sandbox: false,
+  reset_expire_hours: 24,
   mandrill_tags: 'myflohelp',
   mandrill_subaccount: '',
   mandrill_track_opens: false,
   mandrill_track_clicks: false
 })
 const settingsLoaded = ref(false)
-// Gene - Dec, 17, 2026: Track saved provider separately so unsaved tab clicks stay distinct from active state
+// Gene - Dec, 17, 2026: Track saved email snapshot so unsaved edits block test sends
 const savedEmailProvider = ref('smtp')
+const savedEmailSnapshot = reactive({
+  email_provider: 'smtp',
+  smtp_from_email: '',
+  smtp_from_name: '',
+  public_base_url: '',
+  smtp_host: '',
+  smtp_port: 587,
+  smtp_username: '',
+  smtp_use_tls: true,
+  smtp_use_ssl: false,
+  mandrill_tags: 'myflohelp',
+  mandrill_subaccount: '',
+  mandrill_track_opens: false,
+  mandrill_track_clicks: false,
+  resend_sandbox: false
+})
 const EMAIL_PROVIDERS = [
   { id: 'resend', label: 'Resend', subtitle: 'HTTPS API (Recommended)' },
   { id: 'mandrill', label: 'Mandrill', subtitle: 'SMTP API key' },
@@ -820,6 +926,75 @@ const selectedProviderLabel = computed(() => providerLabelFor(settings.email_pro
 const hasUnsavedProvider = computed(
   () => settingsLoaded.value && settings.email_provider !== savedEmailProvider.value
 )
+
+// Gene - Dec, 17, 2026: Track unsaved email fields, draft @resend.dev warning, and modal sender summary
+function normStr(val) {
+  return String(val ?? '').trim()
+}
+
+function normUrl(val) {
+  return normStr(val).replace(/\/+$/, '')
+}
+
+function syncSavedEmailSnapshot(src) {
+  if (!src) return
+  if (src.email_provider) {
+    savedEmailProvider.value = src.email_provider
+    savedEmailSnapshot.email_provider = src.email_provider
+  }
+  savedEmailSnapshot.smtp_from_email = normStr(src.smtp_from_email)
+  savedEmailSnapshot.smtp_from_name = normStr(src.smtp_from_name)
+  savedEmailSnapshot.public_base_url = normUrl(src.public_base_url)
+  savedEmailSnapshot.smtp_host = normStr(src.smtp_host)
+  savedEmailSnapshot.smtp_port = Number(src.smtp_port) || 587
+  savedEmailSnapshot.smtp_username = normStr(src.smtp_username)
+  savedEmailSnapshot.smtp_use_tls = Boolean(src.smtp_use_tls)
+  savedEmailSnapshot.smtp_use_ssl = Boolean(src.smtp_use_ssl)
+  savedEmailSnapshot.mandrill_tags = normStr(src.mandrill_tags)
+  savedEmailSnapshot.mandrill_subaccount = normStr(src.mandrill_subaccount)
+  savedEmailSnapshot.mandrill_track_opens = Boolean(src.mandrill_track_opens)
+  savedEmailSnapshot.mandrill_track_clicks = Boolean(src.mandrill_track_clicks)
+  savedEmailSnapshot.resend_sandbox = Boolean(src.resend_sandbox)
+}
+
+const hasUnsavedEmailSettings = computed(() => {
+  if (!settingsLoaded.value) return false
+  if (hasUnsavedProvider.value) return true
+  if (normStr(settings.smtp_from_email) !== savedEmailSnapshot.smtp_from_email) return true
+  if (normStr(settings.smtp_from_name) !== savedEmailSnapshot.smtp_from_name) return true
+  if (normUrl(settings.public_base_url) !== savedEmailSnapshot.public_base_url) return true
+  if (isResend.value) {
+    return newResendApiKey.value.trim().length > 0
+  }
+  if (normStr(settings.smtp_host) !== savedEmailSnapshot.smtp_host) return true
+  if ((Number(settings.smtp_port) || 587) !== savedEmailSnapshot.smtp_port) return true
+  if (normStr(settings.smtp_username) !== savedEmailSnapshot.smtp_username) return true
+  if (Boolean(settings.smtp_use_tls) !== savedEmailSnapshot.smtp_use_tls) return true
+  if (Boolean(settings.smtp_use_ssl) !== savedEmailSnapshot.smtp_use_ssl) return true
+  if (normStr(settings.mandrill_tags) !== savedEmailSnapshot.mandrill_tags) return true
+  if (normStr(settings.mandrill_subaccount) !== savedEmailSnapshot.mandrill_subaccount) return true
+  if (Boolean(settings.mandrill_track_opens) !== savedEmailSnapshot.mandrill_track_opens) return true
+  if (Boolean(settings.mandrill_track_clicks) !== savedEmailSnapshot.mandrill_track_clicks) return true
+  return newSmtpPassword.value.trim().length > 0
+})
+
+const draftFromIsResendDev = computed(() =>
+  normStr(settings.smtp_from_email).toLowerCase().endsWith('@resend.dev')
+)
+
+const savedEmailSandbox = computed(() => {
+  if (canManageSettings.value && settingsLoaded.value) return Boolean(savedEmailSnapshot.resend_sandbox)
+  return Boolean(runtime.loaded && runtime.capabilities.email_sandbox)
+})
+
+const modalSenderSummary = computed(() => {
+  if (canManageSettings.value && settingsLoaded.value) {
+    return savedEmailSnapshot.smtp_from_email
+      ? `${savedProviderLabel.value} (${savedEmailSnapshot.smtp_from_email})`
+      : savedProviderLabel.value
+  }
+  return providerLabelFor(runtime.capabilities.email_provider)
+})
 
 // Gene - Dec, 17, 2026: Reflect saved provider in top status badge instead of unsaved tab clicks
 // const emailStatusBadge = computed(() => {
@@ -941,7 +1116,9 @@ async function load() {
     tasks.push(
       apiRequest('/api/v1/settings').then((sRes) => {
         Object.assign(settings, sRes)
-        if (sRes.email_provider) savedEmailProvider.value = sRes.email_provider
+        // if (sRes.email_provider) savedEmailProvider.value = sRes.email_provider
+        // Gene - Dec, 17, 2026: Snapshot saved email fields on load
+        syncSavedEmailSnapshot(sRes)
         settingsLoaded.value = true
         if (!testEmailTo.value) {
           const userEmail = auth.user?.email || ''
@@ -976,10 +1153,28 @@ async function saveSettings() {
     body.gemini_api_key = newGeminiKey.value.trim()
   }
   // Gene - Dec, 17, 2026: Catch API validation or network errors on settings save
+  const preserveUnsavedEmail = hasUnsavedEmailSettings.value
   try {
     const updated = await apiRequest('/api/v1/settings', { method: 'PATCH', body })
-    Object.assign(settings, updated)
+    // Object.assign(settings, updated)
+    // Gene - Dec, 17, 2026: Update general/AI fields without overwriting unsaved email edits
+    settings.site_name = updated.site_name
+    settings.support_email = updated.support_email
+    settings.support_phone = updated.support_phone
+    settings.gemini_model = updated.gemini_model
+    settings.gemini_configured = updated.gemini_configured
+    settings.gemini_key_masked = updated.gemini_key_masked
+    settings.smtp_configured = updated.smtp_configured
+    settings.email_ready = updated.email_ready
+    settings.resend_sandbox = Boolean(updated.resend_sandbox)
+    settings.reset_expire_hours = updated.reset_expire_hours || 24
+    if (!preserveUnsavedEmail) {
+      settings.smtp_from_email = updated.smtp_from_email
+      settings.smtp_from_name = updated.smtp_from_name
+      syncSavedEmailSnapshot(updated)
+    }
     newGeminiKey.value = ''
+    await runtime.loadRuntime()
     searchStore.loadSearchIndex(true)
     ui.notify('Settings saved')
   } catch (err) {
@@ -1024,7 +1219,12 @@ async function toggleEmailEnabled() {
     settings.email_enabled = updated.email_enabled
     settings.smtp_configured = updated.smtp_configured
     settings.email_ready = updated.email_ready
-    if (updated.email_provider) savedEmailProvider.value = updated.email_provider
+    settings.resend_sandbox = Boolean(updated.resend_sandbox)
+    savedEmailSnapshot.resend_sandbox = Boolean(updated.resend_sandbox)
+    if (updated.email_provider) {
+      savedEmailProvider.value = updated.email_provider
+      savedEmailSnapshot.email_provider = updated.email_provider
+    }
     settingsLoaded.value = true
     await runtime.loadRuntime()
     // ui.notify(updated.email_enabled ? 'Email sending enabled' : 'Email sending disabled (saved settings kept)')
@@ -1052,7 +1252,12 @@ async function clearSmtpPassword() {
     settings.smtp_password_masked = updated.smtp_password_masked
     settings.smtp_configured = updated.smtp_configured
     settings.email_ready = updated.email_ready
-    if (updated.email_provider) savedEmailProvider.value = updated.email_provider
+    settings.resend_sandbox = Boolean(updated.resend_sandbox)
+    savedEmailSnapshot.resend_sandbox = Boolean(updated.resend_sandbox)
+    if (updated.email_provider) {
+      savedEmailProvider.value = updated.email_provider
+      savedEmailSnapshot.email_provider = updated.email_provider
+    }
     newSmtpPassword.value = ''
     await runtime.loadRuntime()
     ui.notify('Saved key / password cleared')
@@ -1075,7 +1280,12 @@ async function clearResendKey() {
     settings.resend_api_key_masked = updated.resend_api_key_masked
     settings.smtp_configured = updated.smtp_configured
     settings.email_ready = updated.email_ready
-    if (updated.email_provider) savedEmailProvider.value = updated.email_provider
+    settings.resend_sandbox = Boolean(updated.resend_sandbox)
+    savedEmailSnapshot.resend_sandbox = Boolean(updated.resend_sandbox)
+    if (updated.email_provider) {
+      savedEmailProvider.value = updated.email_provider
+      savedEmailSnapshot.email_provider = updated.email_provider
+    }
     newResendApiKey.value = ''
     await runtime.loadRuntime()
     ui.notify('Saved Resend API key cleared')
@@ -1139,7 +1349,8 @@ async function saveEmailSettings() {
     const switched = settings.email_provider !== savedEmailProvider.value
     const updated = await apiRequest('/api/v1/settings', { method: 'PATCH', body })
     Object.assign(settings, updated)
-    if (updated.email_provider) savedEmailProvider.value = updated.email_provider
+    // if (updated.email_provider) savedEmailProvider.value = updated.email_provider
+    syncSavedEmailSnapshot(updated)
     settingsLoaded.value = true
     newSmtpPassword.value = ''
     newResendApiKey.value = ''
@@ -1173,7 +1384,11 @@ async function sendTestEmail() {
       body: { to_email: testEmailTo.value.trim() },
       timeoutMs: 30000
     })
-    ui.notify(`Test email sent to ${res.sent_to}`)
+    // ui.notify(`Test email sent to ${res.sent_to}`)
+    // Gene - Dec, 17, 2026: Show active provider and sender in test email confirmation
+    const viaLabel = res.provider ? providerLabelFor(res.provider) : ''
+    const senderInfo = viaLabel ? ` via ${viaLabel}${res.from_email ? ` (${res.from_email})` : ''}` : ''
+    ui.notify(`Test email sent to ${res.sent_to}${senderInfo}`)
   } catch (err) {
     ui.notify(err.message || 'Failed to send test email', 'error')
   } finally {
@@ -1291,7 +1506,11 @@ async function submitUserEmailLink() {
       body,
       timeoutMs: 30000
     })
-    ui.notify(`Password & login link sent to ${res.sent_to}`)
+    // ui.notify(`Password & login link sent to ${res.sent_to}`)
+    // Gene - Dec, 17, 2026: Show active provider and sender in password link confirmation
+    const viaLabel = res.provider ? providerLabelFor(res.provider) : ''
+    const senderInfo = viaLabel ? ` via ${viaLabel}${res.from_email ? ` (${res.from_email})` : ''}` : ''
+    ui.notify(`Password & login link sent to ${res.sent_to}${senderInfo}`)
     emailUserTarget.value = null
     emailUserRecipient.value = ''
   } catch (err) {

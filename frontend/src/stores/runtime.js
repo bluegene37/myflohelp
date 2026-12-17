@@ -72,7 +72,13 @@ export const useRuntimeStore = defineStore('runtime', () => {
     ai_configured: false,
     email_configured: false,
     email_enabled: true,
-    email_provider: 'smtp'
+    email_provider: 'smtp',
+    // Gene - Dec, 17, 2026: Track whether Resend uses its sandbox @resend.dev sender
+    email_sandbox: false
+  })
+  const site = ref({
+    name: 'myFLO Help Center',
+    public_base_url: ''
   })
   // Gene - Dec, 16, 2026: Track live release info and auth setup status from /api/v1/runtime
   const release = ref({
@@ -135,6 +141,10 @@ export const useRuntimeStore = defineStore('runtime', () => {
       if (res.capabilities) {
         capabilities.value = { ...capabilities.value, ...res.capabilities }
       }
+      // Gene - Dec, 17, 2026: Hydrate site name and public base URL from runtime metadata
+      if (res.site) {
+        site.value = { ...site.value, ...res.site }
+      }
       loaded.value = true
     } catch {
       // Keep build-time/hostname defaults if runtime metadata endpoint is unavailable
@@ -164,6 +174,7 @@ export const useRuntimeStore = defineStore('runtime', () => {
     bannerDismissed,
     showStagingBanner,
     capabilities,
+    site,
     release,
     authStatus,
     formattedReleaseDate,

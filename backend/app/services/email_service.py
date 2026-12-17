@@ -29,6 +29,13 @@ EMAIL_PROVIDER_DEFAULT_HOSTS = {
     "mandrill": "smtp.mandrillapp.com",
     "mailchannels": "smtp.mailchannels.net",
 }
+# Gene - Dec, 17, 2026: Display labels for supported email providers
+EMAIL_PROVIDER_LABELS = {
+    "resend": "Resend",
+    "mandrill": "Mandrill",
+    "mailchannels": "MailChannels",
+    "smtp": "SMTP",
+}
 _CONTROL_CHARS_RE = re.compile(r"[\x00-\x1f\x7f]+")
 _MANDRILL_HEADERS = ("X-MC-Tags", "X-MC-Subaccount", "X-MC-PreserveRecipients", "X-MC-Track")
 
@@ -348,6 +355,12 @@ def _apply_mandrill_headers(msg: EmailMessage, cfg: dict[str, Any], template_cat
         msg["X-MC-Track"] = ",".join(track_parts) if track_parts else "none"
 
 
+# Gene - Dec, 17, 2026: Detect Resend's @resend.dev test sender so the UI can warn about sandbox limits
+def is_resend_sandbox_sender(provider: str, from_email: str) -> bool:
+    """Return True when Resend uses its built-in @resend.dev test sender."""
+    return (provider or "").strip().lower() == "resend" and (from_email or "").strip().lower().endswith("@resend.dev")
+
+
 def get_smtp_config(conn: sqlite3.Connection) -> dict[str, Any]:
     """Load SMTP and site email settings from app_settings with .env fallback."""
     settings = get_settings()
@@ -457,6 +470,9 @@ def get_smtp_config(conn: sqlite3.Connection) -> dict[str, Any]:
         "public_base_url": public_base_url,
         "enabled": enabled,
         "provider": provider,
+        # Gene - Dec, 17, 2026: Expose provider display label and Resend sandbox flag
+        "provider_label": EMAIL_PROVIDER_LABELS.get(provider, "SMTP"),
+        "resend_sandbox": is_resend_sandbox_sender(provider, from_email),
         "resend_api_key": resend_api_key,
         "resend_api_key_set": bool(resend_api_key),
         "resend_api_key_masked": resend_api_key_masked,
@@ -780,11 +796,21 @@ def build_test_email(
     return msg
 
 
-def render_email_template_preview(cfg: dict[str, Any], template: dict[str, Any]) -> dict[str, str]:
+# Gene - Dec, 17, 2026: Accept fallback request base_url for email template previews
+# def render_email_template_preview(cfg: dict[str, Any], template: dict[str, Any]) -> dict[str, str]:
+#     """Render live subject, HTML, and plain text previews for an email template using sample data."""
+#     category = str(template.get("category") or "document_share")
+#     sample = dict(EMAIL_TEMPLATE_SAMPLE_CONTEXT.get(category, EMAIL_TEMPLATE_SAMPLE_CONTEXT["document_share"]))
+#     base_url = (cfg.get("public_base_url") or "https://help.myflo.com.au").strip().rstrip("/")
+def render_email_template_preview(
+    cfg: dict[str, Any],
+    template: dict[str, Any],
+    base_url: str | None = None,
+) -> dict[str, str]:
     """Render live subject, HTML, and plain text previews for an email template using sample data."""
     category = str(template.get("category") or "document_share")
     sample = dict(EMAIL_TEMPLATE_SAMPLE_CONTEXT.get(category, EMAIL_TEMPLATE_SAMPLE_CONTEXT["document_share"]))
-    base_url = (cfg.get("public_base_url") or "https://help.myflo.com.au").strip().rstrip("/")
+    resolved_base = (cfg.get("public_base_url") or base_url or "https://help.myflo.com.au").strip().rstrip("/")
     sample["site_name"] = cfg.get("site_name") or "myFLO Help Center"
     sample["support_email"] = cfg.get("support_email") or "support@myflo.com.au"
 
@@ -795,8 +821,10 @@ def render_email_template_preview(cfg: dict[str, Any], template: dict[str, Any])
             full_name=sample["recipient_name"],
             login_id=sample["login_id"],
             sender_name=sample["sender_name"],
-            reset_url=f"{base_url}/reset-password?token=sample-preview-token",
-            login_url=f"{base_url}/login",
+            # reset_url=f"{base_url}/reset-password?token=sample-preview-token",
+            # login_url=f"{base_url}/login",
+            reset_url=f"{resolved_base}/reset-password?token=sample-preview-token",
+            login_url=f"{resolved_base}/login",
             template=template,
         )
     elif category == "test_email":
@@ -812,7 +840,8 @@ def render_email_template_preview(cfg: dict[str, Any], template: dict[str, Any])
             to_email="reader@myflo.com.au",
             article_title=sample["article_title"],
             article_summary=sample["article_summary"],
-            doc_url=f"{base_url}/docs/job-scheduler-date-range",
+            # doc_url=f"{base_url}/docs/job-scheduler-date-range",
+            doc_url=f"{resolved_base}/docs/job-scheduler-date-range",
             sender_name=sample["sender_name"],
             reply_to_email=sample["support_email"],
             subject=None,
@@ -933,11 +962,17 @@ def send_resend_messages(
                     detail = str(err_data.get("message") or err_data.get("name") or "").strip()
             except Exception:
                 detail = ""
+            # Gene - Dec, 17, 2026: Keep longer Resend error messages intact (up to 450 chars) for sandbox details
+            # if not detail:
+            #     detail = (resp.text or "").strip()[:250] or f"HTTP {resp.status_code}"
+            # if api_key:
+            #     detail = detail.replace(api_key, "***")
+            # raise EmailDeliveryError(f"Resend error ({resp.status_code}): {detail}"[:300])
             if not detail:
-                detail = (resp.text or "").strip()[:250] or f"HTTP {resp.status_code}"
+                detail = (resp.text or "").strip()[:380] or f"HTTP {resp.status_code}"
             if api_key:
                 detail = detail.replace(api_key, "***")
-            raise EmailDeliveryError(f"Resend error ({resp.status_code}): {detail}"[:300])
+            raise EmailDeliveryError(f"Resend error ({resp.status_code}): {detail}"[:450])
         return {"sent_to": [p["to"][0] for p in payloads], "failed": []}
     except (httpx.HTTPError, OSError) as exc:
         raise EmailDeliveryError(_sanitize_error(exc, api_key)) from exc

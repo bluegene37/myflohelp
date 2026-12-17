@@ -192,6 +192,12 @@ def runtime_info(conn=Depends(get_db)):
             "email_configured": bool(smtp_cfg["ready"]),
             "email_enabled": bool(smtp_cfg["enabled"]),
             "email_provider": smtp_cfg["provider"],
+            # Gene - Dec, 17, 2026: Expose Resend sandbox flag and public site info without leaking sender email
+            "email_sandbox": bool(smtp_cfg["resend_sandbox"]),
+        },
+        "site": {
+            "name": smtp_cfg["site_name"],
+            "public_base_url": smtp_cfg["public_base_url"],
         },
     }
 

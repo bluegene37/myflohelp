@@ -45,6 +45,13 @@ router = APIRouter(prefix="/api/v1", tags=["email"])
 _INVALID_RESET_MSG = "This password link is invalid, expired, or has already been used."
 
 
+# Gene - Dec, 17, 2026: Format active provider and sender email for error messages
+def _sender_desc(cfg: dict) -> str:
+    label = cfg.get("provider_label") or "SMTP"
+    from_addr = (cfg.get("from_email") or "").strip()
+    return f"{label} ({from_addr})" if from_addr else label
+
+
 def _hash_token(raw_token: str) -> str:
     return hashlib.sha256(raw_token.encode("utf-8")).hexdigest()
 
@@ -193,12 +200,15 @@ def send_user_reset_email(
             details={"template_key": tpl_key, "error": str(exc)},
             commit=True,
         )
-        raise HTTPException(status_code=502, detail=f"Failed to send email: {exc}")
+        # raise HTTPException(status_code=502, detail=f"Failed to send email: {exc}")
+        # Gene - Dec, 17, 2026: Include active provider and sender address in delivery failure details
+        raise HTTPException(status_code=502, detail=f"Failed to send email via {_sender_desc(cfg)}: {exc}")
 
     duration_ms = int((time.perf_counter() - t0) * 1000)
     if not result["sent_to"]:
         conn.execute("DELETE FROM password_reset_tokens WHERE token_hash = ?", (token_hash,))
-        err_msg = result["failed"][0]["error"] if result["failed"] else "SMTP server rejected recipient"
+        # err_msg = result["failed"][0]["error"] if result["failed"] else "SMTP server rejected recipient"
+        err_msg = result["failed"][0]["error"] if result["failed"] else f"{cfg['provider_label']} rejected recipient"
         log_email_delivery(
             conn,
             template_key=tpl_key,
@@ -225,14 +235,16 @@ def send_user_reset_email(
             entity_type="user",
             entity_id=user_id,
             target_label=to_email,
-            summary=f"SMTP rejected password reset email to {to_email}",
+            # summary=f"SMTP rejected password reset email to {to_email}",
+            summary=f"{cfg['provider_label']} rejected password reset email to {to_email}",
             user=current_user,
             status="failed",
             request=request,
             details={"template_key": tpl_key, "error": err_msg},
             commit=True,
         )
-        raise HTTPException(status_code=502, detail=f"Failed to send email: {err_msg}")
+        # raise HTTPException(status_code=502, detail=f"Failed to send email: {err_msg}")
+        raise HTTPException(status_code=502, detail=f"Failed to send email via {_sender_desc(cfg)}: {err_msg}")
 
     log_email_delivery(
         conn,
@@ -272,7 +284,15 @@ def send_user_reset_email(
     conn.execute("DELETE FROM password_reset_tokens WHERE expires_at <= ?", (now_iso,))
     conn.commit()
 
-    return {"ok": True, "sent_to": to_email, "expires_at": expires_iso}
+    # return {"ok": True, "sent_to": to_email, "expires_at": expires_iso}
+    # Gene - Dec, 17, 2026: Return active provider and sender email with reset link response
+    return {
+        "ok": True,
+        "sent_to": to_email,
+        "expires_at": expires_iso,
+        "provider": cfg["provider"],
+        "from_email": cfg["from_email"],
+    }
 
 
 @router.post("/auth/password-reset/verify")
@@ -450,7 +470,9 @@ def email_article_link(
             details={"sent_count": 0, "failed_count": len(valid_emails), "template_key": tpl_key, "error": str(exc)},
             commit=True,
         )
-        raise HTTPException(status_code=502, detail=f"Failed to send email: {exc}")
+        # raise HTTPException(status_code=502, detail=f"Failed to send email: {exc}")
+        # Gene - Dec, 17, 2026: Include active provider and sender address in share delivery errors
+        raise HTTPException(status_code=502, detail=f"Failed to send email via {_sender_desc(cfg)}: {exc}")
 
     duration_ms = int((time.perf_counter() - t0) * 1000)
     for addr in result["sent_to"]:
@@ -499,21 +521,24 @@ def email_article_link(
         )
 
     if not result["sent_to"]:
-        err_msg = result["failed"][0]["error"] if result["failed"] else "SMTP server rejected all recipients"
+        # err_msg = result["failed"][0]["error"] if result["failed"] else "SMTP server rejected all recipients"
+        err_msg = result["failed"][0]["error"] if result["failed"] else f"{cfg['provider_label']} rejected all recipients"
         log_audit(
             conn,
             action="email.document_share",
             entity_type="article",
             entity_id=row["id"],
             target_label=row["title"] or "",
-            summary=f"SMTP rejected sharing guide '{row['title']}'",
+            # summary=f"SMTP rejected sharing guide '{row['title']}'",
+            summary=f"{cfg['provider_label']} rejected sharing guide '{row['title']}'",
             user=user,
             status="failed",
             request=request,
             details={"sent_count": 0, "failed_count": len(result["failed"]), "template_key": tpl_key, "error": err_msg},
             commit=True,
         )
-        raise HTTPException(status_code=502, detail=f"Failed to send email: {err_msg}")
+        # raise HTTPException(status_code=502, detail=f"Failed to send email: {err_msg}")
+        raise HTTPException(status_code=502, detail=f"Failed to send email via {_sender_desc(cfg)}: {err_msg}")
 
     log_audit(
         conn,
@@ -524,15 +549,25 @@ def email_article_link(
         summary=f"Shared guide '{row['title']}' with {len(result['sent_to'])} recipient(s)",
         user=user,
         request=request,
-        details={"sent_count": len(result["sent_to"]), "failed_count": len(result["failed"]), "template_key": tpl_key},
+        details={"sent_count": len(result['sent_to']), "failed_count": len(result['failed']), "template_key": tpl_key},
     )
 
+    # return {
+    #     "ok": True,
+    #     "sent_to": result["sent_to"],
+    #     "failed": result["failed"],
+    #     "count": len(result["sent_to"]),
+    #     "url": doc_url,
+    # }
+    # Gene - Dec, 17, 2026: Return active provider and sender email with document share response
     return {
         "ok": True,
         "sent_to": result["sent_to"],
         "failed": result["failed"],
         "count": len(result["sent_to"]),
         "url": doc_url,
+        "provider": cfg["provider"],
+        "from_email": cfg["from_email"],
     }
 
 
@@ -582,7 +617,8 @@ def send_settings_test_email(
             from_email=cfg["from_email"],
             user=user,
             related_entity_type="settings",
-            related_label="SMTP Test Email",
+            # related_label="SMTP Test Email",
+            related_label=f"{cfg['provider_label']} Test Email",
             body_preview=preview_text,
             duration_ms=duration_ms,
             request=request,
@@ -592,18 +628,21 @@ def send_settings_test_email(
             action="email.test_send",
             entity_type="settings",
             target_label=to_email,
-            summary=f"SMTP test email failed to {to_email}",
+            # summary=f"SMTP test email failed to {to_email}",
+            summary=f"{cfg['provider_label']} test email failed to {to_email}",
             user=user,
             status="failed",
             request=request,
             details={"template_key": tpl_key, "error": str(exc)},
             commit=True,
         )
-        raise HTTPException(status_code=502, detail=f"Failed to send test email: {exc}")
+        # raise HTTPException(status_code=502, detail=f"Failed to send test email: {exc}")
+        raise HTTPException(status_code=502, detail=f"Failed to send test email via {_sender_desc(cfg)}: {exc}")
 
     duration_ms = int((time.perf_counter() - t0) * 1000)
     if not result["sent_to"]:
-        err_msg = result["failed"][0]["error"] if result["failed"] else "SMTP server rejected recipient"
+        # err_msg = result["failed"][0]["error"] if result["failed"] else "SMTP server rejected recipient"
+        err_msg = result["failed"][0]["error"] if result["failed"] else f"{cfg['provider_label']} rejected recipient"
         log_email_delivery(
             conn,
             template_key=tpl_key,
@@ -618,7 +657,8 @@ def send_settings_test_email(
             from_email=cfg["from_email"],
             user=user,
             related_entity_type="settings",
-            related_label="SMTP Test Email",
+            # related_label="SMTP Test Email",
+            related_label=f"{cfg['provider_label']} Test Email",
             body_preview=preview_text,
             duration_ms=duration_ms,
             request=request,
@@ -628,14 +668,16 @@ def send_settings_test_email(
             action="email.test_send",
             entity_type="settings",
             target_label=to_email,
-            summary=f"SMTP test email rejected for {to_email}",
+            # summary=f"SMTP test email rejected for {to_email}",
+            summary=f"{cfg['provider_label']} test email rejected for {to_email}",
             user=user,
             status="failed",
             request=request,
             details={"template_key": tpl_key, "error": err_msg},
             commit=True,
         )
-        raise HTTPException(status_code=502, detail=f"Failed to send test email: {err_msg}")
+        # raise HTTPException(status_code=502, detail=f"Failed to send test email: {err_msg}")
+        raise HTTPException(status_code=502, detail=f"Failed to send test email via {_sender_desc(cfg)}: {err_msg}")
 
     log_email_delivery(
         conn,
@@ -650,7 +692,8 @@ def send_settings_test_email(
         from_email=cfg["from_email"],
         user=user,
         related_entity_type="settings",
-        related_label="SMTP Test Email",
+        # related_label="SMTP Test Email",
+        related_label=f"{cfg['provider_label']} Test Email",
         body_preview=preview_text,
         duration_ms=duration_ms,
         request=request,
@@ -660,10 +703,12 @@ def send_settings_test_email(
         action="email.test_send",
         entity_type="settings",
         target_label=to_email,
-        summary=f"Sent SMTP test email to {to_email}",
+        # summary=f"Sent SMTP test email to {to_email}",
+        summary=f"Sent {cfg['provider_label']} test email to {to_email}",
         user=user,
         request=request,
         details={"template_key": tpl_key},
     )
 
-    return {"ok": True, "sent_to": to_email}
+    # return {"ok": True, "sent_to": to_email}
+    return {"ok": True, "sent_to": to_email, "provider": cfg["provider"], "from_email": cfg["from_email"]}

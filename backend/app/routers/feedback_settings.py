@@ -299,9 +299,11 @@ def get_app_settings(user=Depends(require_permission("settings.manage")), conn=D
         "smtp_password_set": smtp["password_set"],
         "smtp_password_masked": smtp["password_masked"],
         "smtp_configured": smtp["configured"],
-        # Gene - Dec, 17, 2026: Expose masked Resend API key status
+        # Gene - Dec, 17, 2026: Expose masked Resend API key status, sandbox flag, and reset expiry hours
         "resend_api_key_set": smtp["resend_api_key_set"],
         "resend_api_key_masked": smtp["resend_api_key_masked"],
+        "resend_sandbox": smtp["resend_sandbox"],
+        "reset_expire_hours": smtp["reset_expire_hours"],
         "mandrill_tags": smtp["mandrill_tags"],
         "mandrill_subaccount": smtp["mandrill_subaccount"],
         "mandrill_track_opens": smtp["mandrill_track_opens"],
