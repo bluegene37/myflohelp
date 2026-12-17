@@ -358,6 +358,159 @@ export const WORKFLOW_TEMPLATES = [
         { id: 'e9', from: 'i7', to: 'i8', label: 'Document', style: 'solid', arrow: 'forward', color: 'teal', fromPort: 'bottom', toPort: 'top' }
       ]
     }
+  },
+  // Gene - Dec, 17, 2026: Product and business workflow templates derived from myflo.com.au
+  {
+    id: 'myflo-master-lifecycle',
+    name: 'myFLO Master Business Flow',
+    description: 'End-to-end myFLO workflow from customer request and quoting to offline mobile execution, invoicing, ERP sync, and asset follow-up.',
+    spec: {
+      v: 1,
+      title: 'myFLO Master Business Flow',
+      background: 'grid',
+      nodes: [
+        { id: 'm1', shape: 'pill', label: 'Lead or Request', subtitle: 'Web, phone, or Portal', x: 40, y: 72, w: 172, h: 62, color: 'emerald' },
+        { id: 'm2', shape: 'doc', label: 'Quote & Price Book', subtitle: 'Templates & supplier rates', x: 272, y: 64, w: 180, h: 78, color: 'teal' },
+        { id: 'm3', shape: 'diamond', label: 'Quote Approved?', subtitle: 'Client sign-off', x: 512, y: 54, w: 152, h: 96, color: 'amber' },
+        { id: 'm4', shape: 'rect', label: 'Schedule & Roster', subtitle: 'Zones, stock & weather', x: 728, y: 66, w: 180, h: 72, color: 'blue' },
+        { id: 'm5', shape: 'rect', label: 'Mobile or Contractor', subtitle: 'Offline app, QR, or Portal', x: 968, y: 66, w: 184, h: 72, color: 'teal' },
+        { id: 'm6', shape: 'rect', label: 'Forms, Parts & Pay', subtitle: 'Checklists, photos, card', x: 968, y: 236, w: 184, h: 72, color: 'emerald' },
+        { id: 'm7', shape: 'doc', label: 'Invoice & Costing', subtitle: 'Timesheets & bills', x: 728, y: 232, w: 180, h: 80, color: 'amber' },
+        { id: 'm8', shape: 'cylinder', label: 'Accounting / ERP', subtitle: 'MYOB & back-office sync', x: 500, y: 230, w: 176, h: 84, color: 'dark' },
+        { id: 'm9', shape: 'cylinder', label: 'Assets & Compliance', subtitle: 'Site maps & audits', x: 272, y: 230, w: 180, h: 84, color: 'violet' },
+        { id: 'm10', shape: 'rect', label: 'Dashboards & Help', subtitle: 'Live KPIs & myFLO Help', x: 40, y: 236, w: 172, h: 72, color: 'slate' }
+      ],
+      edges: [
+        { id: 'e1', from: 'm1', to: 'm2', label: 'CRM', style: 'solid', arrow: 'forward', color: 'emerald', fromPort: 'right', toPort: 'left' },
+        { id: 'e2', from: 'm2', to: 'm3', label: 'Send', style: 'solid', arrow: 'forward', color: 'blue', fromPort: 'right', toPort: 'left' },
+        { id: 'e3', from: 'm3', to: 'm4', label: 'Yes', style: 'solid', arrow: 'forward', color: 'emerald', fromPort: 'right', toPort: 'left' },
+        { id: 'e4', from: 'm3', to: 'm2', label: 'Revise', style: 'dashed', arrow: 'forward', color: 'rose', fromPort: 'top', toPort: 'top' },
+        { id: 'e5', from: 'm4', to: 'm5', label: 'Dispatch', style: 'solid', arrow: 'forward', color: 'blue', fromPort: 'right', toPort: 'left' },
+        { id: 'e6', from: 'm5', to: 'm6', label: 'Execute', style: 'solid', arrow: 'forward', color: 'emerald', fromPort: 'bottom', toPort: 'top' },
+        { id: 'e7', from: 'm6', to: 'm7', label: 'Complete', style: 'solid', arrow: 'forward', color: 'amber', fromPort: 'left', toPort: 'right' },
+        { id: 'e8', from: 'm7', to: 'm8', label: 'Sync', style: 'solid', arrow: 'forward', color: 'amber', fromPort: 'left', toPort: 'right' },
+        { id: 'e9', from: 'm8', to: 'm9', label: 'Update', style: 'solid', arrow: 'forward', color: 'violet', fromPort: 'left', toPort: 'right' },
+        { id: 'e10', from: 'm9', to: 'm10', label: 'Track', style: 'solid', arrow: 'forward', color: 'slate', fromPort: 'left', toPort: 'right' },
+        { id: 'e11', from: 'm9', to: 'm4', label: 'Next cycle', style: 'dashed', arrow: 'forward', color: 'rose', fromPort: 'bottom', toPort: 'bottom' }
+      ]
+    }
+  },
+  {
+    id: 'myflo-sales-onboarding',
+    name: 'myFLO Client Rollout Flow',
+    description: 'How prospective teams move from demo on myflo.com.au to Business or Enterprise configuration and live rollout.',
+    spec: {
+      v: 1,
+      title: 'myFLO Sales & Client Rollout Flow',
+      background: 'grid',
+      nodes: [
+        { id: 'r1', shape: 'pill', label: 'Demo or Inquiry', subtitle: 'myflo.com.au / 1300 784 660', x: 40, y: 144, w: 180, h: 62, color: 'emerald' },
+        { id: 'r2', shape: 'diamond', label: 'Team Size?', subtitle: '6-50 vs 51+ staff', x: 284, y: 126, w: 152, h: 96, color: 'amber' },
+        { id: 'r3', shape: 'rect', label: 'myFLO Business', subtitle: 'Master data & portals', x: 500, y: 56, w: 180, h: 72, color: 'emerald' },
+        { id: 'r4', shape: 'rect', label: 'myFLO Enterprise', subtitle: 'Multi-dept & custom ERP', x: 500, y: 224, w: 180, h: 72, color: 'violet' },
+        { id: 'r5', shape: 'doc', label: 'Tailored Quote', subtitle: 'Office & field headcount', x: 744, y: 136, w: 176, h: 78, color: 'blue' },
+        { id: 'r6', shape: 'rect', label: 'Configure Modules', subtitle: 'Forms, ERP, SMS & email', x: 984, y: 140, w: 180, h: 72, color: 'teal' },
+        { id: 'r7', shape: 'pill', label: 'Train & Go Live', subtitle: 'Support & Help Center', x: 1228, y: 144, w: 176, h: 62, color: 'dark' }
+      ],
+      edges: [
+        { id: 'e1', from: 'r1', to: 'r2', label: 'Scope', style: 'solid', arrow: 'forward', color: 'emerald', fromPort: 'right', toPort: 'left' },
+        { id: 'e2', from: 'r2', to: 'r3', label: '6-50', style: 'solid', arrow: 'forward', color: 'emerald', fromPort: 'top', toPort: 'left' },
+        { id: 'e3', from: 'r2', to: 'r4', label: '51+', style: 'solid', arrow: 'forward', color: 'violet', fromPort: 'bottom', toPort: 'left' },
+        { id: 'e4', from: 'r3', to: 'r5', label: '', style: 'solid', arrow: 'forward', color: 'blue', fromPort: 'right', toPort: 'left' },
+        { id: 'e5', from: 'r4', to: 'r5', label: '', style: 'solid', arrow: 'forward', color: 'violet', fromPort: 'right', toPort: 'left' },
+        { id: 'e6', from: 'r5', to: 'r6', label: 'Approved', style: 'solid', arrow: 'forward', color: 'teal', fromPort: 'right', toPort: 'left' },
+        { id: 'e7', from: 'r6', to: 'r7', label: 'Launch', style: 'solid', arrow: 'forward', color: 'emerald', fromPort: 'right', toPort: 'left' }
+      ]
+    }
+  },
+  {
+    id: 'myflo-asset-maintenance',
+    name: 'myFLO Asset & Defect Flow',
+    description: 'Programmed asset maintenance with QR scanning, site plotting, defect capture, and compliance updates.',
+    spec: {
+      v: 1,
+      title: 'myFLO Asset & Defect Maintenance',
+      background: 'grid',
+      nodes: [
+        { id: 'a1', shape: 'pill', label: 'Maintenance Due', subtitle: 'Programmed or ad-hoc', x: 40, y: 144, w: 172, h: 62, color: 'emerald' },
+        { id: 'a2', shape: 'rect', label: 'Scan Asset QR', subtitle: 'Mobile site login', x: 268, y: 140, w: 172, h: 72, color: 'teal' },
+        { id: 'a3', shape: 'rect', label: 'Plot & Inspect', subtitle: 'Digital form & photos', x: 496, y: 140, w: 176, h: 72, color: 'blue' },
+        { id: 'a4', shape: 'diamond', label: 'Defect Found?', subtitle: 'Compliance check', x: 728, y: 128, w: 152, h: 96, color: 'amber' },
+        { id: 'a5', shape: 'note', label: 'Log Defect', subtitle: 'Urgency & site location', x: 944, y: 56, w: 176, h: 72, color: 'rose' },
+        { id: 'a6', shape: 'pill', label: 'Create Repair Job', subtitle: 'Quote or work order', x: 1184, y: 60, w: 176, h: 62, color: 'amber' },
+        { id: 'a7', shape: 'doc', label: 'Compliance Report', subtitle: 'Audit record saved', x: 944, y: 228, w: 176, h: 78, color: 'emerald' },
+        { id: 'a8', shape: 'pill', label: 'Next Service Date', subtitle: 'Reset schedule cycle', x: 1184, y: 236, w: 176, h: 62, color: 'slate' }
+      ],
+      edges: [
+        { id: 'e1', from: 'a1', to: 'a2', label: '', style: 'solid', arrow: 'forward', color: 'emerald', fromPort: 'right', toPort: 'left' },
+        { id: 'e2', from: 'a2', to: 'a3', label: '', style: 'solid', arrow: 'forward', color: 'teal', fromPort: 'right', toPort: 'left' },
+        { id: 'e3', from: 'a3', to: 'a4', label: 'Submit', style: 'solid', arrow: 'forward', color: 'blue', fromPort: 'right', toPort: 'left' },
+        { id: 'e4', from: 'a4', to: 'a5', label: 'Yes', style: 'solid', arrow: 'forward', color: 'rose', fromPort: 'top', toPort: 'left' },
+        { id: 'e5', from: 'a5', to: 'a6', label: 'Escalate', style: 'solid', arrow: 'forward', color: 'amber', fromPort: 'right', toPort: 'left' },
+        { id: 'e6', from: 'a4', to: 'a7', label: 'Clear', style: 'solid', arrow: 'forward', color: 'emerald', fromPort: 'bottom', toPort: 'left' },
+        { id: 'e7', from: 'a7', to: 'a8', label: 'Schedule', style: 'solid', arrow: 'forward', color: 'slate', fromPort: 'right', toPort: 'left' }
+      ]
+    }
+  },
+  {
+    id: 'myflo-stock-purchasing',
+    name: 'myFLO Stock & PO Costing',
+    description: 'Manage warehouse materials, supplier price books, purchase orders, bills, and ERP job costing.',
+    spec: {
+      v: 1,
+      title: 'myFLO Materials, Purchase Orders & Job Costing',
+      background: 'grid',
+      nodes: [
+        { id: 'p1', shape: 'pill', label: 'Job Needs Parts', subtitle: 'Materials requested', x: 40, y: 144, w: 168, h: 62, color: 'blue' },
+        { id: 'p2', shape: 'diamond', label: 'In Warehouse?', subtitle: 'Stock check', x: 264, y: 126, w: 152, h: 96, color: 'amber' },
+        { id: 'p3', shape: 'cylinder', label: 'Allocate Stock', subtitle: 'Deduct warehouse qty', x: 480, y: 52, w: 176, h: 80, color: 'teal' },
+        { id: 'p4', shape: 'doc', label: 'Price Book & PO', subtitle: 'Issue purchase order', x: 480, y: 224, w: 176, h: 78, color: 'violet' },
+        { id: 'p5', shape: 'rect', label: 'Receive & Bill', subtitle: 'Match supplier bill', x: 716, y: 228, w: 172, h: 70, color: 'blue' },
+        { id: 'p6', shape: 'rect', label: 'Log Used Parts', subtitle: 'Recorded in mobile app', x: 944, y: 140, w: 176, h: 72, color: 'emerald' },
+        { id: 'p7', shape: 'rect', label: 'Calculate Costing', subtitle: 'Parts, labour & margin', x: 1172, y: 140, w: 176, h: 72, color: 'amber' },
+        { id: 'p8', shape: 'cylinder', label: 'ERP / MYOB Sync', subtitle: 'Invoices & supplier bills', x: 1396, y: 134, w: 160, h: 84, color: 'dark' }
+      ],
+      edges: [
+        { id: 'e1', from: 'p1', to: 'p2', label: '', style: 'solid', arrow: 'forward', color: 'blue', fromPort: 'right', toPort: 'left' },
+        { id: 'e2', from: 'p2', to: 'p3', label: 'Yes', style: 'solid', arrow: 'forward', color: 'teal', fromPort: 'top', toPort: 'left' },
+        { id: 'e3', from: 'p2', to: 'p4', label: 'Order', style: 'dashed', arrow: 'forward', color: 'violet', fromPort: 'bottom', toPort: 'left' },
+        { id: 'e4', from: 'p4', to: 'p5', label: 'Deliver', style: 'solid', arrow: 'forward', color: 'blue', fromPort: 'right', toPort: 'left' },
+        { id: 'e5', from: 'p3', to: 'p6', label: '', style: 'solid', arrow: 'forward', color: 'teal', fromPort: 'right', toPort: 'left' },
+        { id: 'e6', from: 'p5', to: 'p6', label: '', style: 'solid', arrow: 'forward', color: 'blue', fromPort: 'right', toPort: 'left' },
+        { id: 'e7', from: 'p6', to: 'p7', label: '', style: 'solid', arrow: 'forward', color: 'emerald', fromPort: 'right', toPort: 'left' },
+        { id: 'e8', from: 'p7', to: 'p8', label: 'Post', style: 'solid', arrow: 'forward', color: 'amber', fromPort: 'right', toPort: 'left' }
+      ]
+    }
+  },
+  {
+    id: 'myflo-field-contractor',
+    name: 'myFLO Tech vs Contractor',
+    description: 'Route approved jobs to internal crews with offline mobile & weather sync, or assign to external contractors via portal.',
+    spec: {
+      v: 1,
+      title: 'myFLO Internal Crew vs Contractor Dispatch',
+      background: 'grid',
+      nodes: [
+        { id: 'c1', shape: 'pill', label: 'Approved Job', subtitle: 'Ready for scheduling', x: 40, y: 144, w: 168, h: 62, color: 'emerald' },
+        { id: 'c2', shape: 'diamond', label: 'Crew Free?', subtitle: 'Roster & qualifications', x: 264, y: 126, w: 152, h: 96, color: 'amber' },
+        { id: 'c3', shape: 'rect', label: 'Zones & Weather', subtitle: 'Assign route & slot', x: 476, y: 54, w: 176, h: 72, color: 'blue' },
+        { id: 'c4', shape: 'rect', label: 'Mobile App Offline', subtitle: 'QR login, forms & pay', x: 708, y: 54, w: 180, h: 72, color: 'teal' },
+        { id: 'c5', shape: 'rect', label: 'Contractor Portal', subtitle: 'Assign subcontractor', x: 476, y: 224, w: 176, h: 72, color: 'violet' },
+        { id: 'c6', shape: 'doc', label: 'Contractor Bill', subtitle: 'Status & photos', x: 708, y: 220, w: 180, h: 78, color: 'blue' },
+        { id: 'c7', shape: 'rect', label: 'Customer Portal', subtitle: 'Sign-off & alerts', x: 948, y: 140, w: 176, h: 72, color: 'emerald' },
+        { id: 'c8', shape: 'pill', label: 'Invoice & Close', subtitle: 'Timesheets synced', x: 1180, y: 144, w: 168, h: 62, color: 'dark' }
+      ],
+      edges: [
+        { id: 'e1', from: 'c1', to: 'c2', label: '', style: 'solid', arrow: 'forward', color: 'emerald', fromPort: 'right', toPort: 'left' },
+        { id: 'e2', from: 'c2', to: 'c3', label: 'Internal', style: 'solid', arrow: 'forward', color: 'blue', fromPort: 'top', toPort: 'left' },
+        { id: 'e3', from: 'c3', to: 'c4', label: 'Push', style: 'solid', arrow: 'forward', color: 'teal', fromPort: 'right', toPort: 'left' },
+        { id: 'e4', from: 'c2', to: 'c5', label: 'Subbie', style: 'dashed', arrow: 'forward', color: 'violet', fromPort: 'bottom', toPort: 'left' },
+        { id: 'e5', from: 'c5', to: 'c6', label: 'Update', style: 'solid', arrow: 'forward', color: 'blue', fromPort: 'right', toPort: 'left' },
+        { id: 'e6', from: 'c4', to: 'c7', label: 'Sync', style: 'solid', arrow: 'forward', color: 'emerald', fromPort: 'right', toPort: 'left' },
+        { id: 'e7', from: 'c6', to: 'c7', label: 'Review', style: 'solid', arrow: 'forward', color: 'violet', fromPort: 'right', toPort: 'left' },
+        { id: 'e8', from: 'c7', to: 'c8', label: 'Bill', style: 'solid', arrow: 'forward', color: 'amber', fromPort: 'right', toPort: 'left' }
+      ]
+    }
   }
 ]
 

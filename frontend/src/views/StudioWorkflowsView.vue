@@ -534,13 +534,17 @@ const allowedAudiences = computed(() =>
 )
 
 const starterTemplates = computed(() => {
-  const wf = WORKFLOW_TEMPLATES.filter((t) => t.id !== 'blank').map((t) => ({
-    id: t.id,
-    kind: 'workflow',
-    name: t.name,
-    description: t.description || `${t.spec.nodes.length} steps and ${t.spec.edges.length} arrows`,
-    code: JSON.stringify(t.spec, null, 2)
-  }))
+  // Gene - Dec, 17, 2026: List myFLO product & business flows before general templates
+  const wf = WORKFLOW_TEMPLATES.filter((t) => t.id !== 'blank')
+    .slice()
+    .sort((a, b) => Number(b.id.startsWith('myflo-')) - Number(a.id.startsWith('myflo-')))
+    .map((t) => ({
+      id: t.id,
+      kind: 'workflow',
+      name: t.name,
+      description: t.description || `${t.spec.nodes.length} steps and ${t.spec.edges.length} arrows`,
+      code: JSON.stringify(t.spec, null, 2)
+    }))
   const ch = CHART_TEMPLATES.map((t) => ({
     id: t.id,
     kind: 'chart',
@@ -555,6 +559,7 @@ const starterTemplates = computed(() => {
     description: 'Editable Mermaid diagram definition',
     code: t.code
   }))
+  // return [...wf, ...ch, ...mm]
   return [...wf, ...ch, ...mm]
 })
 
