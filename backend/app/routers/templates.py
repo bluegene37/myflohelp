@@ -2,7 +2,7 @@
 import json
 import sqlite3
 from typing import Any
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from ..auth import (
     allowed_audiences_for_user,
     ensure_can_access_audience,
@@ -14,6 +14,7 @@ from ..auth import (
 from ..database import get_db, utc_now_iso
 from ..markdown_utils import slugify
 from ..models.schemas import TemplateCreateRequest, TemplateUpdateRequest
+from ..services.audit_service import log_audit
 
 router = APIRouter(prefix="/api/v1/templates", tags=["templates"])
 
@@ -99,7 +100,7 @@ def get_template(template_id: int, user=Depends(require_staff), conn=Depends(get
 
 @router.post("", status_code=201)
 # def create_template(body: TemplateCreateRequest, user=Depends(require_staff), conn=Depends(get_db)):
-def create_template(body: TemplateCreateRequest, user=Depends(require_permission("templates.manage")), conn=Depends(get_db)):
+def create_template(body: TemplateCreateRequest, request: Request, user=Depends(require_permission("templates.manage")), conn=Depends(get_db)):
     ensure_can_access_audience(user, body.audience)
     now = utc_now_iso()
     slug = _unique_template_slug(conn, body.slug or body.name)
@@ -128,6 +129,18 @@ def create_template(body: TemplateCreateRequest, user=Depends(require_permission
         ),
     )
     row = conn.execute("SELECT * FROM article_templates WHERE id = ?", (cur.lastrowid,)).fetchone()
+    # Gene - Dec 17, 2026: Record article/snippet template actions in audit trail
+    log_audit(
+        conn,
+        action="template.create",
+        entity_type="template",
+        entity_id=cur.lastrowid,
+        target_label=row["name"],
+        summary=f"Created {body.template_kind} template '{row['name']}'",
+        user=user,
+        request=request,
+        details={"slug": slug, "kind": body.template_kind, "audience": body.audience},
+    )
     return _serialize_template(row)
 
 
@@ -135,6 +148,7 @@ def create_template(body: TemplateCreateRequest, user=Depends(require_permission
 def update_template(
     template_id: int,
     body: TemplateUpdateRequest,
+    request: Request,
     # user=Depends(require_staff),
     user=Depends(require_permission("templates.manage")),
     conn=Depends(get_db),
@@ -177,12 +191,23 @@ def update_template(
         (slug, name, description, kind, doc_type, audience, category_slug, icon, tags_json, content_md, now, template_id),
     )
     row = conn.execute("SELECT * FROM article_templates WHERE id = ?", (template_id,)).fetchone()
+    log_audit(
+        conn,
+        action="template.update",
+        entity_type="template",
+        entity_id=template_id,
+        target_label=name,
+        summary=f"Updated template '{name}'",
+        user=user,
+        request=request,
+        details={"slug": slug, "kind": kind},
+    )
     return _serialize_template(row)
 
 
 @router.post("/{template_id}/duplicate", status_code=201)
 # def duplicate_template(template_id: int, user=Depends(require_staff), conn=Depends(get_db)):
-def duplicate_template(template_id: int, user=Depends(require_permission("templates.manage")), conn=Depends(get_db)):
+def duplicate_template(template_id: int, request: Request, user=Depends(require_permission("templates.manage")), conn=Depends(get_db)):
     existing = conn.execute("SELECT * FROM article_templates WHERE id = ?", (template_id,)).fetchone()
     if not existing:
         raise HTTPException(status_code=404, detail="Template not found")
@@ -215,12 +240,23 @@ def duplicate_template(template_id: int, user=Depends(require_permission("templa
         ),
     )
     row = conn.execute("SELECT * FROM article_templates WHERE id = ?", (cur.lastrowid,)).fetchone()
+    log_audit(
+        conn,
+        action="template.duplicate",
+        entity_type="template",
+        entity_id=cur.lastrowid,
+        target_label=copy_name,
+        summary=f"Duplicated template #{template_id} into '{copy_name}'",
+        user=user,
+        request=request,
+        details={"source_template_id": template_id},
+    )
     return _serialize_template(row)
 
 
 @router.delete("/{template_id}")
 # def delete_template(template_id: int, user=Depends(require_roles("admin", "editor")), conn=Depends(get_db)):
-def delete_template(template_id: int, user=Depends(require_permission("templates.delete")), conn=Depends(get_db)):
+def delete_template(template_id: int, request: Request, user=Depends(require_permission("templates.delete")), conn=Depends(get_db)):
     existing = conn.execute("SELECT * FROM article_templates WHERE id = ?", (template_id,)).fetchone()
     if not existing:
         raise HTTPException(status_code=404, detail="Template not found")
@@ -230,4 +266,14 @@ def delete_template(template_id: int, user=Depends(require_permission("templates
             detail="Built-in templates cannot be deleted; duplicate or edit them instead",
         )
     conn.execute("DELETE FROM article_templates WHERE id = ?", (template_id,))
+    log_audit(
+        conn,
+        action="template.delete",
+        entity_type="template",
+        entity_id=template_id,
+        target_label=existing["name"],
+        summary=f"Deleted custom template '{existing['name']}'",
+        user=user,
+        request=request,
+    )
     return {"ok": True}

@@ -1,11 +1,12 @@
 # Gene - Dec, 16, 2026: Access levels, menu visibility, and permission toggles API (Super Admin managed)
 import json
 from typing import Any
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 from ..auth import require_staff, require_super_admin
 from ..database import get_db, utc_now_iso
 from ..markdown_utils import slugify
 from ..models.schemas import AccessLevelCreateRequest, AccessLevelUpdateRequest
+from ..services.audit_service import log_audit
 from ..permissions import (
     AUDIENCE_CATALOG,
     MENU_CATALOG,
@@ -87,6 +88,7 @@ def list_access_levels(user=Depends(require_staff), conn=Depends(get_db)):
 @router.post("", status_code=201)
 def create_access_level(
     body: AccessLevelCreateRequest,
+    request: Request,
     user=Depends(require_super_admin),
     conn=Depends(get_db),
 ):
@@ -119,6 +121,18 @@ def create_access_level(
         ),
     )
     row = conn.execute("SELECT * FROM access_levels WHERE id = ?", (cur.lastrowid,)).fetchone()
+    # Gene - Dec 17, 2026: Record access level creation in audit trail
+    log_audit(
+        conn,
+        action="access_level.create",
+        entity_type="access_level",
+        entity_id=cur.lastrowid,
+        target_label=row["name"],
+        summary=f"Created access level '{row['name']}' ({slug})",
+        user=user,
+        request=request,
+        details={"slug": slug, "base_role": body.base_role},
+    )
     return _serialize_level(row, 0)
 
 
@@ -126,6 +140,7 @@ def create_access_level(
 def update_access_level(
     level_id: int,
     body: AccessLevelUpdateRequest,
+    request: Request,
     user=Depends(require_super_admin),
     conn=Depends(get_db),
 ):
@@ -171,12 +186,24 @@ def update_access_level(
 
     row = conn.execute("SELECT * FROM access_levels WHERE id = ?", (level_id,)).fetchone()
     user_count = conn.execute("SELECT COUNT(*) FROM users WHERE access_level_id = ?", (level_id,)).fetchone()[0]
+    log_audit(
+        conn,
+        action="access_level.update",
+        entity_type="access_level",
+        entity_id=level_id,
+        target_label=name,
+        summary=f"Updated access level '{name}' ({existing['slug']})",
+        user=user,
+        request=request,
+        details={"slug": existing["slug"], "base_role": base_role},
+    )
     return _serialize_level(row, int(user_count))
 
 
 @router.delete("/{level_id}")
 def delete_access_level(
     level_id: int,
+    request: Request,
     user=Depends(require_super_admin),
     conn=Depends(get_db),
 ):
@@ -194,4 +221,15 @@ def delete_access_level(
         )
 
     conn.execute("DELETE FROM access_levels WHERE id = ?", (level_id,))
+    log_audit(
+        conn,
+        action="access_level.delete",
+        entity_type="access_level",
+        entity_id=level_id,
+        target_label=existing["name"],
+        summary=f"Deleted access level '{existing['name']}' ({existing['slug']})",
+        user=user,
+        request=request,
+        details={"slug": existing["slug"]},
+    )
     return {"ok": True}

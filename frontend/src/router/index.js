@@ -25,6 +25,9 @@ const StudioTemplatesView = () => import('@/views/StudioTemplatesView.vue')
 const StudioMediaView = () => import('@/views/StudioMediaView.vue')
 // Gene - Dec, 16, 2026: Lazy-load Super Admin Access Levels & Permissions view
 const StudioAccessLevelsView = () => import('@/views/StudioAccessLevelsView.vue')
+// Gene - Dec 17, 2026: Lazy-load Email Templates and Audit & Email Logs views
+const StudioEmailTemplatesView = () => import('@/views/StudioEmailTemplatesView.vue')
+const StudioAuditLogsView = () => import('@/views/StudioAuditLogsView.vue')
 
 const routes = [
   { path: '/', name: 'home', component: HomeView },
@@ -50,6 +53,8 @@ const routes = [
       { path: 'media', name: 'studio-media', component: StudioMediaView, meta: { menuKey: 'media' } },
       { path: 'categories', name: 'studio-categories', component: StudioCategoriesView, meta: { menuKey: 'categories' } },
       { path: 'access', name: 'studio-access', component: StudioAccessLevelsView, meta: { menuKey: 'access_levels', superAdminOnly: true } },
+      { path: 'email-templates', name: 'studio-email-templates', component: StudioEmailTemplatesView, meta: { menuKey: 'email_templates', permission: 'email_templates.manage' } },
+      { path: 'audit-logs', name: 'studio-audit-logs', component: StudioAuditLogsView, meta: { menuKey: 'audit_logs' } },
       { path: 'settings', name: 'studio-settings', component: StudioSettingsView, meta: { menuKey: 'settings' } }
     ]
   }

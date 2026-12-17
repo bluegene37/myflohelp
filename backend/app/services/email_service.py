@@ -10,10 +10,220 @@ from typing import Any
 from fastapi import Request
 from ..auth import _is_https_request
 from ..config import get_settings
+from .audit_service import redact_sensitive_text
 
 MAX_RECIPIENTS = 20
 _EMAIL_RE = re.compile(r"^[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]{1,64}@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+$")
 _HOST_RE = re.compile(r"^[A-Za-z0-9.\-:[\]]+$")
+# Gene - Dec 17, 2026: Regexes for email template hex accent colors and {{variable}} placeholders
+HEX_COLOR_RE = re.compile(r"^#[0-9A-Fa-f]{6}$")
+PLACEHOLDER_RE = re.compile(r"\{\{\s*([a-zA-Z0-9_]+)\s*\}\}")
+
+EMAIL_TEMPLATE_VARIABLES: dict[str, list[dict[str, str]]] = {
+    "user_reset": [
+        {"key": "site_name", "label": "Site Name", "example": "myFLO Help Center"},
+        {"key": "recipient_name", "label": "Recipient Name", "example": "Alex Taylor"},
+        {"key": "login_id", "label": "Username / Email", "example": "alex@myflo.com.au"},
+        {"key": "sender_name", "label": "Sender Name", "example": "myFLO Administrator"},
+        {"key": "reset_url", "label": "One-Time Reset URL", "example": "https://help.myflo.com.au/reset-password?token=sample"},
+        {"key": "login_url", "label": "Sign-In Page URL", "example": "https://help.myflo.com.au/login"},
+        {"key": "expire_hours", "label": "Link Expiry (Hours)", "example": "24"},
+        {"key": "support_email", "label": "Support Email", "example": "support@myflo.com.au"},
+    ],
+    "document_share": [
+        {"key": "site_name", "label": "Site Name", "example": "myFLO Help Center"},
+        {"key": "sender_name", "label": "Sender Name", "example": "myFLO Staff"},
+        {"key": "article_title", "label": "Guide Title", "example": "Job Scheduler Date Range User Guide"},
+        {"key": "article_summary", "label": "Guide Summary", "example": "Step-by-step instructions for selecting date ranges."},
+        {"key": "doc_url", "label": "Guide Link URL", "example": "https://help.myflo.com.au/docs/job-scheduler-date-range"},
+        {"key": "note", "label": "Sender Note", "example": "Please review section 2 before tomorrow's rollout."},
+        {"key": "restricted_notice", "label": "Access Notice", "example": "You will need to sign in with a staff account to open this guide."},
+        {"key": "support_email", "label": "Support Email", "example": "support@myflo.com.au"},
+    ],
+    "test_email": [
+        {"key": "site_name", "label": "Site Name", "example": "myFLO Help Center"},
+        {"key": "sender_name", "label": "Sender Name", "example": "myFLO Administrator"},
+        {"key": "support_email", "label": "Support Email", "example": "support@myflo.com.au"},
+    ],
+}
+
+EMAIL_TEMPLATE_SAMPLE_CONTEXT: dict[str, dict[str, str]] = {
+    cat: {item["key"]: item["example"] for item in items}
+    for cat, items in EMAIL_TEMPLATE_VARIABLES.items()
+}
+
+DEFAULT_EMAIL_TEMPLATES: list[dict[str, Any]] = [
+    {
+        "template_key": "user_reset",
+        "category": "user_reset",
+        "name": "Staff Password & Sign-In Link",
+        "description": "Sent to staff users when an administrator sends a one-time password setup or reset link.",
+        "subject_template": "Set your password for {{site_name}}",
+        "heading_template": "Set your password",
+        "body_text": (
+            "Hi {{recipient_name}},\n\n"
+            "{{sender_name}} sent you a link to set your password and sign in to {{site_name}}.\n\n"
+            "This link works once and expires in {{expire_hours}} hours."
+        ),
+        "cta_label": "Change Password & Sign In",
+        "accent_color": "#0A8F5C",
+        "footer_text": "",
+        "is_builtin": 1,
+        "is_default": 1,
+        "is_active": 1,
+    },
+    {
+        "template_key": "document_share",
+        "category": "document_share",
+        "name": "Document Share Notification",
+        "description": "Default email sent when sharing a Help Center guide link with one or more recipients.",
+        "subject_template": "{{article_title}} - {{site_name}}",
+        "heading_template": "{{article_title}}",
+        "body_text": "{{sender_name}} shared a guide with you from {{site_name}}.",
+        "cta_label": "Open Guide",
+        "accent_color": "#0A8F5C",
+        "footer_text": "",
+        "is_builtin": 1,
+        "is_default": 1,
+        "is_active": 1,
+    },
+    {
+        "template_key": "test_email",
+        "category": "test_email",
+        "name": "SMTP Configuration Test",
+        "description": "Diagnostic message sent from Studio Settings or Email Templates to verify SMTP delivery.",
+        "subject_template": "Test email from {{site_name}}",
+        "heading_template": "SMTP Test Email",
+        "body_text": (
+            "This is a test email from {{site_name}}.\n\n"
+            "Sent by {{sender_name}}. Your SMTP settings are working."
+        ),
+        "cta_label": "",
+        "accent_color": "#0A8F5C",
+        "footer_text": "",
+        "is_builtin": 1,
+        "is_default": 1,
+        "is_active": 1,
+    },
+]
+
+
+def seed_default_email_templates(conn: sqlite3.Connection, now: str, updated_by: int | None = None) -> None:
+    """Seed built-in email templates idempotently."""
+    for tpl in DEFAULT_EMAIL_TEMPLATES:
+        conn.execute(
+            """
+            INSERT OR IGNORE INTO email_templates (
+                template_key, category, name, description,
+                subject_template, heading_template, body_text,
+                cta_label, accent_color, footer_text,
+                is_builtin, is_default, is_active, updated_by, created_at, updated_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                tpl["template_key"],
+                tpl["category"],
+                tpl["name"],
+                tpl["description"],
+                tpl["subject_template"],
+                tpl["heading_template"],
+                tpl["body_text"],
+                tpl["cta_label"],
+                tpl["accent_color"],
+                tpl["footer_text"],
+                tpl["is_builtin"],
+                tpl["is_default"],
+                tpl["is_active"],
+                updated_by,
+                now,
+                now,
+            ),
+        )
+
+
+def get_default_email_template_def(template_key: str) -> dict[str, Any] | None:
+    """Return the built-in default definition for a built-in email template key."""
+    for tpl in DEFAULT_EMAIL_TEMPLATES:
+        if tpl["template_key"] == template_key:
+            return dict(tpl)
+    return None
+
+
+def get_email_template_for_send(
+    conn: sqlite3.Connection,
+    category: str,
+    template_key: str | None = None,
+) -> dict[str, Any] | None:
+    """Load a requested active template or the active default template for a category."""
+    if template_key and template_key.strip():
+        row = conn.execute(
+            """
+            SELECT * FROM email_templates
+            WHERE template_key = ? AND category = ? AND is_active = 1
+            LIMIT 1
+            """,
+            (template_key.strip(), category),
+        ).fetchone()
+        return dict(row) if row else None
+
+    row = conn.execute(
+        """
+        SELECT * FROM email_templates
+        WHERE category = ? AND is_active = 1
+        ORDER BY is_default DESC, is_builtin DESC, id ASC
+        LIMIT 1
+        """,
+        (category,),
+    ).fetchone()
+    if row:
+        return dict(row)
+    return get_default_email_template_def(category)
+
+
+def normalize_accent_color(raw: str | None, default: str = "#0A8F5C") -> str:
+    """Return a validated #RRGGBB hex color or the default emerald brand color."""
+    val = (raw or "").strip()
+    if HEX_COLOR_RE.match(val):
+        return val.upper()
+    return default
+
+
+def render_template_text(template_str: str, context: dict[str, Any]) -> str:
+    """Safely interpolate {{variable}} placeholders without Python format/Jinja evaluation."""
+    def _replace(match: re.Match) -> str:
+        key = match.group(1)
+        if key in context:
+            return str(context[key] if context[key] is not None else "")
+        return match.group(0)
+
+    return PLACEHOLDER_RE.sub(_replace, str(template_str or ""))
+
+
+def _body_text_to_html(body_text: str, context: dict[str, Any]) -> str:
+    rendered = render_template_text(body_text, context).strip()
+    if not rendered:
+        return ""
+    paragraphs = re.split(r"\r?\n\s*\r?\n", rendered)
+    html_parts: list[str] = []
+    for idx, para in enumerate(paragraphs):
+        clean_para = para.strip()
+        if not clean_para:
+            continue
+        esc_para = html.escape(clean_para).replace("\r\n", "\n").replace("\n", "<br>")
+        margin = "margin-top:0;" if idx == 0 else "margin:12px 0;"
+        html_parts.append(f'<p style="{margin}">{esc_para}</p>')
+    return "".join(html_parts)
+
+
+def extract_plain_preview(msg: EmailMessage, redact_tokens: bool = False) -> str:
+    """Extract a concise plain-text preview from a built EmailMessage."""
+    plain_part = msg.get_body(preferencelist=("plain",))
+    if plain_part is None:
+        return ""
+    raw = str(plain_part.get_content() or "").strip()
+    if redact_tokens:
+        raw = redact_sensitive_text(raw)
+    return raw[:1000]
 
 
 class EmailDeliveryError(RuntimeError):
@@ -155,17 +365,26 @@ def _sanitize_error(exc: Exception, password: str) -> str:
     return msg[:300]
 
 
-def _build_html_shell(site_name: str, heading: str, body_html: str, support_email: str) -> str:
+def _build_html_shell(
+    site_name: str,
+    heading: str,
+    body_html: str,
+    support_email: str,
+    accent_color: str = "#0A8F5C",
+    footer_text: str = "",
+) -> str:
     esc_site = html.escape(site_name)
     esc_heading = html.escape(heading)
     esc_support = html.escape(support_email)
-    footer_contact = f"Need help? Contact {esc_support}." if esc_support else ""
+    safe_accent = normalize_accent_color(accent_color)
+    custom_footer = html.escape(footer_text.strip()) if footer_text and footer_text.strip() else ""
+    footer_contact = custom_footer or (f"Need help? Contact {esc_support}." if esc_support else "")
     return (
         "<!doctype html><html><body style=\"margin:0;padding:24px;background:#F6FAF8;"
         "font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Arial,sans-serif;color:#10221B;\">"
         "<div style=\"max-width:600px;margin:0 auto;background:#FFFFFF;border:1px solid #E2EDE7;"
         "border-radius:14px;overflow:hidden;\">"
-        "<div style=\"background:#0A8F5C;padding:18px 24px;color:#FFFFFF;\">"
+        f"<div style=\"background:{safe_accent};padding:18px 24px;color:#FFFFFF;\">"
         f"<div style=\"font-size:12px;font-weight:600;letter-spacing:0.04em;text-transform:uppercase;opacity:0.9;\">{esc_site}</div>"
         f"<div style=\"font-size:20px;font-weight:700;margin-top:4px;\">{esc_heading}</div>"
         "</div>"
@@ -185,53 +404,87 @@ def build_user_reset_email(
     sender_name: str,
     reset_url: str,
     login_url: str,
+    template: dict[str, Any] | None = None,
 ) -> EmailMessage:
-    """Build a staff password-change and sign-in link email."""
+    """Build a staff password-change and sign-in link email using active template settings."""
+    tpl = template or get_default_email_template_def("user_reset") or {}
     site_name = cfg["site_name"]
     expire_hours = int(cfg["reset_expire_hours"])
     greet_name = full_name.strip() or login_id
-    esc_name = html.escape(greet_name)
+    accent = normalize_accent_color(tpl.get("accent_color"))
+    ctx = {
+        "site_name": site_name,
+        "recipient_name": greet_name,
+        "login_id": login_id,
+        "sender_name": sender_name,
+        "reset_url": reset_url,
+        "login_url": login_url,
+        "expire_hours": str(expire_hours),
+        "support_email": cfg.get("support_email", ""),
+    }
+
+    subject = _clean_header(render_template_text(tpl.get("subject_template") or "Set your password for {{site_name}}", ctx))[:200]
+    heading = render_template_text(tpl.get("heading_template") or "Set your password", ctx) or "Set your password"
+    cta_label = (render_template_text(tpl.get("cta_label") or "Change Password & Sign In", ctx) or "Change Password & Sign In").strip()
+    footer_text = render_template_text(tpl.get("footer_text") or "", ctx)
+
+    rendered_intro = render_template_text(
+        tpl.get("body_text")
+        or "Hi {{recipient_name}},\n\n{{sender_name}} sent you a link to set your password and sign in to {{site_name}}.\n\nThis link works once and expires in {{expire_hours}} hours.",
+        ctx,
+    ).strip()
+
     esc_login = html.escape(login_id)
-    esc_sender = html.escape(sender_name)
     esc_reset = html.escape(reset_url, quote=True)
     esc_login_url = html.escape(login_url, quote=True)
+    esc_cta = html.escape(cta_label)
 
-    plain = (
-        f"Hi {greet_name},\n\n"
-        f"{sender_name} sent you a link to set your password and sign in to {site_name}.\n\n"
-        f"Username / Email: {login_id}\n"
-        f"Set Password & Sign In: {reset_url}\n\n"
-        f"This link works once and expires in {expire_hours} hours.\n"
-        f"After you set your password, you can sign in anytime at: {login_url}\n\n"
-        "If you did not expect this email, you can ignore it.\n"
+    plain_lines = [
+        rendered_intro,
+        "",
+        f"Username / Email: {login_id}",
+        f"{cta_label}: {reset_url}",
+        "",
+        f"After you set your password, you can sign in anytime at: {login_url}",
+    ]
+    if footer_text.strip():
+        plain_lines.extend(["", footer_text.strip()])
+    plain_lines.extend(["", "If you did not expect this email, you can ignore it."])
+    plain = "\n".join(plain_lines) + "\n"
+
+    intro_html = _body_text_to_html(
+        tpl.get("body_text")
+        or "Hi {{recipient_name}},\n\n{{sender_name}} sent you a link to set your password and sign in to {{site_name}}.",
+        ctx,
     )
-
     body_html = (
-        f"<p style=\"margin-top:0;\">Hi {esc_name},</p>"
-        f"<p>{esc_sender} sent you a link to set your password and sign in to <strong>{html.escape(site_name)}</strong>.</p>"
-        "<div style=\"margin:16px 0;padding:12px 14px;background:#F6FAF8;border:1px solid #DCEAE2;border-radius:10px;font-size:13px;\">"
+        intro_html
+        + "<div style=\"margin:16px 0;padding:12px 14px;background:#F6FAF8;border:1px solid #DCEAE2;border-radius:10px;font-size:13px;\">"
         f"<strong>Username / Email:</strong> <span style=\"font-family:monospace;\">{esc_login}</span>"
         "</div>"
         "<p style=\"margin:20px 0;\">"
-        f"<a href=\"{esc_reset}\" style=\"display:inline-block;background:#0A8F5C;color:#FFFFFF;"
-        "text-decoration:none;font-weight:600;padding:11px 20px;border-radius:8px;\">Change Password &amp; Sign In</a>"
+        f"<a href=\"{esc_reset}\" style=\"display:inline-block;background:{accent};color:#FFFFFF;"
+        f"text-decoration:none;font-weight:600;padding:11px 20px;border-radius:8px;\">{esc_cta}</a>"
         "</p>"
         f"<p style=\"font-size:12px;color:#4B6359;\">This link works once and expires in {expire_hours} hours. "
         "If the button does not open, copy this link into your browser:<br>"
-        f"<a href=\"{esc_reset}\" style=\"color:#0A8F5C;word-break:break-all;\">{esc_reset}</a></p>"
+        f"<a href=\"{esc_reset}\" style=\"color:{accent};word-break:break-all;\">{esc_reset}</a></p>"
         f"<p style=\"font-size:12px;color:#4B6359;\">Sign-in page for later use: "
-        f"<a href=\"{esc_login_url}\" style=\"color:#0A8F5C;\">{esc_login_url}</a></p>"
+        f"<a href=\"{esc_login_url}\" style=\"color:{accent};\">{esc_login_url}</a></p>"
         "<p style=\"margin-bottom:0;font-size:12px;color:#4B6359;\">If you did not expect this email, you can ignore it.</p>"
     )
 
     msg = EmailMessage()
-    msg["Subject"] = _clean_header(f"Set your password for {site_name}")
+    msg["Subject"] = subject
     msg["From"] = formataddr((_clean_header(cfg["from_name"]), cfg["from_email"]))
     msg["To"] = _clean_header(to_email)
     if is_valid_email(cfg["support_email"]):
         msg["Reply-To"] = _clean_header(cfg["support_email"])
     msg.set_content(plain)
-    msg.add_alternative(_build_html_shell(site_name, "Set your password", body_html, cfg["support_email"]), subtype="html")
+    msg.add_alternative(
+        _build_html_shell(site_name, heading, body_html, cfg["support_email"], accent_color=accent, footer_text=footer_text),
+        subtype="html",
+    )
     return msg
 
 
@@ -246,38 +499,65 @@ def build_document_share_email(
     subject: str | None,
     note: str,
     is_restricted: bool,
+    template: dict[str, Any] | None = None,
 ) -> EmailMessage:
-    """Build an email sharing a Help Center document link with one recipient."""
+    """Build an email sharing a Help Center document link using active template settings."""
+    tpl = template or get_default_email_template_def("document_share") or {}
     site_name = cfg["site_name"]
+    clean_note = note.strip()[:2000]
+    restricted_notice = (
+        "You will need to sign in with a staff account to open this guide."
+        if is_restricted
+        else ""
+    )
+    accent = normalize_accent_color(tpl.get("accent_color"))
+    ctx = {
+        "site_name": site_name,
+        "sender_name": sender_name,
+        "article_title": article_title,
+        "article_summary": article_summary.strip(),
+        "doc_url": doc_url,
+        "note": clean_note,
+        "restricted_notice": restricted_notice,
+        "support_email": cfg.get("support_email", ""),
+    }
+
     clean_subject = _clean_header(subject or "")[:200]
     if not clean_subject:
-        clean_subject = _clean_header(f"{article_title} - {site_name}")[:200]
+        clean_subject = _clean_header(
+            render_template_text(tpl.get("subject_template") or "{{article_title}} - {{site_name}}", ctx)
+        )[:200] or _clean_header(f"{article_title} - {site_name}")[:200]
 
-    clean_note = note.strip()[:2000]
-    plain_lines = [
-        f"{sender_name} shared a guide with you from {site_name}.",
-        "",
-    ]
-    if clean_note:
+    heading = render_template_text(tpl.get("heading_template") or "{{article_title}}", ctx) or article_title
+    cta_label = (render_template_text(tpl.get("cta_label") or "Open Guide", ctx) or "Open Guide").strip()
+    footer_text = render_template_text(tpl.get("footer_text") or "", ctx)
+
+    raw_body_tpl = tpl.get("body_text") or "{{sender_name}} shared a guide with you from {{site_name}}."
+    note_in_body = bool(re.search(r"\{\{\s*note\s*\}\}", raw_body_tpl))
+    rendered_intro = render_template_text(raw_body_tpl, ctx).strip()
+
+    plain_lines = [rendered_intro, ""]
+    if clean_note and not note_in_body:
         plain_lines.extend([clean_note, ""])
     plain_lines.append(f"Title: {article_title}")
     if article_summary.strip():
         plain_lines.append(f"Summary: {article_summary.strip()}")
     if is_restricted:
-        plain_lines.append("Note: You will need to sign in with a staff account to open this guide.")
-    plain_lines.extend(["", f"Open Guide: {doc_url}", ""])
+        plain_lines.append(f"Note: {restricted_notice}")
+    plain_lines.extend(["", f"{cta_label}: {doc_url}", ""])
+    if footer_text.strip():
+        plain_lines.extend([footer_text.strip(), ""])
 
-    esc_sender = html.escape(sender_name)
-    esc_site = html.escape(site_name)
     esc_title = html.escape(article_title)
     esc_summary = html.escape(article_summary.strip())
     esc_url = html.escape(doc_url, quote=True)
+    esc_cta = html.escape(cta_label)
 
-    parts = [f"<p style=\"margin-top:0;\">{esc_sender} shared a guide with you from <strong>{esc_site}</strong>.</p>"]
-    if clean_note:
+    parts = [_body_text_to_html(raw_body_tpl, ctx)]
+    if clean_note and not note_in_body:
         esc_note = html.escape(clean_note).replace("\n", "<br>")
         parts.append(
-            "<div style=\"margin:14px 0;padding:12px 14px;background:#ECF7F1;border-left:4px solid #0A8F5C;"
+            f"<div style=\"margin:14px 0;padding:12px 14px;background:#ECF7F1;border-left:4px solid {accent};"
             f"border-radius:0 8px 8px 0;\">{esc_note}</div>"
         )
     parts.append(
@@ -285,7 +565,7 @@ def build_document_share_email(
         f"<div style=\"font-size:16px;font-weight:700;color:#10221B;\">{esc_title}</div>"
         + (f"<div style=\"margin-top:6px;font-size:13px;color:#4B6359;\">{esc_summary}</div>" if esc_summary else "")
         + (
-            "<div style=\"margin-top:8px;font-size:12px;color:#92400E;\">You will need to sign in with a staff account to open this guide.</div>"
+            f"<div style=\"margin-top:8px;font-size:12px;color:#92400E;\">{html.escape(restricted_notice)}</div>"
             if is_restricted
             else ""
         )
@@ -293,11 +573,11 @@ def build_document_share_email(
     )
     parts.append(
         "<p style=\"margin:20px 0;\">"
-        f"<a href=\"{esc_url}\" style=\"display:inline-block;background:#0A8F5C;color:#FFFFFF;"
-        "text-decoration:none;font-weight:600;padding:11px 20px;border-radius:8px;\">Open Guide</a>"
+        f"<a href=\"{esc_url}\" style=\"display:inline-block;background:{accent};color:#FFFFFF;"
+        f"text-decoration:none;font-weight:600;padding:11px 20px;border-radius:8px;\">{esc_cta}</a>"
         "</p>"
         "<p style=\"margin-bottom:0;font-size:12px;color:#4B6359;\">Direct link: "
-        f"<a href=\"{esc_url}\" style=\"color:#0A8F5C;word-break:break-all;\">{esc_url}</a></p>"
+        f"<a href=\"{esc_url}\" style=\"color:{accent};word-break:break-all;\">{esc_url}</a></p>"
     )
 
     msg = EmailMessage()
@@ -309,35 +589,101 @@ def build_document_share_email(
     elif is_valid_email(cfg["support_email"]):
         msg["Reply-To"] = _clean_header(cfg["support_email"])
     msg.set_content("\n".join(plain_lines))
-    msg.add_alternative(_build_html_shell(site_name, article_title, "".join(parts), cfg["support_email"]), subtype="html")
+    msg.add_alternative(
+        _build_html_shell(site_name, heading, "".join(parts), cfg["support_email"], accent_color=accent, footer_text=footer_text),
+        subtype="html",
+    )
     return msg
 
 
-def build_test_email(cfg: dict[str, Any], to_email: str, sender_name: str) -> EmailMessage:
-    """Build a brief SMTP test message triggered from Studio Settings."""
+def build_test_email(
+    cfg: dict[str, Any],
+    to_email: str,
+    sender_name: str,
+    template: dict[str, Any] | None = None,
+) -> EmailMessage:
+    """Build a brief SMTP test message using active template settings."""
+    tpl = template or get_default_email_template_def("test_email") or {}
     site_name = cfg["site_name"]
-    esc_sender = html.escape(sender_name)
-    esc_site = html.escape(site_name)
+    accent = normalize_accent_color(tpl.get("accent_color"))
+    ctx = {
+        "site_name": site_name,
+        "sender_name": sender_name,
+        "support_email": cfg.get("support_email", ""),
+    }
 
-    plain = (
-        f"This is a test email from {site_name}.\n\n"
-        f"Sent by: {sender_name}\n"
-        "Your SMTP settings are working.\n"
-    )
-    body_html = (
-        f"<p style=\"margin-top:0;\">This is a test email from <strong>{esc_site}</strong>.</p>"
-        f"<p>Sent by {esc_sender}. Your SMTP settings are working.</p>"
-    )
+    subject = _clean_header(render_template_text(tpl.get("subject_template") or "Test email from {{site_name}}", ctx))[:200]
+    heading = render_template_text(tpl.get("heading_template") or "SMTP Test Email", ctx) or "SMTP Test Email"
+    footer_text = render_template_text(tpl.get("footer_text") or "", ctx)
+    raw_body = tpl.get("body_text") or "This is a test email from {{site_name}}.\n\nSent by {{sender_name}}. Your SMTP settings are working."
+    plain = render_template_text(raw_body, ctx).strip()
+    if footer_text.strip():
+        plain = f"{plain}\n\n{footer_text.strip()}"
+    plain += "\n"
+    body_html = _body_text_to_html(raw_body, ctx)
 
     msg = EmailMessage()
-    msg["Subject"] = _clean_header(f"Test email from {site_name}")
+    msg["Subject"] = subject
     msg["From"] = formataddr((_clean_header(cfg["from_name"]), cfg["from_email"]))
     msg["To"] = _clean_header(to_email)
     if is_valid_email(cfg["support_email"]):
         msg["Reply-To"] = _clean_header(cfg["support_email"])
     msg.set_content(plain)
-    msg.add_alternative(_build_html_shell(site_name, "SMTP Test Email", body_html, cfg["support_email"]), subtype="html")
+    msg.add_alternative(
+        _build_html_shell(site_name, heading, body_html, cfg["support_email"], accent_color=accent, footer_text=footer_text),
+        subtype="html",
+    )
     return msg
+
+
+def render_email_template_preview(cfg: dict[str, Any], template: dict[str, Any]) -> dict[str, str]:
+    """Render live subject, HTML, and plain text previews for an email template using sample data."""
+    category = str(template.get("category") or "document_share")
+    sample = dict(EMAIL_TEMPLATE_SAMPLE_CONTEXT.get(category, EMAIL_TEMPLATE_SAMPLE_CONTEXT["document_share"]))
+    base_url = (cfg.get("public_base_url") or "https://help.myflo.com.au").strip().rstrip("/")
+    sample["site_name"] = cfg.get("site_name") or "myFLO Help Center"
+    sample["support_email"] = cfg.get("support_email") or "support@myflo.com.au"
+
+    if category == "user_reset":
+        msg = build_user_reset_email(
+            cfg=cfg,
+            to_email="alex@myflo.com.au",
+            full_name=sample["recipient_name"],
+            login_id=sample["login_id"],
+            sender_name=sample["sender_name"],
+            reset_url=f"{base_url}/reset-password?token=sample-preview-token",
+            login_url=f"{base_url}/login",
+            template=template,
+        )
+    elif category == "test_email":
+        msg = build_test_email(
+            cfg=cfg,
+            to_email="admin@myflo.com.au",
+            sender_name=sample["sender_name"],
+            template=template,
+        )
+    else:
+        msg = build_document_share_email(
+            cfg=cfg,
+            to_email="reader@myflo.com.au",
+            article_title=sample["article_title"],
+            article_summary=sample["article_summary"],
+            doc_url=f"{base_url}/docs/job-scheduler-date-range",
+            sender_name=sample["sender_name"],
+            reply_to_email=sample["support_email"],
+            subject=None,
+            note=sample["note"],
+            is_restricted=False,
+            template=template,
+        )
+
+    html_part = msg.get_body(preferencelist=("html",))
+    plain_part = msg.get_body(preferencelist=("plain",))
+    return {
+        "subject": str(msg["Subject"] or ""),
+        "html": str(html_part.get_content() if html_part else ""),
+        "plain": str(plain_part.get_content() if plain_part else ""),
+    }
 
 
 def send_smtp_messages(cfg: dict[str, Any], messages: list[EmailMessage]) -> dict[str, Any]:

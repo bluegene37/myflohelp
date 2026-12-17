@@ -53,6 +53,19 @@ MENU_CATALOG: list[dict[str, Any]] = [
         "description": "Configure access levels, menu visibility, and staff permissions.",
         "super_admin_only": True,
     },
+    # Gene - Dec 17, 2026: Add Email Templates and Audit & Email Logs Studio menus
+    {
+        "key": "email_templates",
+        "label": "Email Templates",
+        "description": "Customize outgoing email templates, preview branding, and send test messages.",
+        "super_admin_only": False,
+    },
+    {
+        "key": "audit_logs",
+        "label": "Audit & Email Logs",
+        "description": "Inspect activity audit trail, outgoing email delivery logs, and CSV exports.",
+        "super_admin_only": False,
+    },
     {
         "key": "settings",
         "label": "Settings & Backup",
@@ -187,6 +200,28 @@ PERMISSION_CATALOG: list[dict[str, Any]] = [
         "label": "Manage Access Levels",
         "description": "Create access levels and toggle menus or permissions. Restricted to Super Admin.",
         "super_admin_only": True,
+    },
+    # Gene - Dec 17, 2026: Granular permissions for email templates, audit trail, and email delivery logs
+    {
+        "key": "email_templates.manage",
+        "group": "Users, Settings & Security",
+        "label": "Manage Email Templates",
+        "description": "Edit built-in email templates, create custom share templates, and send template tests.",
+        "super_admin_only": False,
+    },
+    {
+        "key": "audit.view",
+        "group": "Users, Settings & Security",
+        "label": "View Audit Trail",
+        "description": "Inspect and export the staff activity and security audit log.",
+        "super_admin_only": False,
+    },
+    {
+        "key": "email_logs.view",
+        "group": "Users, Settings & Security",
+        "label": "View Email Logs",
+        "description": "Inspect and export outgoing SMTP delivery logs and error details.",
+        "super_admin_only": False,
     },
 ]
 

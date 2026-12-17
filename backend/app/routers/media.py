@@ -1,11 +1,12 @@
 # Gene - Dec, 16, 2026: Media Library endpoints for browsing, labeling, and pruning screenshots
 import re
 from typing import Any
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from ..auth import require_permission, require_roles, require_staff
 from ..config import get_settings
 from ..database import get_db
 from ..models.schemas import MediaUpdateRequest
+from ..services.audit_service import log_audit
 
 router = APIRouter(prefix="/api/v1/media", tags=["media"])
 
@@ -72,6 +73,7 @@ def list_media(
 def update_media(
     media_id: int,
     body: MediaUpdateRequest,
+    request: Request,
     # user=Depends(require_staff),
     user=Depends(require_permission("media.upload")),
     conn=Depends(get_db),
@@ -87,6 +89,18 @@ def update_media(
         (alt_text, filename, media_id),
     )
     row = conn.execute("SELECT * FROM media_assets WHERE id = ?", (media_id,)).fetchone()
+    # Gene - Dec 17, 2026: Record media metadata updates and deletions in audit trail
+    log_audit(
+        conn,
+        action="media.update",
+        entity_type="media",
+        entity_id=media_id,
+        target_label=row["filename"],
+        summary=f"Updated media asset '{row['filename']}'",
+        user=user,
+        request=request,
+        details={"alt_text": row["alt_text"]},
+    )
     return {
         "id": row["id"],
         "sha256": row["sha256"],
@@ -105,6 +119,7 @@ def update_media(
 @router.delete("/{media_id}")
 def delete_media(
     media_id: int,
+    request: Request,
     force: bool = Query(default=False),
     # user=Depends(require_roles("admin", "editor")),
     user=Depends(require_permission("media.delete")),
@@ -133,4 +148,15 @@ def delete_media(
         except OSError:
             pass
 
+    log_audit(
+        conn,
+        action="media.delete",
+        entity_type="media",
+        entity_id=media_id,
+        target_label=existing["filename"],
+        summary=f"Deleted media asset '{existing['filename']}'",
+        user=user,
+        request=request,
+        details={"force": force, "removed_refs": len(refs)},
+    )
     return {"ok": True, "deleted_id": media_id, "removed_refs": len(refs)}

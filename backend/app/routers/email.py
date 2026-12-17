@@ -2,6 +2,7 @@
 from datetime import datetime, timedelta, timezone
 import hashlib
 import secrets
+import time
 from fastapi import APIRouter, Body, Depends, HTTPException, Request, Response
 from ..auth import (
     can_view_article,
@@ -19,12 +20,15 @@ from ..models.schemas import (
     TestEmailRequest,
 )
 from ..rate_limit import email_send_limiter, password_reset_limiter
+from ..services.audit_service import log_audit, log_email_delivery
 from ..services.email_service import (
     MAX_RECIPIENTS,
     EmailDeliveryError,
     build_document_share_email,
     build_test_email,
     build_user_reset_email,
+    extract_plain_preview,
+    get_email_template_for_send,
     get_smtp_config,
     is_valid_email,
     parse_recipient_emails,
@@ -131,6 +135,9 @@ def send_user_reset_email(
     reset_url = f"{base_url}/reset-password?token={raw_token}"
     login_url = f"{base_url}/login"
     sender_name = (current_user.get("full_name") or current_user.get("email") or "myFLO Admin").strip()
+    # Gene - Dec 17, 2026: Render reset email from editable template and log delivery outcome
+    tpl = get_email_template_for_send(conn, "user_reset")
+    tpl_key = (tpl or {}).get("template_key") or "user_reset"
     msg = build_user_reset_email(
         cfg=cfg,
         to_email=to_email,
@@ -139,20 +146,114 @@ def send_user_reset_email(
         sender_name=sender_name,
         reset_url=reset_url,
         login_url=login_url,
+        template=tpl,
     )
+    preview_text = extract_plain_preview(msg, redact_tokens=True)
 
+    t0 = time.perf_counter()
     try:
         result = send_smtp_messages(cfg, [msg])
     except EmailDeliveryError as exc:
+        duration_ms = int((time.perf_counter() - t0) * 1000)
         conn.execute("DELETE FROM password_reset_tokens WHERE token_hash = ?", (token_hash,))
-        conn.commit()
+        log_email_delivery(
+            conn,
+            template_key=tpl_key,
+            recipient_email=to_email,
+            subject=msg["Subject"],
+            status="failed",
+            error_message=str(exc),
+            smtp_host=cfg["host"],
+            smtp_port=cfg["port"],
+            from_email=cfg["from_email"],
+            user=current_user,
+            related_entity_type="user",
+            related_entity_id=user_id,
+            related_label=stored_login,
+            body_preview=preview_text,
+            duration_ms=duration_ms,
+            request=request,
+        )
+        log_audit(
+            conn,
+            action="email.reset_send",
+            entity_type="user",
+            entity_id=user_id,
+            target_label=to_email,
+            summary=f"Failed sending password reset email to {to_email}",
+            user=current_user,
+            status="failed",
+            request=request,
+            details={"template_key": tpl_key, "error": str(exc)},
+            commit=True,
+        )
         raise HTTPException(status_code=502, detail=f"Failed to send email: {exc}")
 
+    duration_ms = int((time.perf_counter() - t0) * 1000)
     if not result["sent_to"]:
         conn.execute("DELETE FROM password_reset_tokens WHERE token_hash = ?", (token_hash,))
-        conn.commit()
         err_msg = result["failed"][0]["error"] if result["failed"] else "SMTP server rejected recipient"
+        log_email_delivery(
+            conn,
+            template_key=tpl_key,
+            recipient_email=to_email,
+            subject=msg["Subject"],
+            status="failed",
+            error_message=err_msg,
+            smtp_host=cfg["host"],
+            smtp_port=cfg["port"],
+            from_email=cfg["from_email"],
+            user=current_user,
+            related_entity_type="user",
+            related_entity_id=user_id,
+            related_label=stored_login,
+            body_preview=preview_text,
+            duration_ms=duration_ms,
+            request=request,
+        )
+        log_audit(
+            conn,
+            action="email.reset_send",
+            entity_type="user",
+            entity_id=user_id,
+            target_label=to_email,
+            summary=f"SMTP rejected password reset email to {to_email}",
+            user=current_user,
+            status="failed",
+            request=request,
+            details={"template_key": tpl_key, "error": err_msg},
+            commit=True,
+        )
         raise HTTPException(status_code=502, detail=f"Failed to send email: {err_msg}")
+
+    log_email_delivery(
+        conn,
+        template_key=tpl_key,
+        recipient_email=to_email,
+        subject=msg["Subject"],
+        status="sent",
+        smtp_host=cfg["host"],
+        smtp_port=cfg["port"],
+        from_email=cfg["from_email"],
+        user=current_user,
+        related_entity_type="user",
+        related_entity_id=user_id,
+        related_label=stored_login,
+        body_preview=preview_text,
+        duration_ms=duration_ms,
+        request=request,
+    )
+    log_audit(
+        conn,
+        action="email.reset_send",
+        entity_type="user",
+        entity_id=user_id,
+        target_label=to_email,
+        summary=f"Sent password reset email to {to_email}",
+        user=current_user,
+        request=request,
+        details={"template_key": tpl_key},
+    )
 
     conn.execute(
         "DELETE FROM password_reset_tokens WHERE user_id = ? AND token_hash != ? AND used_at IS NULL",
@@ -221,6 +322,18 @@ def confirm_password_reset(
         "DELETE FROM password_reset_tokens WHERE user_id = ? AND used_at IS NULL",
         (row["user_id"],),
     )
+    # Gene - Dec 17, 2026: Record completed password reset in audit trail without token or password
+    log_audit(
+        conn,
+        action="auth.password_reset",
+        entity_type="user",
+        entity_id=row["user_id"],
+        target_label=row["email"],
+        summary=f"Password reset completed via link for {row['email']}",
+        actor_email=row["email"],
+        actor_name=row["full_name"] or row["email"],
+        request=request,
+    )
     clear_auth_cookie(response, request)
     return {"ok": True, "email": row["email"]}
 
@@ -255,6 +368,12 @@ def email_article_link(
             detail="Email (SMTP) is not configured yet. Ask an admin to set it up in Studio Settings.",
         )
 
+    # Gene - Dec 17, 2026: Resolve requested or default document_share template before building messages
+    tpl = get_email_template_for_send(conn, "document_share", body.template_key)
+    if body.template_key and body.template_key.strip() and not tpl:
+        raise HTTPException(status_code=400, detail="Email template not found")
+    tpl_key = (tpl or {}).get("template_key") or "document_share"
+
     note = (body.message or "").strip()[:2000]
     base_url = resolve_public_base_url(request, cfg)
     doc_url = f"{base_url}/docs/{row['slug']}"
@@ -274,18 +393,122 @@ def email_article_link(
             subject=body.subject,
             note=note,
             is_restricted=is_restricted,
+            template=tpl,
         )
         for addr in valid_emails
     ]
+    msg_by_recipient = {addr: m for addr, m in zip(valid_emails, messages)}
 
+    t0 = time.perf_counter()
     try:
         result = send_smtp_messages(cfg, messages)
     except EmailDeliveryError as exc:
+        duration_ms = int((time.perf_counter() - t0) * 1000)
+        for addr in valid_emails:
+            m = msg_by_recipient[addr]
+            log_email_delivery(
+                conn,
+                template_key=tpl_key,
+                recipient_email=addr,
+                subject=m["Subject"],
+                status="failed",
+                error_message=str(exc),
+                smtp_host=cfg["host"],
+                smtp_port=cfg["port"],
+                from_email=cfg["from_email"],
+                user=user,
+                related_entity_type="article",
+                related_entity_id=row["id"],
+                related_label=row["title"] or "",
+                body_preview=extract_plain_preview(m),
+                duration_ms=duration_ms,
+                request=request,
+            )
+        log_audit(
+            conn,
+            action="email.document_share",
+            entity_type="article",
+            entity_id=row["id"],
+            target_label=row["title"] or "",
+            summary=f"Failed emailing guide '{row['title']}' to {len(valid_emails)} recipient(s)",
+            user=user,
+            status="failed",
+            request=request,
+            details={"sent_count": 0, "failed_count": len(valid_emails), "template_key": tpl_key, "error": str(exc)},
+            commit=True,
+        )
         raise HTTPException(status_code=502, detail=f"Failed to send email: {exc}")
+
+    duration_ms = int((time.perf_counter() - t0) * 1000)
+    for addr in result["sent_to"]:
+        m = msg_by_recipient.get(addr)
+        log_email_delivery(
+            conn,
+            template_key=tpl_key,
+            recipient_email=addr,
+            subject=m["Subject"] if m else "",
+            status="sent",
+            smtp_host=cfg["host"],
+            smtp_port=cfg["port"],
+            from_email=cfg["from_email"],
+            user=user,
+            related_entity_type="article",
+            related_entity_id=row["id"],
+            related_label=row["title"] or "",
+            body_preview=extract_plain_preview(m) if m else "",
+            duration_ms=duration_ms,
+            request=request,
+        )
+    for item in result["failed"]:
+        addr = item["email"]
+        m = msg_by_recipient.get(addr)
+        log_email_delivery(
+            conn,
+            template_key=tpl_key,
+            recipient_email=addr,
+            subject=m["Subject"] if m else "",
+            status="failed",
+            error_message=item["error"],
+            smtp_host=cfg["host"],
+            smtp_port=cfg["port"],
+            from_email=cfg["from_email"],
+            user=user,
+            related_entity_type="article",
+            related_entity_id=row["id"],
+            related_label=row["title"] or "",
+            body_preview=extract_plain_preview(m) if m else "",
+            duration_ms=duration_ms,
+            request=request,
+        )
 
     if not result["sent_to"]:
         err_msg = result["failed"][0]["error"] if result["failed"] else "SMTP server rejected all recipients"
+        log_audit(
+            conn,
+            action="email.document_share",
+            entity_type="article",
+            entity_id=row["id"],
+            target_label=row["title"] or "",
+            summary=f"SMTP rejected sharing guide '{row['title']}'",
+            user=user,
+            status="failed",
+            request=request,
+            details={"sent_count": 0, "failed_count": len(result["failed"]), "template_key": tpl_key, "error": err_msg},
+            commit=True,
+        )
         raise HTTPException(status_code=502, detail=f"Failed to send email: {err_msg}")
+
+    log_audit(
+        conn,
+        action="email.document_share",
+        entity_type="article",
+        entity_id=row["id"],
+        target_label=row["title"] or "",
+        summary=f"Shared guide '{row['title']}' with {len(result['sent_to'])} recipient(s)",
+        user=user,
+        request=request,
+        details={"sent_count": len(result["sent_to"]), "failed_count": len(result["failed"]), "template_key": tpl_key},
+    )
 
     return {
         "ok": True,
@@ -316,15 +539,106 @@ def send_settings_test_email(
         )
 
     sender_name = (user.get("full_name") or user.get("email") or "Admin").strip()
-    msg = build_test_email(cfg, to_email, sender_name)
+    tpl = get_email_template_for_send(conn, "test_email")
+    tpl_key = (tpl or {}).get("template_key") or "test_email"
+    msg = build_test_email(cfg, to_email, sender_name, template=tpl)
+    preview_text = extract_plain_preview(msg)
 
+    t0 = time.perf_counter()
     try:
         result = send_smtp_messages(cfg, [msg])
     except EmailDeliveryError as exc:
+        duration_ms = int((time.perf_counter() - t0) * 1000)
+        log_email_delivery(
+            conn,
+            template_key=tpl_key,
+            recipient_email=to_email,
+            subject=msg["Subject"],
+            status="failed",
+            error_message=str(exc),
+            smtp_host=cfg["host"],
+            smtp_port=cfg["port"],
+            from_email=cfg["from_email"],
+            user=user,
+            related_entity_type="settings",
+            related_label="SMTP Test Email",
+            body_preview=preview_text,
+            duration_ms=duration_ms,
+            request=request,
+        )
+        log_audit(
+            conn,
+            action="email.test_send",
+            entity_type="settings",
+            target_label=to_email,
+            summary=f"SMTP test email failed to {to_email}",
+            user=user,
+            status="failed",
+            request=request,
+            details={"template_key": tpl_key, "error": str(exc)},
+            commit=True,
+        )
         raise HTTPException(status_code=502, detail=f"Failed to send test email: {exc}")
 
+    duration_ms = int((time.perf_counter() - t0) * 1000)
     if not result["sent_to"]:
         err_msg = result["failed"][0]["error"] if result["failed"] else "SMTP server rejected recipient"
+        log_email_delivery(
+            conn,
+            template_key=tpl_key,
+            recipient_email=to_email,
+            subject=msg["Subject"],
+            status="failed",
+            error_message=err_msg,
+            smtp_host=cfg["host"],
+            smtp_port=cfg["port"],
+            from_email=cfg["from_email"],
+            user=user,
+            related_entity_type="settings",
+            related_label="SMTP Test Email",
+            body_preview=preview_text,
+            duration_ms=duration_ms,
+            request=request,
+        )
+        log_audit(
+            conn,
+            action="email.test_send",
+            entity_type="settings",
+            target_label=to_email,
+            summary=f"SMTP test email rejected for {to_email}",
+            user=user,
+            status="failed",
+            request=request,
+            details={"template_key": tpl_key, "error": err_msg},
+            commit=True,
+        )
         raise HTTPException(status_code=502, detail=f"Failed to send test email: {err_msg}")
+
+    log_email_delivery(
+        conn,
+        template_key=tpl_key,
+        recipient_email=to_email,
+        subject=msg["Subject"],
+        status="sent",
+        smtp_host=cfg["host"],
+        smtp_port=cfg["port"],
+        from_email=cfg["from_email"],
+        user=user,
+        related_entity_type="settings",
+        related_label="SMTP Test Email",
+        body_preview=preview_text,
+        duration_ms=duration_ms,
+        request=request,
+    )
+    log_audit(
+        conn,
+        action="email.test_send",
+        entity_type="settings",
+        target_label=to_email,
+        summary=f"Sent SMTP test email to {to_email}",
+        user=user,
+        request=request,
+        details={"template_key": tpl_key},
+    )
 
     return {"ok": True, "sent_to": to_email}

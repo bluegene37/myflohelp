@@ -74,12 +74,29 @@
               Used for staff password links and sharing guides by email.
             </p>
           </div>
-          <span
-            class="rounded-full px-2.5 py-0.5 font-semibold"
-            :class="settings.smtp_configured ? 'bg-[#ECF7F1] text-[#0A8F5C]' : 'bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300'"
-          >
-            {{ settings.smtp_configured ? 'Configured' : 'Not Configured' }}
-          </span>
+          <div class="flex flex-wrap items-center justify-end gap-2">
+            <!-- Gene - Dec 17, 2026: Quick links to Email Templates and Email Delivery Logs -->
+            <RouterLink
+              v-if="auth.hasMenu('email_templates')"
+              to="/studio/email-templates"
+              class="text-[11px] font-semibold text-[#0A8F5C] hover:underline"
+            >
+              Email Templates
+            </RouterLink>
+            <RouterLink
+              v-if="auth.hasMenu('audit_logs')"
+              to="/studio/audit-logs?tab=email"
+              class="text-[11px] font-semibold text-[#0A8F5C] hover:underline"
+            >
+              Email Logs
+            </RouterLink>
+            <span
+              class="rounded-full px-2.5 py-0.5 font-semibold"
+              :class="settings.smtp_configured ? 'bg-[#ECF7F1] text-[#0A8F5C]' : 'bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300'"
+            >
+              {{ settings.smtp_configured ? 'Configured' : 'Not Configured' }}
+            </span>
+          </div>
         </div>
 
         <div class="grid grid-cols-3 gap-3">

@@ -23,6 +23,7 @@ from ..database import get_db, utc_now_iso
 from ..models.schemas import FeedbackCreateRequest, SettingsUpdateRequest
 from ..rate_limit import feedback_limiter
 # Gene - Dec, 17, 2026: Read and validate SMTP config alongside general settings
+from ..services.audit_service import log_audit
 from ..services.email_service import get_smtp_config, is_valid_email
 from ..services.gemini_service import get_gemini_config
 
@@ -299,7 +300,7 @@ def get_app_settings(user=Depends(require_permission("settings.manage")), conn=D
 
 @router.patch("/settings")
 # def update_app_settings(body: SettingsUpdateRequest, user=Depends(require_roles("admin")), conn=Depends(get_db)):
-def update_app_settings(body: SettingsUpdateRequest, user=Depends(require_permission("settings.manage")), conn=Depends(get_db)):
+def update_app_settings(body: SettingsUpdateRequest, request: Request, user=Depends(require_permission("settings.manage")), conn=Depends(get_db)):
     now = utc_now_iso()
     updates = {
         "site_name": body.site_name,
@@ -351,15 +352,41 @@ def update_app_settings(body: SettingsUpdateRequest, user=Depends(require_permis
                 """,
                 (k, v, now),
             )
+    # Gene - Dec 17, 2026: Log only changed field names (never secret values) to audit trail
+    changed_fields = sorted(k for k, v in updates.items() if v is not None)
+    if changed_fields:
+        log_audit(
+            conn,
+            action="settings.update",
+            entity_type="settings",
+            target_label="Site & SMTP Settings",
+            summary=f"Updated settings ({', '.join(changed_fields)})",
+            user=user,
+            request=request,
+            details={"changed_fields": changed_fields},
+        )
     return get_app_settings(user=user, conn=conn)
 
 
 @router.get("/studio/backup")
 # def download_portable_backup(user=Depends(require_roles("admin"))):
-def download_portable_backup(user=Depends(require_permission("backup.download"))):
+def download_portable_backup(
+    request: Request,
+    user=Depends(require_permission("backup.download")),
+    conn=Depends(get_db),
+):
     """Create a hot online SQLite backup + media folder zip for one-click server migration."""
     settings = get_settings()
     ts = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
+    log_audit(
+        conn,
+        action="backup.download",
+        entity_type="backup",
+        target_label=f"myflo-help-backup-{ts}.zip",
+        summary="Downloaded full SQLite and media backup ZIP",
+        user=user,
+        request=request,
+    )
     buf = io.BytesIO()
 
     with tempfile.TemporaryDirectory(prefix="myflo_bak_") as tmpdir:

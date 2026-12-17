@@ -117,9 +117,11 @@ import {
   Inbox,
   LayoutTemplate,
   LogOut,
+  Mail,
   Menu,
   Moon,
   PlusCircle,
+  ScrollText,
   Settings,
   ShieldCheck,
   Sun,
@@ -150,6 +152,9 @@ const navItems = computed(() => {
     { to: '/studio/media', label: 'Media Library', icon: Images, menuKey: 'media' },
     { to: '/studio/categories', label: 'Categories', icon: FolderTree, menuKey: 'categories' },
     { to: '/studio/access', label: 'Access & Permissions', icon: ShieldCheck, menuKey: 'access_levels' },
+    // Gene - Dec 17, 2026: Add Email Templates and Audit & Email Logs navigation items
+    { to: '/studio/email-templates', label: 'Email Templates', icon: Mail, menuKey: 'email_templates' },
+    { to: '/studio/audit-logs', label: 'Audit & Email Logs', icon: ScrollText, menuKey: 'audit_logs' },
     { to: '/studio/settings', label: 'Settings & Backup', icon: Settings, menuKey: 'settings' }
   ]
   return all.filter((item) => auth.hasMenu(item.menuKey))

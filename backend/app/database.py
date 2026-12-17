@@ -303,6 +303,82 @@ CREATE TABLE IF NOT EXISTS password_reset_tokens (
 CREATE INDEX IF NOT EXISTS idx_pw_reset_user ON password_reset_tokens(user_id);
 CREATE INDEX IF NOT EXISTS idx_pw_reset_expires ON password_reset_tokens(expires_at);
 
+-- Gene - Dec 17, 2026: Indexed append-only audit trail with denormalized actor/target fields for join-free reads
+CREATE TABLE IF NOT EXISTS audit_logs (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    actor_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    actor_email TEXT NOT NULL DEFAULT '',
+    actor_name TEXT NOT NULL DEFAULT '',
+    actor_role TEXT NOT NULL DEFAULT '',
+    action TEXT NOT NULL,
+    entity_type TEXT NOT NULL,
+    entity_id TEXT NOT NULL DEFAULT '',
+    target_label TEXT NOT NULL DEFAULT '',
+    summary TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL DEFAULT 'success' CHECK(status IN ('success','failed')),
+    ip_address TEXT NOT NULL DEFAULT '',
+    user_agent TEXT NOT NULL DEFAULT '',
+    details_json TEXT NOT NULL DEFAULT '{}',
+    created_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_audit_entity ON audit_logs(entity_type, entity_id, id DESC);
+CREATE INDEX IF NOT EXISTS idx_audit_action ON audit_logs(action, id DESC);
+CREATE INDEX IF NOT EXISTS idx_audit_actor ON audit_logs(actor_id, id DESC);
+CREATE INDEX IF NOT EXISTS idx_audit_status ON audit_logs(status, id DESC);
+CREATE INDEX IF NOT EXISTS idx_audit_created ON audit_logs(created_at DESC, id DESC);
+
+-- Gene - Dec 17, 2026: Per-recipient outgoing SMTP delivery log with redacted previews and latency
+CREATE TABLE IF NOT EXISTS email_logs (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    template_key TEXT NOT NULL DEFAULT '',
+    recipient_email TEXT NOT NULL,
+    subject TEXT NOT NULL,
+    status TEXT NOT NULL CHECK(status IN ('sent','failed')),
+    error_message TEXT NOT NULL DEFAULT '',
+    smtp_host TEXT NOT NULL DEFAULT '',
+    smtp_port INTEGER NOT NULL DEFAULT 0,
+    from_email TEXT NOT NULL DEFAULT '',
+    actor_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    actor_email TEXT NOT NULL DEFAULT '',
+    actor_name TEXT NOT NULL DEFAULT '',
+    related_entity_type TEXT NOT NULL DEFAULT '',
+    related_entity_id TEXT NOT NULL DEFAULT '',
+    related_label TEXT NOT NULL DEFAULT '',
+    body_preview TEXT NOT NULL DEFAULT '',
+    duration_ms INTEGER NOT NULL DEFAULT 0,
+    ip_address TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_email_logs_status ON email_logs(status, id DESC);
+CREATE INDEX IF NOT EXISTS idx_email_logs_template ON email_logs(template_key, id DESC);
+CREATE INDEX IF NOT EXISTS idx_email_logs_recipient ON email_logs(recipient_email, id DESC);
+CREATE INDEX IF NOT EXISTS idx_email_logs_created ON email_logs(created_at DESC, id DESC);
+
+-- Gene - Dec 17, 2026: Editable built-in and custom email templates with safe placeholder variables
+CREATE TABLE IF NOT EXISTS email_templates (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    template_key TEXT NOT NULL UNIQUE,
+    category TEXT NOT NULL DEFAULT 'document_share' CHECK(category IN ('user_reset','document_share','test_email')),
+    name TEXT NOT NULL,
+    description TEXT NOT NULL DEFAULT '',
+    subject_template TEXT NOT NULL,
+    heading_template TEXT NOT NULL DEFAULT '',
+    body_text TEXT NOT NULL,
+    cta_label TEXT NOT NULL DEFAULT '',
+    accent_color TEXT NOT NULL DEFAULT '#0A8F5C',
+    footer_text TEXT NOT NULL DEFAULT '',
+    is_builtin INTEGER NOT NULL DEFAULT 0,
+    is_default INTEGER NOT NULL DEFAULT 0,
+    is_active INTEGER NOT NULL DEFAULT 1,
+    updated_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_email_templates_cat ON email_templates(category, is_active, is_default DESC, name ASC);
+
 CREATE VIRTUAL TABLE IF NOT EXISTS articles_fts USING fts5(
     article_id UNINDEXED,
     title,

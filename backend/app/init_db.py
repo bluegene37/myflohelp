@@ -5,6 +5,7 @@ from .auth import hash_password
 from .config import get_settings
 from .database import db_session, init_schema, save_article_content_and_sync, utc_now_iso
 from .permissions import DEFAULT_ACCESS_LEVELS, fallback_level_slug_for_role
+from .services.email_service import seed_default_email_templates
 
 DEFAULT_CATEGORIES = [
     ("Getting Started", "getting-started", "Rocket", "Onboarding, login, navigation, and first-time setup for myFLO.", 10, "public"),
@@ -462,6 +463,34 @@ def initialize_database(seed_welcome: bool = True) -> None:
         level_id_by_slug = {r["slug"]: r["id"] for r in level_rows}
         super_admin_level_id = level_id_by_slug.get("super_admin")
 
+        # Gene - Dec 17, 2026: Non-destructively backfill new audit/email-template keys onto existing admin level
+        admin_lvl = conn.execute(
+            "SELECT id, menus_json, permissions_json FROM access_levels WHERE slug = 'admin'"
+        ).fetchone()
+        if admin_lvl:
+            try:
+                stored_menus = json.loads(admin_lvl["menus_json"] or "{}")
+            except json.JSONDecodeError:
+                stored_menus = {}
+            try:
+                stored_perms = json.loads(admin_lvl["permissions_json"] or "{}")
+            except json.JSONDecodeError:
+                stored_perms = {}
+            changed = False
+            for m_key in ("email_templates", "audit_logs"):
+                if m_key not in stored_menus:
+                    stored_menus[m_key] = True
+                    changed = True
+            for p_key in ("email_templates.manage", "audit.view", "email_logs.view"):
+                if p_key not in stored_perms:
+                    stored_perms[p_key] = True
+                    changed = True
+            if changed:
+                conn.execute(
+                    "UPDATE access_levels SET menus_json = ?, permissions_json = ?, updated_at = ? WHERE id = ?",
+                    (json.dumps(stored_menus), json.dumps(stored_perms), now, admin_lvl["id"]),
+                )
+
         # Gene - Dec 12, 2026: Seed default admin user if no users exist yet
         user_count = conn.execute("SELECT COUNT(*) FROM users").fetchone()[0]
         admin_id = None
@@ -554,6 +583,9 @@ def initialize_database(seed_welcome: bool = True) -> None:
                     now,
                 ),
             )
+
+        # Gene - Dec 17, 2026: Seed editable built-in email templates idempotently
+        seed_default_email_templates(conn, now, admin_id)
 
         # Gene - Dec 12, 2026: Seed a starter Getting Started article if empty
         if seed_welcome:

@@ -2,7 +2,7 @@
 import os
 from pathlib import Path
 from typing import Any
-from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Request, UploadFile
 from ..auth import (
     allowed_audiences_for_user,
     ensure_can_access_audience,
@@ -15,6 +15,7 @@ from ..auth import (
 from ..config import get_settings
 from ..database import get_db, sync_article_fts, utc_now_iso
 from ..models.schemas import ScanFolderRequest, TriageBulkActionRequest
+from ..services.audit_service import log_audit
 from ..services.import_pipeline import SUPPORTED_EXTENSIONS, ingest_files_into_triage
 
 router = APIRouter(prefix="/api/v1/imports", tags=["imports"])
@@ -22,6 +23,7 @@ router = APIRouter(prefix="/api/v1/imports", tags=["imports"])
 
 @router.post("/upload")
 async def upload_documents(
+    request: Request,
     files: list[UploadFile] = File(...),
     batch_name: str = Form(default=""),
     fallback_year: int | None = Form(default=None),
@@ -46,12 +48,25 @@ async def upload_documents(
         user_id=user["id"],
         fallback_year=fallback_year,
     )
+    # Gene - Dec 17, 2026: Record document import and triage actions in audit trail
+    log_audit(
+        conn,
+        action="import.upload",
+        entity_type="import",
+        entity_id=result.get("batch_id", ""),
+        target_label=name,
+        summary=f"Uploaded '{name}' ({result.get('processed_files', 0)} processed, {result.get('failed_files', 0)} failed)",
+        user=user,
+        request=request,
+        details={"processed_files": result.get("processed_files", 0), "failed_files": result.get("failed_files", 0)},
+    )
     return result
 
 
 @router.post("/scan-folder")
 def scan_local_folder(
     body: ScanFolderRequest,
+    request: Request,
     # user=Depends(require_roles("admin", "editor")),
     user=Depends(require_permission("imports.scan_folder")),
     conn=Depends(get_db),
@@ -99,13 +114,25 @@ def scan_local_folder(
         raise HTTPException(status_code=400, detail="No supported documents (.docx, .md, .pdf, .html) found in folder")
 
     batch_name = (body.batch_name or "").strip() or f"Folder Scan: {root.name}"
-    return ingest_files_into_triage(
+    result = ingest_files_into_triage(
         conn=conn,
         files_payload=payload,
         batch_name=batch_name,
         source_type="folder_scan",
         user_id=user["id"],
     )
+    log_audit(
+        conn,
+        action="import.scan_folder",
+        entity_type="import",
+        entity_id=result.get("batch_id", ""),
+        target_label=batch_name,
+        summary=f"Scanned folder '{root.name}' ({result.get('processed_files', 0)} processed)",
+        user=user,
+        request=request,
+        details={"folder": str(root), "processed_files": result.get("processed_files", 0)},
+    )
+    return result
 
 
 @router.get("/batches")
@@ -217,7 +244,7 @@ def list_triage_items(
 
 
 @router.post("/triage/bulk-action")
-def triage_bulk_action(body: TriageBulkActionRequest, user=Depends(require_staff), conn=Depends(get_db)):
+def triage_bulk_action(body: TriageBulkActionRequest, request: Request, user=Depends(require_staff), conn=Depends(get_db)):
     needed = (
         "articles.delete"
         if body.action == "delete"
@@ -243,6 +270,16 @@ def triage_bulk_action(body: TriageBulkActionRequest, user=Depends(require_staff
         conn.execute(f"DELETE FROM articles WHERE id IN ({placeholders})", body.article_ids)
         for aid in body.article_ids:
             conn.execute("DELETE FROM articles_fts WHERE article_id = ?", (str(aid),))
+        log_audit(
+            conn,
+            action="import.triage_bulk",
+            entity_type="import",
+            target_label=f"delete ({len(body.article_ids)})",
+            summary=f"Deleted {len(body.article_ids)} triage article(s)",
+            user=user,
+            request=request,
+            details={"action": "delete", "affected": len(body.article_ids), "article_ids": body.article_ids[:50]},
+        )
         return {"ok": True, "affected": len(body.article_ids)}
 
     if body.action == "approve_draft":
@@ -308,4 +345,14 @@ def triage_bulk_action(body: TriageBulkActionRequest, user=Depends(require_staff
     for aid in body.article_ids:
         sync_article_fts(conn, aid)
 
+    log_audit(
+        conn,
+        action="import.triage_bulk",
+        entity_type="import",
+        target_label=f"{body.action} ({len(body.article_ids)})",
+        summary=f"Triage {body.action} applied to {len(body.article_ids)} item(s)",
+        user=user,
+        request=request,
+        details={"action": body.action, "affected": len(body.article_ids), "article_ids": body.article_ids[:50]},
+    )
     return {"ok": True, "affected": len(body.article_ids)}

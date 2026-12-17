@@ -416,8 +416,10 @@ import {
   Inbox,
   LayoutTemplate,
   Lock,
+  Mail,
   Plus,
   Save,
+  ScrollText,
   Settings,
   Shield,
   ShieldCheck,
@@ -492,6 +494,9 @@ function menuIcon(key) {
     media: Images,
     categories: FolderTree,
     access_levels: ShieldCheck,
+    // Gene - Dec 17, 2026: Icons for Email Templates and Audit & Email Logs menus
+    email_templates: Mail,
+    audit_logs: ScrollText,
     settings: Settings
   }[key] || Shield
 }

@@ -18,7 +18,9 @@ export const useAuthStore = defineStore('auth', () => {
     if (user.value.menus && typeof user.value.menus === 'object') {
       return Boolean(user.value.menus[key])
     }
-    return user.value.role === 'admin' ? key !== 'access_levels' : !['settings', 'access_levels'].includes(key)
+    return user.value.role === 'admin'
+      ? key !== 'access_levels'
+      : !['settings', 'access_levels', 'email_templates', 'audit_logs'].includes(key)
   }
 
   function hasPermission(key) {
@@ -48,6 +50,8 @@ export const useAuthStore = defineStore('auth', () => {
       ['templates', '/studio/templates'],
       ['media', '/studio/media'],
       ['categories', '/studio/categories'],
+      ['email_templates', '/studio/email-templates'],
+      ['audit_logs', '/studio/audit-logs'],
       ['settings', '/studio/settings'],
       ['access_levels', '/studio/access']
     ]

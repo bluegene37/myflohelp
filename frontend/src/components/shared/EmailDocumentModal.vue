@@ -81,6 +81,18 @@
             </div>
           </div>
 
+          <div v-if="shareTemplates.length > 1">
+            <label class="block font-semibold mb-1">Email Template</label>
+            <select
+              v-model="selectedTemplateKey"
+              class="w-full rounded-xl border border-[#DCEAE2] bg-[#F6FAF8] px-3 py-2 text-xs focus:border-[#0A8F5C] focus:outline-none dark:border-[#1E332B] dark:bg-[#0B1411]"
+            >
+              <option v-for="tpl in shareTemplates" :key="tpl.template_key" :value="tpl.template_key">
+                {{ tpl.name }}{{ tpl.is_default ? ' (Default)' : '' }}
+              </option>
+            </select>
+          </div>
+
           <div>
             <label class="block font-semibold mb-1">Subject</label>
             <input
@@ -146,6 +158,9 @@ const ui = useUiStore()
 const recipients = ref('')
 const subject = ref(`${props.article.title || 'Help Guide'} - myFLO Help Center`)
 const message = ref('')
+// Gene - Dec 17, 2026: Optional share email template selector
+const shareTemplates = ref([])
+const selectedTemplateKey = ref('')
 const sending = ref(false)
 const errorMsg = ref('')
 const copied = ref(false)
@@ -218,13 +233,17 @@ async function submit() {
   sending.value = true
   try {
     const slugOrId = props.article.slug || props.article.id
+    const body = {
+      recipients: recipients.value,
+      subject: subject.value,
+      message: message.value
+    }
+    if (selectedTemplateKey.value) {
+      body.template_key = selectedTemplateKey.value
+    }
     const res = await apiRequest(`/api/v1/articles/${encodeURIComponent(slugOrId)}/email`, {
       method: 'POST',
-      body: {
-        recipients: recipients.value,
-        subject: subject.value,
-        message: message.value
-      },
+      body,
       timeoutMs: 30000
     })
     if (res.failed && res.failed.length > 0) {
@@ -247,6 +266,17 @@ function handleEscape(e) {
   if (e.key === 'Escape') closeModal()
 }
 
-onMounted(() => window.addEventListener('keydown', handleEscape))
+onMounted(async () => {
+  window.addEventListener('keydown', handleEscape)
+  try {
+    const res = await apiRequest('/api/v1/email-templates?category=document_share&active_only=true')
+    const items = res.items || []
+    shareTemplates.value = items
+    const def = items.find((t) => t.is_default) || items[0]
+    if (def) selectedTemplateKey.value = def.template_key
+  } catch {
+    // Gene - Dec 17, 2026: Fall back gracefully to server default template if template fetch fails
+  }
+})
 onBeforeUnmount(() => window.removeEventListener('keydown', handleEscape))
 </script>

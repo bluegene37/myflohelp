@@ -171,6 +171,8 @@ class EmailArticleRequest(BaseModel):
     recipients: str = ""
     subject: str | None = None
     message: str | None = None
+    # Gene - Dec 17, 2026: Allow selecting a custom document-share email template
+    template_key: str | None = None
 
 
 class TestEmailRequest(BaseModel):
@@ -235,3 +237,49 @@ class AccessLevelUpdateRequest(BaseModel):
     menus: dict[str, bool] | None = None
     permissions: dict[str, bool] | None = None
     audiences: list[AudienceType] | None = None
+
+
+# Gene - Dec 17, 2026: Schemas for editable email templates, live previews, and audit log pruning
+EmailTemplateCategoryType = Literal["user_reset", "document_share", "test_email"]
+
+
+class EmailTemplateCreateRequest(BaseModel):
+    name: str = Field(min_length=1, max_length=120)
+    template_key: str | None = None
+    description: str = Field(default="", max_length=300)
+    category: EmailTemplateCategoryType = "document_share"
+    subject_template: str = Field(min_length=1, max_length=200)
+    heading_template: str = Field(default="", max_length=200)
+    body_text: str = Field(min_length=1, max_length=5000)
+    cta_label: str = Field(default="", max_length=80)
+    accent_color: str = "#0A8F5C"
+    footer_text: str = Field(default="", max_length=300)
+    is_active: bool = True
+    is_default: bool = False
+
+
+class EmailTemplateUpdateRequest(BaseModel):
+    name: str | None = Field(default=None, min_length=1, max_length=120)
+    description: str | None = Field(default=None, max_length=300)
+    subject_template: str | None = Field(default=None, min_length=1, max_length=200)
+    heading_template: str | None = Field(default=None, max_length=200)
+    body_text: str | None = Field(default=None, min_length=1, max_length=5000)
+    cta_label: str | None = Field(default=None, max_length=80)
+    accent_color: str | None = None
+    footer_text: str | None = Field(default=None, max_length=300)
+    is_active: bool | None = None
+    is_default: bool | None = None
+
+
+class EmailTemplatePreviewRequest(BaseModel):
+    category: EmailTemplateCategoryType = "document_share"
+    subject_template: str = ""
+    heading_template: str = ""
+    body_text: str = ""
+    cta_label: str = ""
+    accent_color: str = "#0A8F5C"
+    footer_text: str = ""
+
+
+class AuditPruneRequest(BaseModel):
+    older_than_days: int = Field(default=90, ge=7, le=3650)

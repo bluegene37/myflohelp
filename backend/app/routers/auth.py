@@ -16,6 +16,7 @@ from ..auth import (
 from ..database import get_db, utc_now_iso
 from ..models.schemas import LoginRequest, UserCreateRequest, UserUpdateRequest
 from ..rate_limit import login_limiter
+from ..services.audit_service import log_audit
 
 router = APIRouter(prefix="/api/v1", tags=["auth"])
 
@@ -68,6 +69,18 @@ def login(body: LoginRequest, request: Request, response: Response, conn=Depends
     email = body.email.lower().strip()
     row = conn.execute("SELECT * FROM users WHERE email = ?", (email,)).fetchone()
     if not row or not row["is_active"] or not verify_password(body.password, row["password_hash"]):
+        # Gene - Dec 17, 2026: Commit failed login audit record before raising 401
+        log_audit(
+            conn,
+            action="auth.login",
+            entity_type="auth",
+            target_label=email,
+            summary="Failed login attempt",
+            actor_email=email,
+            status="failed",
+            request=request,
+            commit=True,
+        )
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid email or password")
 
     now = utc_now_iso()
@@ -75,6 +88,15 @@ def login(body: LoginRequest, request: Request, response: Response, conn=Depends
     enriched_user = enrich_user_with_access_level(conn, row)
     token = create_access_token(row["id"], row["email"], enriched_user["role"])
     set_auth_cookie(response, token, request)
+    log_audit(
+        conn,
+        action="auth.login",
+        entity_type="auth",
+        target_label=row["email"],
+        summary="Signed in",
+        user=enriched_user,
+        request=request,
+    )
     # return {
     #     "user": {"id": row["id"], "email": row["email"], "full_name": row["full_name"], "role": row["role"]},
     #     "access_token": token,
@@ -86,7 +108,22 @@ def login(body: LoginRequest, request: Request, response: Response, conn=Depends
 
 
 @router.post("/auth/logout")
-def logout(request: Request, response: Response):
+def logout(
+    request: Request,
+    response: Response,
+    user=Depends(get_current_user_optional),
+    conn=Depends(get_db),
+):
+    if user:
+        log_audit(
+            conn,
+            action="auth.logout",
+            entity_type="auth",
+            target_label=user.get("email", ""),
+            summary="Signed out",
+            user=user,
+            request=request,
+        )
     clear_auth_cookie(response, request)
     return {"ok": True}
 
@@ -125,6 +162,7 @@ def list_users(user=Depends(require_permission("users.view")), conn=Depends(get_
 # def create_user(body: UserCreateRequest, user=Depends(require_roles("admin")), conn=Depends(get_db)):
 def create_user(
     body: UserCreateRequest,
+    request: Request,
     user=Depends(require_permission("users.manage")),
     conn=Depends(get_db),
 ):
@@ -144,6 +182,17 @@ def create_user(
         """,
         (email, body.full_name.strip(), hash_password(body.password), level["base_role"], level["id"], now),
     )
+    log_audit(
+        conn,
+        action="user.create",
+        entity_type="user",
+        entity_id=cur.lastrowid,
+        target_label=email,
+        summary=f"Created staff user {email}",
+        user=user,
+        request=request,
+        details={"role": level["base_role"], "access_level": level["slug"]},
+    )
     return _fetch_user_detail(conn, cur.lastrowid)
 
 
@@ -152,6 +201,7 @@ def create_user(
 def update_user(
     user_id: int,
     body: UserUpdateRequest,
+    request: Request,
     current_user=Depends(require_permission("users.manage")),
     conn=Depends(get_db),
 ):
@@ -223,17 +273,39 @@ def update_user(
             "DELETE FROM password_reset_tokens WHERE user_id = ? AND used_at IS NULL",
             (user_id,),
         )
+    changed_fields = []
+    if body.full_name is not None:
+        changed_fields.append("full_name")
+    if body.role is not None:
+        changed_fields.append("role")
+    if body.access_level_id is not None:
+        changed_fields.append("access_level_id")
+    if body.is_active is not None:
+        changed_fields.append("is_active")
+    if body.password:
+        changed_fields.append("password")
+    log_audit(
+        conn,
+        action="user.update",
+        entity_type="user",
+        entity_id=user_id,
+        target_label=existing["email"],
+        summary=f"Updated staff user {existing['email']}",
+        user=current_user,
+        request=request,
+        details={"changed_fields": changed_fields, "is_active": bool(is_active), "role": next_role},
+    )
     return _fetch_user_detail(conn, user_id)
 
 
 @router.delete("/users/{user_id}")
 # def delete_user(user_id: int, current_user=Depends(require_roles("admin")), conn=Depends(get_db)):
-def delete_user(user_id: int, current_user=Depends(require_super_admin), conn=Depends(get_db)):
+def delete_user(user_id: int, request: Request, current_user=Depends(require_super_admin), conn=Depends(get_db)):
     if user_id == current_user["id"]:
         raise HTTPException(status_code=400, detail="Cannot delete your own active account")
     existing = conn.execute(
         """
-        SELECT u.id, u.is_active, COALESCE(l.is_super_admin, 0) AS is_super
+        SELECT u.id, u.email, u.is_active, COALESCE(l.is_super_admin, 0) AS is_super
         FROM users u
         LEFT JOIN access_levels l ON l.id = u.access_level_id
         WHERE u.id = ?
@@ -257,4 +329,14 @@ def delete_user(user_id: int, current_user=Depends(require_super_admin), conn=De
     res = conn.execute("DELETE FROM users WHERE id = ?", (user_id,))
     if res.rowcount == 0:
         raise HTTPException(status_code=404, detail="User not found")
+    log_audit(
+        conn,
+        action="user.delete",
+        entity_type="user",
+        entity_id=user_id,
+        target_label=existing["email"],
+        summary=f"Deleted staff user {existing['email']}",
+        user=current_user,
+        request=request,
+    )
     return {"ok": True}

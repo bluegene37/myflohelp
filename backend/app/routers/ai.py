@@ -10,6 +10,7 @@ from ..auth import (
 from ..database import get_db, save_article_content_and_sync, utc_now_iso
 from ..models.schemas import AiStandardizeBatchRequest, AiStandardizeRequest, AskAiRequest
 from ..rate_limit import ai_ask_limiter
+from ..services.audit_service import log_audit
 from ..services.gemini_service import (
     ask_knowledge_base_with_ai,
     get_gemini_config,
@@ -43,6 +44,7 @@ def ai_ask(body: AskAiRequest, request: Request, user=Depends(get_current_user_o
 def ai_standardize_article(
     article_id: int,
     body: AiStandardizeRequest,
+    request: Request,
     # user=Depends(require_staff),
     user=Depends(require_permission("ai.standardize")),
     conn=Depends(get_db),
@@ -93,13 +95,25 @@ def ai_standardize_article(
             """,
             (article_id, max_rev + 1, proposal["title"], proposal["content_md"], user["id"], now),
         )
+        # Gene - Dec 17, 2026: Record applied AI standardizations in audit trail
+        log_audit(
+            conn,
+            action="ai.standardize",
+            entity_type="article",
+            entity_id=article_id,
+            target_label=proposal["title"],
+            summary=f"Applied Gemini AI standardization to '{proposal['title']}'",
+            user=user,
+            request=request,
+            details={"revision": max_rev + 1},
+        )
 
     return {"article_id": article_id, "applied": body.apply_revision, "proposal": proposal}
 
 
 @router.post("/standardize-batch")
 # def ai_standardize_batch(body: AiStandardizeBatchRequest, user=Depends(require_staff), conn=Depends(get_db)):
-def ai_standardize_batch(body: AiStandardizeBatchRequest, user=Depends(require_permission("ai.standardize")), conn=Depends(get_db)):
+def ai_standardize_batch(body: AiStandardizeBatchRequest, request: Request, user=Depends(require_permission("ai.standardize")), conn=Depends(get_db)):
     if not is_ai_configured(conn):
         raise HTTPException(status_code=503, detail="Gemini API key is not configured in Settings.")
 
@@ -138,5 +152,18 @@ def ai_standardize_batch(body: AiStandardizeBatchRequest, user=Depends(require_p
             results.append({"article_id": aid, "ok": True})
         except Exception as exc:
             results.append({"article_id": aid, "ok": False, "error": str(exc)})
+
+    if body.apply_revision:
+        applied_count = sum(1 for r in results if r.get("ok"))
+        log_audit(
+            conn,
+            action="ai.standardize_batch",
+            entity_type="article",
+            target_label=f"Batch ({applied_count}/{len(body.article_ids)})",
+            summary=f"Batch AI standardization applied to {applied_count} article(s)",
+            user=user,
+            request=request,
+            details={"applied": applied_count, "total": len(body.article_ids)},
+        )
 
     return {"results": results}

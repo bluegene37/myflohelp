@@ -3,7 +3,7 @@ import io
 import json
 import sqlite3
 from typing import Any
-from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile, status
+from fastapi import APIRouter, Depends, File, HTTPException, Query, Request, UploadFile, status
 from PIL import Image
 from ..auth import (
     allowed_audiences_for_user,
@@ -24,6 +24,7 @@ from ..models.schemas import (
     ArticleUpdateRequest,
     ScreenKeyItem,
 )
+from ..services.audit_service import log_audit
 from ..services.media_store import save_image_bytes
 
 router = APIRouter(prefix="/api/v1", tags=["articles"])
@@ -260,7 +261,7 @@ def get_article(
 
 @router.post("/articles", status_code=201)
 # def create_article(body: ArticleCreateRequest, user=Depends(require_staff), conn=Depends(get_db)):
-def create_article(body: ArticleCreateRequest, user=Depends(require_permission("articles.create_edit")), conn=Depends(get_db)):
+def create_article(body: ArticleCreateRequest, request: Request, user=Depends(require_permission("articles.create_edit")), conn=Depends(get_db)):
     # Gene - Dec 15, 2026: Enforce audience permissions on article creation
     ensure_can_access_audience(user, body.audience)
     if body.status in ("published", "archived") and not has_permission(user, "articles.publish"):
@@ -313,12 +314,24 @@ def create_article(body: ArticleCreateRequest, user=Depends(require_permission("
         (art_id, body.title.strip(), body.content_md, body.change_note or "Created article", user["id"], now),
     )
     row = get_article_row(conn, str(art_id))
+    # Gene - Dec 17, 2026: Record article lifecycle and media actions in audit trail
+    log_audit(
+        conn,
+        action="article.create",
+        entity_type="article",
+        entity_id=art_id,
+        target_label=body.title.strip(),
+        summary=f"Created {body.status} article '{body.title.strip()}'",
+        user=user,
+        request=request,
+        details={"slug": slug, "audience": body.audience, "status": body.status},
+    )
     return serialize_article(conn, row, user, include_content=True)
 
 
 @router.patch("/articles/{article_id}")
 # def update_article(article_id: int, body: ArticleUpdateRequest, user=Depends(require_staff), conn=Depends(get_db)):
-def update_article(article_id: int, body: ArticleUpdateRequest, user=Depends(require_permission("articles.create_edit")), conn=Depends(get_db)):
+def update_article(article_id: int, body: ArticleUpdateRequest, request: Request, user=Depends(require_permission("articles.create_edit")), conn=Depends(get_db)):
     existing = conn.execute("SELECT * FROM articles WHERE id = ?", (article_id,)).fetchone()
     if not existing:
         raise HTTPException(status_code=404, detail="Article not found")
@@ -386,11 +399,27 @@ def update_article(article_id: int, body: ArticleUpdateRequest, user=Depends(req
         )
 
     row = get_article_row(conn, str(article_id))
+    changed = [
+        k
+        for k in ("title", "slug", "summary", "category_id", "audience", "doc_type", "status", "content_md", "tags", "screen_keys")
+        if getattr(body, k) is not None
+    ]
+    log_audit(
+        conn,
+        action="article.update",
+        entity_type="article",
+        entity_id=article_id,
+        target_label=title,
+        summary=f"Updated article '{title}' ({body.change_note or 'Updated'})",
+        user=user,
+        request=request,
+        details={"changed_fields": changed, "status": new_status, "change_note": body.change_note or ""},
+    )
     return serialize_article(conn, row, user, include_content=True)
 
 
 @router.post("/articles/{article_id}/status")
-def transition_article_status(article_id: int, body: ArticleStatusRequest, user=Depends(require_staff), conn=Depends(get_db)):
+def transition_article_status(article_id: int, body: ArticleStatusRequest, request: Request, user=Depends(require_staff), conn=Depends(get_db)):
     needed = "articles.publish" if body.status in ("published", "archived") else "articles.create_edit"
     if not has_permission(user, needed):
         raise HTTPException(status_code=403, detail=f"Missing required permission: {needed}")
@@ -409,26 +438,48 @@ def transition_article_status(article_id: int, body: ArticleStatusRequest, user=
     )
     sync_article_fts(conn, article_id)
     row = get_article_row(conn, str(article_id))
+    log_audit(
+        conn,
+        action="article.status",
+        entity_type="article",
+        entity_id=article_id,
+        target_label=existing["title"],
+        summary=f"Changed '{existing['title']}' status {existing['status']} -> {body.status}",
+        user=user,
+        request=request,
+        details={"from_status": existing["status"], "to_status": body.status},
+    )
     return serialize_article(conn, row, user, include_content=False)
 
 
 @router.delete("/articles/{article_id}")
 # def delete_article(article_id: int, user=Depends(require_roles("admin", "editor")), conn=Depends(get_db)):
-def delete_article(article_id: int, user=Depends(require_permission("articles.delete")), conn=Depends(get_db)):
+def delete_article(article_id: int, request: Request, user=Depends(require_permission("articles.delete")), conn=Depends(get_db)):
     # Gene - Dec 15, 2026: Restrict permanent deletion to admin/editor with audience check
-    existing = conn.execute("SELECT id, audience FROM articles WHERE id = ?", (article_id,)).fetchone()
+    existing = conn.execute("SELECT id, title, audience FROM articles WHERE id = ?", (article_id,)).fetchone()
     if not existing:
         raise HTTPException(status_code=404, detail="Article not found")
     ensure_can_access_audience(user, existing["audience"])
     conn.execute("DELETE FROM articles WHERE id = ?", (article_id,))
     conn.execute("DELETE FROM articles_fts WHERE article_id = ?", (str(article_id),))
+    log_audit(
+        conn,
+        action="article.delete",
+        entity_type="article",
+        entity_id=article_id,
+        target_label=existing["title"],
+        summary=f"Deleted article '{existing['title']}'",
+        user=user,
+        request=request,
+        details={"audience": existing["audience"]},
+    )
     return {"ok": True}
 
 
 # Gene - Dec, 16, 2026: Duplicate an existing article into a fresh draft copy
 @router.post("/articles/{article_id}/duplicate", status_code=201)
 # def duplicate_article(article_id: int, user=Depends(require_staff), conn=Depends(get_db)):
-def duplicate_article(article_id: int, user=Depends(require_permission("articles.create_edit")), conn=Depends(get_db)):
+def duplicate_article(article_id: int, request: Request, user=Depends(require_permission("articles.create_edit")), conn=Depends(get_db)):
     existing = conn.execute("SELECT * FROM articles WHERE id = ?", (article_id,)).fetchone()
     if not existing:
         raise HTTPException(status_code=404, detail="Article not found")
@@ -474,12 +525,23 @@ def duplicate_article(article_id: int, user=Depends(require_permission("articles
         (new_id, copy_title, existing["content_md"] or "", f"Duplicated from #{article_id}", user["id"], now),
     )
     row = get_article_row(conn, str(new_id))
+    log_audit(
+        conn,
+        action="article.duplicate",
+        entity_type="article",
+        entity_id=new_id,
+        target_label=copy_title,
+        summary=f"Duplicated article #{article_id} into '{copy_title}'",
+        user=user,
+        request=request,
+        details={"source_article_id": article_id},
+    )
     return serialize_article(conn, row, user, include_content=True)
 
 
 # Gene - Dec, 16, 2026: Bulk publish, draft, archive, or delete articles in Studio All Articles
 @router.post("/articles/bulk-action")
-def bulk_article_action(body: ArticleBulkActionRequest, user=Depends(require_staff), conn=Depends(get_db)):
+def bulk_article_action(body: ArticleBulkActionRequest, request: Request, user=Depends(require_staff), conn=Depends(get_db)):
     # Gene - Dec, 16, 2026: Check granular permissions per bulk action
     # if body.action == "delete" and user["role"] not in ("admin", "editor"):
     #     raise HTTPException(status_code=403, detail="Only admins and editors can permanently delete articles")
@@ -514,6 +576,16 @@ def bulk_article_action(body: ArticleBulkActionRequest, user=Depends(require_sta
         sync_article_fts(conn, aid)
         updated += 1
 
+    log_audit(
+        conn,
+        action="article.bulk_action",
+        entity_type="article",
+        target_label=f"{body.action} ({updated})",
+        summary=f"Bulk {body.action} applied to {updated} article(s)",
+        user=user,
+        request=request,
+        details={"action": body.action, "updated": updated, "article_ids": body.article_ids[:50]},
+    )
     return {"ok": True, "updated": updated}
 
 
@@ -539,7 +611,7 @@ def list_revisions(article_id: int, user=Depends(require_staff), conn=Depends(ge
 
 @router.post("/articles/{article_id}/revisions/{revision_id}/rollback")
 # def rollback_revision(article_id: int, revision_id: int, user=Depends(require_staff), conn=Depends(get_db)):
-def rollback_revision(article_id: int, revision_id: int, user=Depends(require_permission("articles.create_edit")), conn=Depends(get_db)):
+def rollback_revision(article_id: int, revision_id: int, request: Request, user=Depends(require_permission("articles.create_edit")), conn=Depends(get_db)):
     existing = conn.execute("SELECT id, audience FROM articles WHERE id = ?", (article_id,)).fetchone()
     if not existing:
         raise HTTPException(status_code=404, detail="Article not found")
@@ -581,12 +653,23 @@ def rollback_revision(article_id: int, revision_id: int, user=Depends(require_pe
         ),
     )
     row = get_article_row(conn, str(article_id))
+    log_audit(
+        conn,
+        action="article.rollback",
+        entity_type="article",
+        entity_id=article_id,
+        target_label=rev["title"],
+        summary=f"Rolled back '{rev['title']}' to revision #{rev['revision_number']}",
+        user=user,
+        request=request,
+        details={"revision_id": revision_id, "revision_number": rev["revision_number"]},
+    )
     return serialize_article(conn, row, user, include_content=True)
 
 
 @router.post("/media/upload")
 # async def upload_media(file: UploadFile = File(...), user=Depends(require_staff), conn=Depends(get_db)):
-async def upload_media(file: UploadFile = File(...), user=Depends(require_permission("media.upload")), conn=Depends(get_db)):
+async def upload_media(request: Request, file: UploadFile = File(...), user=Depends(require_permission("media.upload")), conn=Depends(get_db)):
     raw = await file.read()
     if not raw:
         raise HTTPException(status_code=400, detail="Empty file")
@@ -600,4 +683,14 @@ async def upload_media(file: UploadFile = File(...), user=Depends(require_permis
     except Exception:
         raise HTTPException(status_code=400, detail="Only valid raster images (PNG, JPG, GIF, WebP) are allowed")
     url = save_image_bytes(conn, raw, file.filename or "screenshot.png", file.filename or "Screenshot")
+    log_audit(
+        conn,
+        action="media.upload",
+        entity_type="media",
+        target_label=file.filename or "screenshot.png",
+        summary=f"Uploaded media asset '{file.filename or 'screenshot.png'}'",
+        user=user,
+        request=request,
+        details={"url": url, "size_bytes": len(raw)},
+    )
     return {"url": url}
