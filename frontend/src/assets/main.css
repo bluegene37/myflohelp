@@ -229,6 +229,14 @@ html.dark .ProseMirror div[data-callout='warning']::before {
   color: #fcd34d;
 }
 
+/* Gene - Dec, 17, 2026: Keep workflow and Mermaid SVGs responsive inside diagram cards */
+.myflo-diagram-card svg {
+  max-width: 100%;
+  height: auto;
+  display: block;
+  margin: 0 auto;
+}
+
 @media print {
   .no-print {
     display: none !important;

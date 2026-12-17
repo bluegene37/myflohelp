@@ -124,9 +124,16 @@
         <button type="button" @click="editor.chain().focus().toggleCodeBlock().run()" title="Code block" :class="iconBtnCls(editor.isActive('codeBlock'))">
           <SquareCode class="h-3.5 w-3.5" />
         </button>
+        <!-- Gene - Dec, 17, 2026: Open visual workflow, chart, and diagram builder modal -->
+        <!--
         <button type="button" @click="insertMermaidBlock" title="Insert Mermaid diagram" :class="iconBtnCls(false)">
           <GitBranch class="h-3.5 w-3.5" />
           <span class="hidden md:inline">Diagram</span>
+        </button>
+        -->
+        <button type="button" @click="openNewDiagram('workflow')" title="Insert visual workflow, chart, or diagram" :class="iconBtnCls(editor.isActive('diagramBlock'))">
+          <Workflow class="h-3.5 w-3.5 text-[#0A8F5C]" />
+          <span class="hidden md:inline">Workflow</span>
         </button>
         <button type="button" @click="editor.chain().focus().insertTable({ rows: 3, cols: 3, withHeaderRow: true }).run()" title="Insert table" :class="iconBtnCls(editor.isActive('table'))">
           <TableIcon class="h-3.5 w-3.5" />
@@ -338,6 +345,17 @@
       @close="showMediaLibrary = false"
       @select="insertMediaAsset"
     />
+
+    <!-- Gene - Dec, 17, 2026: Visual workflow, data chart, and Mermaid diagram builder modal -->
+    <WorkflowBuilderModal
+      v-if="diagramModalOpen"
+      :initial-kind="diagramInitialKind"
+      :initial-code="diagramInitialCode"
+      :is-edit="editingDiagramPos !== null"
+      @close="closeDiagramModal"
+      @save="handleDiagramSave"
+      @insert-image="handleDiagramInsertImage"
+    />
   </div>
 </template>
 
@@ -357,6 +375,7 @@ import Underline from '@tiptap/extension-underline'
 import StarterKit from '@tiptap/starter-kit'
 import { BubbleMenu, EditorContent, useEditor } from '@tiptap/vue-3'
 import {
+  BarChart3,
   Bold,
   Code,
   GitBranch,
@@ -380,14 +399,18 @@ import {
   Strikethrough,
   Table as TableIcon,
   Underline as UnderlineIcon,
-  Undo2
+  Undo2,
+  Workflow
 } from 'lucide-vue-next'
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import ArticleRenderer from '@/components/reader/ArticleRenderer.vue'
 import MediaLibraryModal from '@/components/studio/MediaLibraryModal.vue'
+// Gene - Dec, 17, 2026: Import interactive DiagramBlockNode and WorkflowBuilderModal
+import WorkflowBuilderModal from '@/components/studio/WorkflowBuilderModal.vue'
 import {
   CalloutNode,
   CaptionedImage,
+  DiagramBlockNode,
   editorHtmlToMarkdown,
   markdownToEditorHtml,
   markdownToPreviewHtml
@@ -423,6 +446,11 @@ const showLinkPopover = ref(false)
 const linkPopoverRef = ref(null)
 const linkUrl = ref('')
 const selectedImageCaption = ref('')
+// Gene - Dec, 17, 2026: Track modal state for inserting or editing diagram blocks
+const diagramModalOpen = ref(false)
+const diagramInitialKind = ref('workflow')
+const diagramInitialCode = ref('')
+const editingDiagramPos = ref(null)
 
 // Slash menu state
 const slashOpen = ref(false)
@@ -460,7 +488,11 @@ const slashItems = computed(() => {
     { id: 'warning', label: 'Warning Callout', hint: 'Amber caution box', icon: MessageSquareQuote, action: () => insertCallout('warning') },
     { id: 'table', label: 'Table (3x3)', hint: 'Structured data table', icon: TableIcon, action: () => editor.value?.chain().focus().insertTable({ rows: 3, cols: 3, withHeaderRow: true }).run() },
     { id: 'code', label: 'Code Block', hint: 'Fenced code snippet', icon: SquareCode, action: () => editor.value?.chain().focus().toggleCodeBlock().run() },
-    { id: 'mermaid', label: 'Mermaid Diagram', hint: 'Flowchart or sequence block', icon: GitBranch, action: insertMermaidBlock },
+    // { id: 'mermaid', label: 'Mermaid Diagram', hint: 'Flowchart or sequence block', icon: GitBranch, action: insertMermaidBlock },
+    // Gene - Dec, 17, 2026: Slash commands for visual workflow, data chart, and Mermaid builder
+    { id: 'workflow', label: 'Workflow Diagram', hint: 'Visual flowchart with steps, arrows, and colors', icon: Workflow, action: () => openNewDiagram('workflow') },
+    { id: 'chart', label: 'Data Chart', hint: 'Bar, line, pie, or doughnut chart', icon: BarChart3, action: () => openNewDiagram('chart') },
+    { id: 'mermaid', label: 'Mermaid Diagram', hint: 'Flowchart, sequence, or timeline code', icon: GitBranch, action: () => openNewDiagram('mermaid') },
     { id: 'upload', label: 'Upload Screenshot', hint: 'Pick image file from computer', icon: ImagePlus, action: triggerImagePick },
     { id: 'media', label: 'Media Library', hint: 'Reuse existing uploaded image', icon: Images, action: () => { showMediaLibrary.value = true } },
     { id: 'divider', label: 'Divider Line', hint: 'Horizontal separator', icon: Minus, action: () => editor.value?.chain().focus().setHorizontalRule().run() }
@@ -583,6 +615,8 @@ const editor = useEditor({
     TaskItem.configure({ nested: true }),
     CalloutNode,
     CaptionedImage,
+    // Gene - Dec, 17, 2026: Register DiagramBlockNode with click-to-edit callback
+    DiagramBlockNode.configure({ onEdit: openDiagramEditor }),
     LinkExt.configure({ openOnClick: false }),
     Table.configure({ resizable: true }),
     TableRow,
@@ -713,14 +747,79 @@ function removeCallout() {
   editor.value?.chain().focus().lift('callout').run()
 }
 
-function insertMermaidBlock() {
+// function insertMermaidBlock() {
+//   if (!editor.value) return
+//   editor.value
+//     .chain()
+//     .focus()
+//     .setCodeBlock({ language: 'mermaid' })
+//     .insertContent('flowchart LR\n  Start[Open Screen] --> Action[Save Record]')
+//     .run()
+// }
+// Gene - Dec, 17, 2026: Open, edit, save, and PNG-upload handlers for WorkflowBuilderModal
+function openNewDiagram(kind = 'workflow') {
+  diagramInitialKind.value = kind
+  diagramInitialCode.value = ''
+  editingDiagramPos.value = null
+  diagramModalOpen.value = true
+}
+
+function openDiagramEditor({ getPos, kind, code }) {
+  diagramInitialKind.value = kind || 'workflow'
+  diagramInitialCode.value = code || ''
+  editingDiagramPos.value = typeof getPos === 'function' ? getPos() : null
+  diagramModalOpen.value = true
+}
+
+function closeDiagramModal() {
+  diagramModalOpen.value = false
+  editingDiagramPos.value = null
+}
+
+function handleDiagramSave({ kind, code }) {
   if (!editor.value) return
-  editor.value
-    .chain()
-    .focus()
-    .setCodeBlock({ language: 'mermaid' })
-    .insertContent('flowchart LR\n  Start[Open Screen] --> Action[Save Record]')
-    .run()
+  if (editingDiagramPos.value !== null) {
+    const pos = editingDiagramPos.value
+    const node = editor.value.state.doc.nodeAt(pos)
+    if (node && node.type.name === 'diagramBlock') {
+      const tr = editor.value.state.tr.setNodeMarkup(pos, undefined, { kind, code })
+      editor.value.view.dispatch(tr)
+    } else {
+      editor.value.chain().focus().insertContent({ type: 'diagramBlock', attrs: { kind, code } }).run()
+    }
+  } else {
+    editor.value.chain().focus().insertContent({ type: 'diagramBlock', attrs: { kind, code } }).run()
+  }
+  closeDiagramModal()
+  flushPendingSync()
+}
+
+async function handleDiagramInsertImage({ blob, filename, caption }) {
+  try {
+    const file = new File([blob], filename || 'workflow-diagram.png', { type: 'image/png' })
+    const url = await uploadImageFile(file)
+    if (editingDiagramPos.value !== null && editor.value) {
+      const pos = editingDiagramPos.value
+      const node = editor.value.state.doc.nodeAt(pos)
+      if (node && node.type.name === 'diagramBlock') {
+        editor.value
+          .chain()
+          .focus()
+          .setNodeSelection(pos)
+          .setImage({ src: url, alt: caption || 'Workflow Diagram', caption: caption || 'Workflow Diagram' })
+          .run()
+      } else {
+        editor.value.chain().focus().setImage({ src: url, alt: caption || 'Workflow Diagram', caption: caption || 'Workflow Diagram' }).run()
+      }
+    } else {
+      editor.value?.chain().focus().setImage({ src: url, alt: caption || 'Workflow Diagram', caption: caption || 'Workflow Diagram' }).run()
+    }
+    closeDiagramModal()
+    flushPendingSync()
+    ui.notify('Diagram PNG uploaded and inserted')
+  } catch (err) {
+    ui.notify(err.message || 'Failed to insert diagram PNG', 'error')
+  }
 }
 
 async function toggleSnippetMenu() {

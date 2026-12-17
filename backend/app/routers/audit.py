@@ -284,10 +284,25 @@ def list_email_logs(
         date_to=date_to,
         before_id=before_id,
     )
+    # rows = conn.execute(
+    #     f"""
+    #     SELECT id, template_key, recipient_email, subject, status, error_message,
+    #            smtp_host, smtp_port, from_email, actor_id, actor_email, actor_name,
+    #            related_entity_type, related_entity_id, related_label,
+    #            body_preview, duration_ms, ip_address, created_at
+    #     FROM email_logs
+    #     {where_sql}
+    #     ORDER BY id DESC
+    #     LIMIT ?
+    #     """,
+    #     (*params, limit + 1),
+    # ).fetchall()
+    # Gene - Dec, 17, 2026: Include webhook delivery_event and provider_message_id in email log rows
     rows = conn.execute(
         f"""
         SELECT id, template_key, recipient_email, subject, status, error_message,
-               smtp_host, smtp_port, from_email, actor_id, actor_email, actor_name,
+               smtp_host, smtp_port, from_email, provider_message_id, delivery_event,
+               actor_id, actor_email, actor_name,
                related_entity_type, related_entity_id, related_label,
                body_preview, duration_ms, ip_address, created_at
         FROM email_logs
@@ -409,3 +424,27 @@ def export_email_logs_csv(
         media_type="text/csv; charset=utf-8",
         headers={"Content-Disposition": 'attachment; filename="myflo-email-logs.csv"'},
     )
+
+
+# Gene - Dec, 17, 2026: Super Admin pruning endpoint for old email delivery logs
+@router.post("/email-logs/prune")
+def prune_email_logs(
+    body: AuditPruneRequest,
+    request: Request,
+    user=Depends(require_super_admin),
+    conn=Depends(get_db),
+):
+    cutoff_iso = (datetime.now(timezone.utc) - timedelta(days=body.older_than_days)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    cur = conn.execute("DELETE FROM email_logs WHERE created_at < ?", (cutoff_iso,))
+    deleted = int(cur.rowcount or 0)
+    log_audit(
+        conn,
+        action="email_logs.prune",
+        entity_type="email_log",
+        target_label=f"Older than {body.older_than_days} days",
+        summary=f"Pruned {deleted} email log record(s) before {cutoff_iso}",
+        user=user,
+        request=request,
+        details={"deleted": deleted, "older_than_days": body.older_than_days, "cutoff": cutoff_iso},
+    )
+    return {"ok": True, "deleted": deleted, "cutoff": cutoff_iso}

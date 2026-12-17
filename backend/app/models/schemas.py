@@ -10,6 +10,8 @@ StatusType = Literal["triage", "draft", "in_review", "published", "archived"]
 # EmailProviderType = Literal["mandrill", "mailchannels", "smtp"]
 # Gene - Dec, 17, 2026: Include Resend REST API as a supported email provider
 EmailProviderType = Literal["resend", "mandrill", "mailchannels", "smtp"]
+# Gene - Dec, 17, 2026: Raise minimum staff password length to 8 characters
+MIN_PASSWORD_LENGTH = 8
 
 
 class LoginRequest(BaseModel):
@@ -21,7 +23,10 @@ class LoginRequest(BaseModel):
 class UserCreateRequest(BaseModel):
     email: str
     full_name: str
-    password: str = Field(min_length=6)
+    # password: str = Field(min_length=6)
+    # Gene - Dec, 17, 2026: Require 8+ char passwords and allow optional invite email without temp password
+    password: str | None = Field(default=None, min_length=MIN_PASSWORD_LENGTH, max_length=128)
+    send_invite: bool = False
     role: RoleType = "editor"
     access_level_id: int | None = None
 
@@ -31,7 +36,8 @@ class UserUpdateRequest(BaseModel):
     role: RoleType | None = None
     access_level_id: int | None = None
     is_active: bool | None = None
-    password: str | None = Field(default=None, min_length=6)
+    # password: str | None = Field(default=None, min_length=6)
+    password: str | None = Field(default=None, min_length=MIN_PASSWORD_LENGTH, max_length=128)
 
 
 class CategoryCreateRequest(BaseModel):
@@ -171,6 +177,11 @@ class SettingsUpdateRequest(BaseModel):
 # Gene - Dec, 17, 2026: Schemas for user password reset emails, document sharing, and test emails
 class SendUserResetEmailRequest(BaseModel):
     recipient_email: str | None = None
+
+
+# Gene - Dec, 17, 2026: Public forgot-password email lookup request
+class ForgotPasswordRequest(BaseModel):
+    email: str = Field(min_length=1, max_length=254)
 
 
 class PasswordResetVerifyRequest(BaseModel):

@@ -115,6 +115,8 @@ def log_email_delivery(
     duration_ms: int = 0,
     request: Request | None = None,
     created_at: str | None = None,
+    # Gene - Dec, 17, 2026: Store provider message ID for webhook delivery status matching
+    provider_message_id: str = "",
 ) -> None:
     """Record one per-recipient outgoing email delivery outcome with token redaction."""
     actor_id = user.get("id") if user else None
@@ -124,15 +126,27 @@ def log_email_delivery(
     ip_address = get_client_ip(request)[:64] if request is not None else ""
     clean_preview = redact_sensitive_text(body_preview)[:1000]
 
+    # conn.execute(
+    #     """
+    #     INSERT INTO email_logs (
+    #         template_key, recipient_email, subject, status, error_message,
+    #         smtp_host, smtp_port, from_email,
+    #         actor_id, actor_email, actor_name,
+    #         related_entity_type, related_entity_id, related_label,
+    #         body_preview, duration_ms, ip_address, created_at
+    #     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    #     """,
+    #     ...
+    # )
     conn.execute(
         """
         INSERT INTO email_logs (
             template_key, recipient_email, subject, status, error_message,
-            smtp_host, smtp_port, from_email,
+            smtp_host, smtp_port, from_email, provider_message_id,
             actor_id, actor_email, actor_name,
             related_entity_type, related_entity_id, related_label,
             body_preview, duration_ms, ip_address, created_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         """,
         (
             str(template_key or "")[:80],
@@ -143,6 +157,7 @@ def log_email_delivery(
             str(smtp_host or "")[:200],
             int(smtp_port or 0),
             str(from_email or "")[:254],
+            str(provider_message_id or "")[:120],
             actor_id,
             actor_email,
             actor_name,

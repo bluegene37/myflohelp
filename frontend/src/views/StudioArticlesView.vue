@@ -106,7 +106,9 @@
               <td class="p-3 font-mono">{{ art.view_count }}</td>
               <td class="p-3 text-[#4B6359]">{{ (art.updated_at || '').slice(0, 10) }}</td>
               <td class="p-3 text-right space-x-2 whitespace-nowrap">
-                <RouterLink :to="`/docs/${art.slug}`" target="_blank" class="text-[#4B6359] hover:text-[#0A8F5C]">View</RouterLink>
+                <!-- Gene - Dec, 17, 2026: Prevent reverse tabnabbing on external new-tab preview link -->
+                <!-- <RouterLink :to="`/docs/${art.slug}`" target="_blank" class="text-[#4B6359] hover:text-[#0A8F5C]">View</RouterLink> -->
+                <RouterLink :to="`/docs/${art.slug}`" target="_blank" rel="noopener noreferrer" class="text-[#4B6359] hover:text-[#0A8F5C]">View</RouterLink>
                 <!-- Gene - Dec, 17, 2026: Open document email popup from Studio article list -->
                 <button type="button" @click="emailArticle = art" class="text-[#4B6359] hover:text-[#0A8F5C]">Email</button>
                 <RouterLink v-if="canCreateEdit" :to="`/studio/editor/${art.id}`" class="font-semibold text-[#0A8F5C] hover:underline">Edit</RouterLink>

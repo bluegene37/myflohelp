@@ -88,6 +88,9 @@ class Settings(BaseSettings):
     myflo_mandrill_subaccount: str = ""
     myflo_mandrill_track_opens: bool = False
     myflo_mandrill_track_clicks: bool = False
+    # Gene - Dec, 17, 2026: Optional Resend webhook signing secret and proxy header trust flag
+    myflo_resend_webhook_secret: str = ""
+    myflo_trust_proxy_headers: bool = True
 
     _jwt_secret_is_ephemeral: bool = PrivateAttr(default=False)
 

@@ -110,7 +110,9 @@
               </td>
               <td class="p-3 font-mono">{{ item.image_count || 0 }}</td>
               <td class="p-3 text-right whitespace-nowrap space-x-2">
-                <RouterLink :to="`/docs/${item.slug}`" target="_blank" class="text-[#4B6359] hover:text-[#0A8F5C] font-semibold">Preview</RouterLink>
+                <!-- Gene - Dec, 17, 2026: Prevent reverse tabnabbing on external new-tab preview link -->
+                <!-- <RouterLink :to="`/docs/${item.slug}`" target="_blank" class="text-[#4B6359] hover:text-[#0A8F5C] font-semibold">Preview</RouterLink> -->
+                <RouterLink :to="`/docs/${item.slug}`" target="_blank" rel="noopener noreferrer" class="text-[#4B6359] hover:text-[#0A8F5C] font-semibold">Preview</RouterLink>
                 <RouterLink v-if="canCreateEdit" :to="`/studio/editor/${item.article_id}`" class="text-[#0A8F5C] font-semibold hover:underline">Edit</RouterLink>
               </td>
             </tr>

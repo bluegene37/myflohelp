@@ -37,6 +37,7 @@
         <div>
           <label class="block text-xs font-semibold mb-1">New Password</label>
           <div class="relative">
+            <!-- Gene - Dec, 17, 2026: Match backend 8-character minimum password policy
             <input
               v-model="password"
               :type="showPassword ? 'text' : 'password'"
@@ -45,6 +46,17 @@
               maxlength="128"
               autocomplete="new-password"
               placeholder="At least 6 characters"
+              class="w-full rounded-xl border border-[#DCEAE2] bg-[#F6FAF8] px-3.5 py-2.5 pr-10 text-sm focus:border-[#0A8F5C] focus:outline-none dark:border-[#1E332B] dark:bg-[#0B1411]"
+            />
+            -->
+            <input
+              v-model="password"
+              :type="showPassword ? 'text' : 'password'"
+              required
+              minlength="8"
+              maxlength="128"
+              autocomplete="new-password"
+              placeholder="At least 8 characters"
               class="w-full rounded-xl border border-[#DCEAE2] bg-[#F6FAF8] px-3.5 py-2.5 pr-10 text-sm focus:border-[#0A8F5C] focus:outline-none dark:border-[#1E332B] dark:bg-[#0B1411]"
             />
             <button
@@ -62,11 +74,23 @@
         <div>
           <label class="block text-xs font-semibold mb-1">Confirm New Password</label>
           <div class="relative">
+            <!-- Gene - Dec, 17, 2026: Match backend 8-character minimum password policy
             <input
               v-model="confirmPassword"
               :type="showConfirm ? 'text' : 'password'"
               required
               minlength="6"
+              maxlength="128"
+              autocomplete="new-password"
+              placeholder="Re-enter your new password"
+              class="w-full rounded-xl border border-[#DCEAE2] bg-[#F6FAF8] px-3.5 py-2.5 pr-10 text-sm focus:border-[#0A8F5C] focus:outline-none dark:border-[#1E332B] dark:bg-[#0B1411]"
+            />
+            -->
+            <input
+              v-model="confirmPassword"
+              :type="showConfirm ? 'text' : 'password'"
+              required
+              minlength="8"
               maxlength="128"
               autocomplete="new-password"
               placeholder="Re-enter your new password"
@@ -151,8 +175,13 @@ onMounted(async () => {
 
 async function submit() {
   errorMsg.value = ''
-  if (password.value.length < 6 || !password.value.trim()) {
-    errorMsg.value = 'Password must be at least 6 characters.'
+  // Gene - Dec, 17, 2026: Require at least 8 characters on password reset
+  // if (password.value.length < 6 || !password.value.trim()) {
+  //   errorMsg.value = 'Password must be at least 6 characters.'
+  //   return
+  // }
+  if (password.value.length < 8 || !password.value.trim()) {
+    errorMsg.value = 'Password must be at least 8 characters.'
     return
   }
   if (password.value !== confirmPassword.value) {

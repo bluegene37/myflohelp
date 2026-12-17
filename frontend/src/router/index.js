@@ -28,6 +28,8 @@ const StudioAccessLevelsView = () => import('@/views/StudioAccessLevelsView.vue'
 // Gene - Dec 17, 2026: Lazy-load Email Templates and Audit & Email Logs views
 const StudioEmailTemplatesView = () => import('@/views/StudioEmailTemplatesView.vue')
 const StudioAuditLogsView = () => import('@/views/StudioAuditLogsView.vue')
+// Gene - Dec, 17, 2026: Lazy-load 404 Not Found view
+const NotFoundView = () => import('@/views/NotFoundView.vue')
 
 const routes = [
   { path: '/', name: 'home', component: HomeView },
@@ -57,7 +59,9 @@ const routes = [
       { path: 'audit-logs', name: 'studio-audit-logs', component: StudioAuditLogsView, meta: { menuKey: 'audit_logs' } },
       { path: 'settings', name: 'studio-settings', component: StudioSettingsView, meta: { menuKey: 'settings' } }
     ]
-  }
+  },
+  // Gene - Dec, 17, 2026: Catch unknown paths with 404 page instead of blank screen
+  { path: '/:pathMatch(.*)*', name: 'not-found', component: NotFoundView }
 ]
 
 const router = createRouter({

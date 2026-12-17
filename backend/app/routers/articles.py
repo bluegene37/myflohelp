@@ -667,10 +667,17 @@ def rollback_revision(article_id: int, revision_id: int, request: Request, user=
     return serialize_article(conn, row, user, include_content=True)
 
 
+# Gene - Dec, 17, 2026: Cap uploaded screenshot size at 15 MB
+MAX_MEDIA_UPLOAD_BYTES = 15 * 1024 * 1024
+
+
 @router.post("/media/upload")
 # async def upload_media(file: UploadFile = File(...), user=Depends(require_staff), conn=Depends(get_db)):
 async def upload_media(request: Request, file: UploadFile = File(...), user=Depends(require_permission("media.upload")), conn=Depends(get_db)):
-    raw = await file.read()
+    # raw = await file.read()
+    raw = await file.read(MAX_MEDIA_UPLOAD_BYTES + 1)
+    if len(raw) > MAX_MEDIA_UPLOAD_BYTES:
+        raise HTTPException(status_code=413, detail="Image exceeds the 15 MB upload limit")
     if not raw:
         raise HTTPException(status_code=400, detail="Empty file")
     # Gene - Dec 15, 2026: Reject SVGs and non-raster uploads to prevent stored XSS on /media

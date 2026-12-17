@@ -20,8 +20,16 @@
 <script setup>
 // Gene - Dec 12, 2026: Mermaid rendering, image lightbox hooks, and code copy triggers
 import DOMPurify from 'dompurify'
-import { computed, nextTick, onMounted, ref, watch } from 'vue'
+// Gene - Dec, 17, 2026: Render workflow SVGs and Chart.js blocks with zoom and PNG export
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useUiStore } from '@/stores/ui'
+import {
+  exportSvgElementToPngDataUrl,
+  parseChartSpec,
+  parseWorkflowSpec,
+  renderChartToCanvas,
+  renderWorkflowSvgElement
+} from '@/utils/workflowModel'
 import LightboxModal from './LightboxModal.vue'
 
 const props = defineProps({
@@ -35,6 +43,18 @@ const containerRef = ref(null)
 // const lightboxCaption = ref('')
 const lightboxImages = ref([])
 const lightboxIndex = ref(0)
+const mountedCharts = []
+
+function destroyMountedCharts() {
+  while (mountedCharts.length > 0) {
+    const ch = mountedCharts.pop()
+    try {
+      ch.destroy()
+    } catch {
+      // Ignore already-destroyed charts
+    }
+  }
+}
 
 const safeHtml = computed(() =>
   DOMPurify.sanitize(props.html || '', {
@@ -43,39 +63,204 @@ const safeHtml = computed(() =>
   })
 )
 
+function slugFilename(title) {
+  return (String(title || 'diagram').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '') || 'diagram') + '.png'
+}
+
+async function cardToPngDataUrl(kind, card, forDownload = false) {
+  if (kind === 'chart') {
+    const canvas = card.querySelector('canvas')
+    if (!canvas) throw new Error('Chart not ready')
+    return canvas.toDataURL('image/png')
+  }
+  if (kind === 'workflow') {
+    const parsed = parseWorkflowSpec(card.dataset.diagramSource || '')
+    if (!parsed.ok) throw new Error(parsed.error)
+    const darkExport = !forDownload && ui.dark
+    const svg = renderWorkflowSvgElement(parsed.spec, { dark: darkExport, padding: 28, includeBackground: true })
+    const bg = parsed.spec.background === 'transparent' && forDownload
+      ? 'transparent'
+      : darkExport
+        ? '#0F1B17'
+        : '#FFFFFF'
+    return exportSvgElementToPngDataUrl(svg, { scale: 2, background: bg })
+  }
+  const svgEl = card.querySelector('svg')
+  if (!svgEl) throw new Error('Diagram preview not ready')
+  return exportSvgElementToPngDataUrl(svgEl, {
+    scale: 2,
+    background: !forDownload && ui.dark ? '#0F1B17' : '#FFFFFF'
+  })
+}
+
+function buildDiagramCardShell(kind, titleText) {
+  const card = document.createElement('div')
+  card.className = 'myflo-diagram-card my-5 overflow-hidden rounded-xl border border-[#E2EDE7] bg-white shadow-sm dark:border-[#1E332B] dark:bg-[#0F1B17]'
+  card.dataset.diagramKind = kind
+
+  const header = document.createElement('div')
+  header.className = 'flex items-center justify-between gap-2 border-b border-[#E2EDE7] bg-[#F6FAF8] px-3 py-1.5 text-xs dark:border-[#1E332B] dark:bg-[#121F1A]'
+
+  const left = document.createElement('div')
+  left.className = 'flex items-center gap-2 min-w-0'
+  const badge = document.createElement('span')
+  badge.className = 'rounded-full bg-[#ECF7F1] px-2 py-0.5 text-[10px] font-bold uppercase text-[#077349] dark:bg-[#173026] dark:text-[#72CA9B]'
+  badge.textContent = kind === 'chart' ? 'Chart' : kind === 'mermaid' ? 'Mermaid' : 'Workflow'
+  const titleEl = document.createElement('span')
+  titleEl.className = 'truncate font-semibold text-[#10221B] dark:text-[#EDF5F0]'
+  titleEl.textContent = titleText
+  left.appendChild(badge)
+  left.appendChild(titleEl)
+
+  const actions = document.createElement('div')
+  actions.className = 'no-print flex items-center gap-1.5 shrink-0'
+
+  const zoomBtn = document.createElement('button')
+  zoomBtn.type = 'button'
+  zoomBtn.textContent = 'Zoom'
+  zoomBtn.className = 'rounded-md border border-[#DCEAE2] bg-white px-2 py-0.5 text-[11px] font-semibold text-[#10221B] hover:bg-[#ECF7F1] dark:border-[#1E332B] dark:bg-[#0F1B17] dark:text-[#EDF5F0]'
+  zoomBtn.onclick = async () => {
+    try {
+      const src = await cardToPngDataUrl(kind, card, false)
+      lightboxImages.value = [{ src, caption: titleText }]
+      lightboxIndex.value = 0
+    } catch (err) {
+      ui.notify(err?.message || 'Unable to zoom diagram', 'error')
+    }
+  }
+
+  const pngBtn = document.createElement('button')
+  pngBtn.type = 'button'
+  pngBtn.textContent = 'PNG'
+  pngBtn.className = 'rounded-md border border-[#DCEAE2] bg-white px-2 py-0.5 text-[11px] font-semibold text-[#0A8F5C] hover:bg-[#ECF7F1] dark:border-[#1E332B] dark:bg-[#0F1B17]'
+  pngBtn.onclick = async () => {
+    try {
+      const src = await cardToPngDataUrl(kind, card, true)
+      const a = document.createElement('a')
+      a.href = src
+      a.download = slugFilename(titleText)
+      document.body.appendChild(a)
+      a.click()
+      a.remove()
+    } catch (err) {
+      ui.notify(err?.message || 'Unable to export PNG', 'error')
+    }
+  }
+
+  actions.appendChild(zoomBtn)
+  actions.appendChild(pngBtn)
+  header.appendChild(left)
+  header.appendChild(actions)
+
+  const body = document.createElement('div')
+  body.className = 'p-4 flex justify-center overflow-x-auto'
+
+  card.appendChild(header)
+  card.appendChild(body)
+  return { card, titleEl, body }
+}
+
 async function enhanceArticleDom() {
   await nextTick()
   const el = containerRef.value
   if (!el) return
+  destroyMountedCharts()
 
-  // 1. Render Mermaid diagrams
-  const mermaidNodes = Array.from(el.querySelectorAll('pre.mermaid'))
-  if (mermaidNodes.length > 0) {
-    // Gene - Dec 14, 2026: Dynamically import Mermaid only when an article actually contains diagrams
+  // 1. Render workflow, chart, and Mermaid blocks (including theme re-renders)
+  const diagramNodes = Array.from(el.querySelectorAll('pre.mermaid, pre.workflow, pre.chart, .myflo-diagram-card[data-diagram-kind]'))
+  const hasMermaid = diagramNodes.some(
+    (node) => node.classList?.contains('mermaid') || node.dataset?.diagramKind === 'mermaid'
+  )
+  let mermaidApi = null
+  if (hasMermaid) {
     const { default: mermaid } = await import('mermaid')
+    // Gene - Dec, 17, 2026: Pin strict securityLevel for Mermaid SVG output
     mermaid.initialize({
       startOnLoad: false,
+      securityLevel: 'strict',
       theme: ui.dark ? 'dark' : 'default',
       themeVariables: { primaryColor: '#ECF7F1', primaryBorderColor: '#0A8F5C' }
     })
-    for (const node of mermaidNodes) {
-      if (!node.dataset.mermaidDone) {
+    mermaidApi = mermaid
+  }
+
+  for (const node of diagramNodes) {
+    const isExistingCard = node.classList.contains('myflo-diagram-card')
+    const kind = isExistingCard
+      ? node.dataset.diagramKind
+      : node.classList.contains('workflow')
+        ? 'workflow'
+        : node.classList.contains('chart')
+          ? 'chart'
+          : 'mermaid'
+    const sourceText = isExistingCard ? (node.dataset.diagramSource || '') : (node.textContent || '')
+
+    let titleText = kind === 'chart' ? 'Data Chart' : kind === 'mermaid' ? 'Mermaid Diagram' : 'Workflow Diagram'
+    if (kind === 'workflow') {
+      const parsed = parseWorkflowSpec(sourceText)
+      if (parsed.ok && parsed.spec.title) titleText = parsed.spec.title
+    } else if (kind === 'chart') {
+      const parsed = parseChartSpec(sourceText)
+      if (parsed.ok && parsed.spec.title) titleText = parsed.spec.title
+    }
+
+    const { card, body } = buildDiagramCardShell(kind, titleText)
+    card.dataset.diagramSource = sourceText
+
+    if (kind === 'workflow') {
+      const parsed = parseWorkflowSpec(sourceText)
+      if (parsed.ok) {
+        body.appendChild(renderWorkflowSvgElement(parsed.spec, { dark: ui.dark, padding: 28 }))
+      } else {
+        const errEl = document.createElement('div')
+        errEl.className = 'text-xs text-red-600 dark:text-red-400'
+        errEl.textContent = parsed.error
+        body.appendChild(errEl)
+      }
+      node.replaceWith(card)
+      continue
+    }
+
+    if (kind === 'chart') {
+      const parsed = parseChartSpec(sourceText)
+      if (parsed.ok) {
+        const wrap = document.createElement('div')
+        wrap.className = 'relative h-72 w-full max-w-2xl'
+        const canvas = document.createElement('canvas')
+        canvas.setAttribute('aria-label', titleText)
+        wrap.appendChild(canvas)
+        body.appendChild(wrap)
+        node.replaceWith(card)
         try {
-          const id = `mmd-${Math.random().toString(36).slice(2, 9)}`
-          const { svg } = await mermaid.render(id, node.textContent || '')
-          const wrapper = document.createElement('div')
-          wrapper.className = 'my-5 flex justify-center overflow-x-auto rounded-xl border border-[#E2EDE7] bg-white p-4 dark:border-[#1E332B] dark:bg-[#0F1B17]'
-          wrapper.innerHTML = svg
-          node.replaceWith(wrapper)
-        } catch {
-          node.dataset.mermaidDone = 'err'
+          const ch = await renderChartToCanvas(canvas, parsed.spec, { dark: ui.dark })
+          if (ch) mountedCharts.push(ch)
+        } catch (err) {
+          wrap.textContent = err?.message || 'Unable to render chart'
         }
+      } else {
+        const errEl = document.createElement('div')
+        errEl.className = 'text-xs text-red-600 dark:text-red-400'
+        errEl.textContent = parsed.error
+        body.appendChild(errEl)
+        node.replaceWith(card)
+      }
+      continue
+    }
+
+    if (mermaidApi) {
+      try {
+        const id = `mmd-${Math.random().toString(36).slice(2, 9)}`
+        const { svg } = await mermaidApi.render(id, sourceText)
+        body.innerHTML = svg
+        node.replaceWith(card)
+      } catch {
+        node.dataset.mermaidDone = 'err'
       }
     }
   }
 
-  // 2. Add copy button on non-mermaid <pre> code blocks
-  el.querySelectorAll('pre:not(.mermaid)').forEach((pre) => {
+  // 2. Add copy button on non-diagram <pre> code blocks
+  el.querySelectorAll('pre:not(.mermaid):not(.workflow):not(.chart)').forEach((pre) => {
     if (pre.dataset.copyEnhanced) return
     pre.dataset.copyEnhanced = '1'
     pre.classList.add('relative', 'group')
@@ -111,4 +296,5 @@ function handleContainerClick(e) {
 watch(() => props.html, enhanceArticleDom)
 watch(() => ui.dark, enhanceArticleDom)
 onMounted(enhanceArticleDom)
+onBeforeUnmount(destroyMountedCharts)
 </script>

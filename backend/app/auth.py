@@ -35,7 +35,21 @@ def verify_password(password: str, password_hash: str) -> bool:
         return False
 
 
-def create_access_token(user_id: int, email: str, role: str) -> str:
+# Gene - Dec, 17, 2026: Include token_version (tv) in JWT so password resets invalidate active sessions
+# def create_access_token(user_id: int, email: str, role: str) -> str:
+#     """Create a signed JWT token for a staff user."""
+#     settings = get_settings()
+#     now = datetime.now(timezone.utc)
+#     exp = now + timedelta(hours=settings.myflo_jwt_expire_hours)
+#     payload = {
+#         "sub": str(user_id),
+#         "email": email,
+#         "role": role,
+#         "iat": int(now.timestamp()),
+#         "exp": int(exp.timestamp()),
+#     }
+#     return jwt.encode(payload, settings.myflo_jwt_secret, algorithm=settings.myflo_jwt_algorithm)
+def create_access_token(user_id: int, email: str, role: str, token_version: int = 1) -> str:
     """Create a signed JWT token for a staff user."""
     settings = get_settings()
     now = datetime.now(timezone.utc)
@@ -44,6 +58,7 @@ def create_access_token(user_id: int, email: str, role: str) -> str:
         "sub": str(user_id),
         "email": email,
         "role": role,
+        "tv": int(token_version or 1),
         "iat": int(now.timestamp()),
         "exp": int(exp.timestamp()),
     }
@@ -217,11 +232,24 @@ def get_current_user_optional(request: Request, conn=Depends(get_db)) -> dict[st
     except (TypeError, ValueError):
         return None
 
+    # row = conn.execute(
+    #     "SELECT id, email, full_name, role, access_level_id, is_active, created_at, last_login_at FROM users WHERE id = ?",
+    #     (user_id,),
+    # ).fetchone()
+    # if not row or not row["is_active"]:
+    #     return None
+    # Gene - Dec, 17, 2026: Reject tokens whose tv claim no longer matches user token_version
     row = conn.execute(
-        "SELECT id, email, full_name, role, access_level_id, is_active, created_at, last_login_at FROM users WHERE id = ?",
+        "SELECT id, email, full_name, role, access_level_id, COALESCE(token_version, 1) AS token_version, is_active, created_at, last_login_at FROM users WHERE id = ?",
         (user_id,),
     ).fetchone()
     if not row or not row["is_active"]:
+        return None
+    try:
+        token_tv = int(payload.get("tv", 1))
+    except (TypeError, ValueError):
+        return None
+    if token_tv != int(row["token_version"] or 1):
         return None
     # return dict(row)
     return enrich_user_with_access_level(conn, row)

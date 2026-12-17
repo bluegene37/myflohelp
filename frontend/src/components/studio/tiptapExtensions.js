@@ -1,9 +1,12 @@
 // Gene - Dec, 16, 2026: Custom TipTap nodes (Callout, CaptionedImage) and Markdown round-trip helpers
 import ImageExt from '@tiptap/extension-image'
-import { Node, mergeAttributes } from '@tiptap/vue-3'
+// import { Node, mergeAttributes } from '@tiptap/vue-3'
+// Gene - Dec, 17, 2026: Render workflow, chart, and Mermaid fences as interactive TipTap NodeViews
+import { Node, VueNodeViewRenderer, mergeAttributes } from '@tiptap/vue-3'
 import MarkdownIt from 'markdown-it'
 import TurndownService from 'turndown'
 import { gfm } from 'turndown-plugin-gfm'
+import DiagramNodeView from '@/components/studio/DiagramNodeView.vue'
 
 export const CalloutNode = Node.create({
   name: 'callout',
@@ -127,13 +130,84 @@ export const CaptionedImage = ImageExt.extend({
 const mdParser = new MarkdownIt({ html: true, linkify: true, breaks: false })
 
 const CALLOUT_START_RE = /^\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\]\s*(.*)$/i
+// Gene - Dec, 17, 2026: Fenced diagram types edited via WorkflowBuilderModal and rendered in readers
+const DIAGRAM_FENCE_LANGS = new Set(['mermaid', 'workflow', 'chart'])
 
+function decodeDiagramCode(raw) {
+  const val = String(raw || '')
+  try {
+    return decodeURIComponent(val)
+  } catch {
+    return val
+  }
+}
+
+export const DiagramBlockNode = Node.create({
+  name: 'diagramBlock',
+  group: 'block',
+  atom: true,
+  draggable: true,
+  selectable: true,
+
+  addOptions() {
+    return {
+      onEdit: null
+    }
+  },
+
+  addAttributes() {
+    return {
+      kind: { default: 'workflow' },
+      code: { default: '' }
+    }
+  },
+
+  parseHTML() {
+    return [
+      {
+        tag: 'div[data-diagram]',
+        getAttrs: (el) => ({
+          kind: (el.getAttribute('data-diagram') || 'workflow').toLowerCase(),
+          code: decodeDiagramCode(el.getAttribute('data-code') || '')
+        })
+      },
+      ...['workflow', 'chart', 'mermaid'].map((kind) => ({
+        tag: `pre.${kind}`,
+        getAttrs: (el) => ({
+          kind,
+          code: el.textContent || ''
+        })
+      }))
+    ]
+  },
+
+  renderHTML({ node }) {
+    const kind = (node.attrs.kind || 'workflow').toLowerCase()
+    const code = String(node.attrs.code || '')
+    return [
+      'div',
+      {
+        'data-diagram': kind,
+        'data-code': encodeURIComponent(code)
+      },
+      'diagram'
+    ]
+  },
+
+  addNodeView() {
+    return VueNodeViewRenderer(DiagramNodeView)
+  }
+})
+
+// function preprocessMarkdown(mdText, forPreview = false) { ... }
+// Gene - Dec, 17, 2026: Preserve workflow, chart, and mermaid blocks as NodeViews in editor and <pre> in preview
 function preprocessMarkdown(mdText, forPreview = false) {
   const lines = String(mdText || '').split(/\r?\n/)
   const out = []
   let i = 0
   let inFence = false
   let fenceLang = ''
+  let diagramLines = []
 
   while (i < lines.length) {
     const line = lines[i]
@@ -143,15 +217,24 @@ function preprocessMarkdown(mdText, forPreview = false) {
       if (!inFence) {
         inFence = true
         fenceLang = trimmed.slice(3).trim().toLowerCase()
-        if (forPreview && fenceLang === 'mermaid') {
-          out.push('<pre class="mermaid">')
+        if (DIAGRAM_FENCE_LANGS.has(fenceLang)) {
+          if (forPreview) {
+            out.push(`<pre class="${fenceLang}">`)
+          } else {
+            diagramLines = []
+          }
           i += 1
           continue
         }
       } else {
         inFence = false
-        if (forPreview && fenceLang === 'mermaid') {
-          out.push('</pre>')
+        if (DIAGRAM_FENCE_LANGS.has(fenceLang)) {
+          if (forPreview) {
+            out.push('</pre>')
+          } else {
+            out.push(`<div data-diagram="${fenceLang}" data-code="${encodeURIComponent(diagramLines.join('\n'))}">diagram</div>`)
+            diagramLines = []
+          }
           fenceLang = ''
           i += 1
           continue
@@ -164,8 +247,12 @@ function preprocessMarkdown(mdText, forPreview = false) {
     }
 
     if (inFence) {
-      if (forPreview && fenceLang === 'mermaid') {
-        out.push(line.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;'))
+      if (DIAGRAM_FENCE_LANGS.has(fenceLang)) {
+        if (forPreview) {
+          out.push(line.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;'))
+        } else {
+          diagramLines.push(line)
+        }
       } else {
         out.push(line)
       }
@@ -293,8 +380,31 @@ export function markdownToPreviewHtml(mdText) {
   return root.innerHTML
 }
 
-const turndown = new TurndownService({ headingStyle: 'atx', codeBlockStyle: 'fenced', bulletListMarker: '-' })
+// const turndown = new TurndownService({ headingStyle: 'atx', codeBlockStyle: 'fenced', bulletListMarker: '-' })
+// Gene - Dec, 17, 2026: Serialize DiagramBlockNode HTML back into fenced workflow, chart, or mermaid Markdown
+function formatDiagramMarkdown(node) {
+  const kind = (node.getAttribute('data-diagram') || 'workflow').toLowerCase()
+  const code = decodeDiagramCode(node.getAttribute('data-code') || '').trim()
+  return `\n\n\`\`\`${kind}\n${code}\n\`\`\`\n\n`
+}
+
+const turndown = new TurndownService({
+  headingStyle: 'atx',
+  codeBlockStyle: 'fenced',
+  bulletListMarker: '-',
+  blankReplacement(_content, node) {
+    if (node.nodeName === 'DIV' && node.hasAttribute('data-diagram')) {
+      return formatDiagramMarkdown(node)
+    }
+    return node.isBlock ? '\n\n' : ''
+  }
+})
 turndown.use(gfm)
+
+turndown.addRule('myfloDiagram', {
+  filter: (node) => node.nodeName === 'DIV' && node.hasAttribute('data-diagram'),
+  replacement: (_content, node) => formatDiagramMarkdown(node)
+})
 
 turndown.addRule('myfloCallout', {
   filter: (node) => node.nodeName === 'DIV' && node.hasAttribute('data-callout'),

@@ -65,7 +65,9 @@ def _inline_media_uris(body_html: str) -> str:
         if url.startswith("/media/"):
             rel = url[len("/media/") :].lstrip("/")
             candidate = (settings.media_dir / rel).resolve()
-            if str(candidate).startswith(str(settings.media_dir.resolve())) and candidate.exists():
+            # Gene - Dec, 17, 2026: Use is_relative_to instead of string prefix check
+            # if str(candidate).startswith(str(settings.media_dir.resolve())) and candidate.exists():
+            if candidate.is_relative_to(settings.media_dir.resolve()) and candidate.exists():
                 return f'src="{_file_to_data_uri(candidate)}"'
         return match.group(0)
 

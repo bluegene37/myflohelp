@@ -24,6 +24,10 @@ from .dedup_analyzer import (
 )
 
 SUPPORTED_EXTENSIONS = {".docx", ".md", ".markdown", ".pdf", ".html", ".htm", ".txt"}
+# Gene - Dec, 17, 2026: Limits against ZIP bombs during bulk archive uploads
+MAX_ZIP_FILES = 500
+MAX_ZIP_ENTRY_BYTES = 50 * 1024 * 1024
+MAX_ZIP_TOTAL_BYTES = 200 * 1024 * 1024
 
 
 def _unique_slug(conn: sqlite3.Connection, base_title: str) -> str:
@@ -44,7 +48,9 @@ def _store_original_archive_file(raw_bytes: bytes, batch_id: int, rel_path: str)
         safe_name = "upload.bin"
     dest = (settings.originals_dir / f"batch_{batch_id}" / safe_name).resolve()
     # Gene - Dec 12, 2026: Prevent path traversal outside data/originals
-    if not str(dest).startswith(str(settings.originals_dir.resolve())):
+    # Gene - Dec, 17, 2026: Use is_relative_to instead of string prefix check
+    # if not str(dest).startswith(str(settings.originals_dir.resolve())):
+    if not dest.is_relative_to(settings.originals_dir.resolve()):
         dest = settings.originals_dir / f"batch_{batch_id}" / os.path.basename(safe_name)
     dest.parent.mkdir(parents=True, exist_ok=True)
     dest.write_bytes(raw_bytes)
@@ -57,8 +63,24 @@ def expand_uploaded_files(files_payload: list[tuple[str, bytes]]) -> list[tuple[
     for rel_name, raw_bytes in files_payload:
         low = rel_name.lower()
         if low.endswith(".zip"):
+            # try:
+            #     with zipfile.ZipFile(io.BytesIO(raw_bytes)) as zf:
+            #         for info in zf.infolist():
+            #             if info.is_dir():
+            #                 continue
+            #             inner_name = info.filename
+            #             if os.path.basename(inner_name).startswith("~$"):
+            #                 continue
+            #             ext = os.path.splitext(inner_name)[1].lower()
+            #             if ext in SUPPORTED_EXTENSIONS:
+            #                 expanded.append((inner_name, zf.read(info.filename)))
+            # except Exception:
+            #     continue
+            # Gene - Dec, 17, 2026: Cap ZIP entry count, entry bytes, and total uncompressed bytes
             try:
                 with zipfile.ZipFile(io.BytesIO(raw_bytes)) as zf:
+                    zip_count = 0
+                    zip_total = 0
                     for info in zf.infolist():
                         if info.is_dir():
                             continue
@@ -66,9 +88,22 @@ def expand_uploaded_files(files_payload: list[tuple[str, bytes]]) -> list[tuple[
                         if os.path.basename(inner_name).startswith("~$"):
                             continue
                         ext = os.path.splitext(inner_name)[1].lower()
-                        if ext in SUPPORTED_EXTENSIONS:
-                            expanded.append((inner_name, zf.read(info.filename)))
-            except Exception:
+                        if ext not in SUPPORTED_EXTENSIONS:
+                            continue
+                        zip_count += 1
+                        if zip_count > MAX_ZIP_FILES:
+                            raise ValueError("ZIP archive exceeds maximum file count limit.")
+                        if info.file_size > MAX_ZIP_ENTRY_BYTES:
+                            raise ValueError("A file inside the ZIP exceeds the size limit.")
+                        with zf.open(info) as zfh:
+                            chunk = zfh.read(MAX_ZIP_ENTRY_BYTES + 1)
+                        if len(chunk) > MAX_ZIP_ENTRY_BYTES:
+                            raise ValueError("A file inside the ZIP exceeds the size limit.")
+                        zip_total += len(chunk)
+                        if zip_total > MAX_ZIP_TOTAL_BYTES:
+                            raise ValueError("ZIP archive uncompressed contents exceed the size limit.")
+                        expanded.append((inner_name, chunk))
+            except zipfile.BadZipFile:
                 continue
         else:
             if os.path.basename(rel_name).startswith("~$"):

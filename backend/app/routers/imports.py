@@ -19,6 +19,9 @@ from ..services.audit_service import log_audit
 from ..services.import_pipeline import SUPPORTED_EXTENSIONS, ingest_files_into_triage
 
 router = APIRouter(prefix="/api/v1/imports", tags=["imports"])
+# Gene - Dec, 17, 2026: Bound uploaded document sizes per file and per batch
+MAX_IMPORT_FILE_BYTES = 50 * 1024 * 1024
+MAX_IMPORT_TOTAL_BYTES = 150 * 1024 * 1024
 
 
 @router.post("/upload")
@@ -31,23 +34,50 @@ async def upload_documents(
     user=Depends(require_permission("imports.upload")),
     conn=Depends(get_db),
 ):
+    # payload: list[tuple[str, bytes]] = []
+    # for f in files:
+    #     raw = await f.read()
+    #     if raw and f.filename:
+    #         payload.append((f.filename, raw))
+    # if not payload:
+    #     raise HTTPException(status_code=400, detail="No valid files uploaded")
+    #
+    # name = batch_name.strip() or f"Upload ({len(payload)} file{'s' if len(payload) != 1 else ''})"
+    # result = ingest_files_into_triage(
+    #     conn=conn,
+    #     files_payload=payload,
+    #     batch_name=name,
+    #     source_type="upload",
+    #     user_id=user["id"],
+    #     fallback_year=fallback_year,
+    # )
+    # Gene - Dec, 17, 2026: Enforce per-file and total upload byte caps before ingesting
     payload: list[tuple[str, bytes]] = []
+    total_bytes = 0
     for f in files:
-        raw = await f.read()
+        raw = await f.read(MAX_IMPORT_FILE_BYTES + 1)
+        if len(raw) > MAX_IMPORT_FILE_BYTES:
+            raise HTTPException(status_code=413, detail="Uploaded file exceeds the 50 MB limit")
+        total_bytes += len(raw)
+        if total_bytes > MAX_IMPORT_TOTAL_BYTES:
+            raise HTTPException(status_code=413, detail="Total upload batch exceeds the 150 MB limit")
         if raw and f.filename:
             payload.append((f.filename, raw))
     if not payload:
         raise HTTPException(status_code=400, detail="No valid files uploaded")
 
     name = batch_name.strip() or f"Upload ({len(payload)} file{'s' if len(payload) != 1 else ''})"
-    result = ingest_files_into_triage(
-        conn=conn,
-        files_payload=payload,
-        batch_name=name,
-        source_type="upload",
-        user_id=user["id"],
-        fallback_year=fallback_year,
-    )
+    try:
+        result = ingest_files_into_triage(
+            conn=conn,
+            files_payload=payload,
+            batch_name=name,
+            source_type="upload",
+            user_id=user["id"],
+            fallback_year=fallback_year,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=413, detail=str(exc))
     # Gene - Dec 17, 2026: Record document import and triage actions in audit trail
     log_audit(
         conn,

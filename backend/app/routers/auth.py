@@ -1,5 +1,6 @@
 # Gene - Dec 12, 2026: Authentication and Admin User Management endpoints
 # Gene - Dec, 16, 2026: Restrict user deletion to Super Admin and link users to access levels
+import secrets
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from ..auth import (
     clear_auth_cookie,
@@ -14,9 +15,17 @@ from ..auth import (
     verify_password,
 )
 from ..database import get_db, utc_now_iso
-from ..models.schemas import LoginRequest, UserCreateRequest, UserUpdateRequest
+# from ..models.schemas import LoginRequest, UserCreateRequest, UserUpdateRequest
+# Gene - Dec, 17, 2026: Enforce 8-char password floor and support optional invite link on user create
+from ..models.schemas import MIN_PASSWORD_LENGTH, LoginRequest, UserCreateRequest, UserUpdateRequest
 from ..rate_limit import login_limiter
 from ..services.audit_service import log_audit
+from ..services.email_service import (
+    EmailDeliveryError,
+    get_email_unavailable_reason,
+    get_smtp_config,
+    is_valid_email,
+)
 
 router = APIRouter(prefix="/api/v1", tags=["auth"])
 
@@ -86,7 +95,14 @@ def login(body: LoginRequest, request: Request, response: Response, conn=Depends
     now = utc_now_iso()
     conn.execute("UPDATE users SET last_login_at = ? WHERE id = ?", (now, row["id"]))
     enriched_user = enrich_user_with_access_level(conn, row)
-    token = create_access_token(row["id"], row["email"], enriched_user["role"])
+    # token = create_access_token(row["id"], row["email"], enriched_user["role"])
+    # Gene - Dec, 17, 2026: Embed token_version into newly issued login JWTs
+    token = create_access_token(
+        row["id"],
+        row["email"],
+        enriched_user["role"],
+        token_version=int(row["token_version"] if "token_version" in row.keys() and row["token_version"] else 1),
+    )
     set_auth_cookie(response, token, request)
     log_audit(
         conn,
@@ -174,26 +190,79 @@ def create_user(
     if level["is_super_admin"] and not user.get("is_super_admin"):
         raise HTTPException(status_code=403, detail="Only Super Admin can assign the Super Admin access level")
 
+    # Gene - Dec, 17, 2026: Allow invite-link onboarding without typing a temp password
+    invite_cfg = None
+    if body.send_invite:
+        if not is_valid_email(email):
+            raise HTTPException(status_code=400, detail="Enter a valid email address to send a password setup link.")
+        invite_cfg = get_smtp_config(conn)
+        if not invite_cfg["ready"]:
+            raise HTTPException(
+                status_code=503,
+                detail=get_email_unavailable_reason(invite_cfg, "Set it up in Studio Settings first."),
+            )
+        raw_pw = (body.password or "").strip() or secrets.token_urlsafe(24)
+    else:
+        raw_pw = body.password or ""
+        if len(raw_pw) < MIN_PASSWORD_LENGTH or not raw_pw.strip():
+            raise HTTPException(
+                status_code=400,
+                detail=f"Password must be at least {MIN_PASSWORD_LENGTH} characters.",
+            )
+
     now = utc_now_iso()
+    # cur = conn.execute(
+    #     """
+    #     INSERT INTO users (email, full_name, password_hash, role, access_level_id, is_active, created_at)
+    #     VALUES (?, ?, ?, ?, ?, 1, ?)
+    #     """,
+    #     (email, body.full_name.strip(), hash_password(body.password), level["base_role"], level["id"], now),
+    # )
     cur = conn.execute(
         """
         INSERT INTO users (email, full_name, password_hash, role, access_level_id, is_active, created_at)
         VALUES (?, ?, ?, ?, ?, 1, ?)
         """,
-        (email, body.full_name.strip(), hash_password(body.password), level["base_role"], level["id"], now),
+        (email, body.full_name.strip(), hash_password(raw_pw), level["base_role"], level["id"], now),
     )
+    new_user_id = cur.lastrowid
     log_audit(
         conn,
         action="user.create",
         entity_type="user",
-        entity_id=cur.lastrowid,
+        entity_id=new_user_id,
         target_label=email,
         summary=f"Created staff user {email}",
         user=user,
         request=request,
-        details={"role": level["base_role"], "access_level": level["slug"]},
+        details={"role": level["base_role"], "access_level": level["slug"], "send_invite": bool(body.send_invite)},
     )
-    return _fetch_user_detail(conn, cur.lastrowid)
+    if body.send_invite and invite_cfg is not None:
+        conn.commit()
+        target_row = conn.execute("SELECT * FROM users WHERE id = ?", (new_user_id,)).fetchone()
+        from .email import send_reset_email_for_user
+
+        invite_sent = False
+        invite_error = ""
+        try:
+            send_reset_email_for_user(
+                conn,
+                request,
+                target_row,
+                email,
+                invite_cfg,
+                actor_user=user,
+                sender_name=(user.get("full_name") or user.get("email") or "myFLO Admin").strip(),
+                audit_action="email.invite_send",
+            )
+            invite_sent = True
+        except EmailDeliveryError as exc:
+            invite_error = str(exc)
+        detail = _fetch_user_detail(conn, new_user_id)
+        detail["invite_sent"] = invite_sent
+        detail["invite_error"] = invite_error
+        return detail
+    return _fetch_user_detail(conn, new_user_id)
 
 
 @router.patch("/users/{user_id}")
@@ -202,6 +271,8 @@ def update_user(
     user_id: int,
     body: UserUpdateRequest,
     request: Request,
+    # Gene - Dec, 17, 2026: Accept response so self-password update refreshes auth cookie with bumped token_version
+    response: Response,
     current_user=Depends(require_permission("users.manage")),
     conn=Depends(get_db),
 ):
@@ -249,6 +320,9 @@ def update_user(
 
     full_name = body.full_name.strip() if body.full_name is not None else existing["full_name"]
     is_active = int(body.is_active) if body.is_active is not None else existing["is_active"]
+    # Gene - Dec, 17, 2026: Reject whitespace-only passwords and bump token_version on password change or disable
+    if body.password is not None and not body.password.strip():
+        raise HTTPException(status_code=400, detail="Password cannot be blank.")
     pw_hash = hash_password(body.password) if body.password else existing["password_hash"]
 
     if existing["current_is_super"] and existing["is_active"] and (not is_active or not next_is_super):
@@ -263,10 +337,26 @@ def update_user(
         if other_super == 0:
             raise HTTPException(status_code=400, detail="Cannot deactivate or demote the last active Super Admin")
 
-    conn.execute(
-        "UPDATE users SET full_name = ?, role = ?, access_level_id = ?, is_active = ?, password_hash = ? WHERE id = ?",
-        (full_name, next_role, next_level_id, is_active, pw_hash, user_id),
-    )
+    bump_tv = bool(body.password) or is_active == 0
+    # conn.execute(
+    #     "UPDATE users SET full_name = ?, role = ?, access_level_id = ?, is_active = ?, password_hash = ? WHERE id = ?",
+    #     (full_name, next_role, next_level_id, is_active, pw_hash, user_id),
+    # )
+    if bump_tv:
+        conn.execute(
+            "UPDATE users SET full_name = ?, role = ?, access_level_id = ?, is_active = ?, password_hash = ?, token_version = COALESCE(token_version, 1) + 1 WHERE id = ?",
+            (full_name, next_role, next_level_id, is_active, pw_hash, user_id),
+        )
+    else:
+        conn.execute(
+            "UPDATE users SET full_name = ?, role = ?, access_level_id = ?, is_active = ?, password_hash = ? WHERE id = ?",
+            (full_name, next_role, next_level_id, is_active, pw_hash, user_id),
+        )
+    if user_id == current_user["id"] and body.password and is_active == 1:
+        tv_row = conn.execute("SELECT COALESCE(token_version, 1) AS tv FROM users WHERE id = ?", (user_id,)).fetchone()
+        fresh_tv = int(tv_row["tv"]) if tv_row else 1
+        fresh_token = create_access_token(user_id, existing["email"], next_role, token_version=fresh_tv)
+        set_auth_cookie(response, fresh_token, request)
     # Gene - Dec, 17, 2026: Drop unused reset links when an admin resets a password or disables an account
     if body.password or is_active == 0:
         conn.execute(
