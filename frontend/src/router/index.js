@@ -109,4 +109,55 @@ router.beforeEach(async (to) => {
   return true
 })
 
+// Gene - Dec, 17, 2026: Reload once when an open tab requests a hashed JS chunk replaced by a new deploy
+const CHUNK_RELOAD_KEY = 'myflo_chunk_reload_at'
+const CHUNK_RELOAD_WINDOW_MS = 15000
+
+export function isChunkLoadError(err) {
+  const msg = String(err?.message || err || '')
+  return (
+    /Failed to fetch dynamically imported module/i.test(msg) ||
+    /Importing a module script failed/i.test(msg) ||
+    /error loading dynamically imported module/i.test(msg) ||
+    /Unable to preload CSS/i.test(msg) ||
+    /Loading (CSS )?chunk [\w-]+ failed/i.test(msg)
+  )
+}
+
+export function recoverFromChunkError(err, targetFullPath = '') {
+  if (!isChunkLoadError(err)) return false
+  if (typeof window === 'undefined') return false
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) return false
+
+  try {
+    const lastRaw = window.sessionStorage.getItem(CHUNK_RELOAD_KEY)
+    const last = Number(lastRaw || 0)
+    if (Number.isFinite(last) && last > 0 && Date.now() - last < CHUNK_RELOAD_WINDOW_MS) {
+      return false
+    }
+    window.sessionStorage.setItem(CHUNK_RELOAD_KEY, String(Date.now()))
+  } catch {
+    return false
+  }
+
+  const cleanTarget =
+    typeof targetFullPath === 'string' &&
+    targetFullPath.startsWith('/') &&
+    !targetFullPath.startsWith('//') &&
+    !targetFullPath.includes('\\')
+      ? targetFullPath
+      : ''
+  const currentPath = `${window.location.pathname}${window.location.search}${window.location.hash}`
+  if (cleanTarget && cleanTarget !== currentPath) {
+    window.location.assign(cleanTarget)
+  } else {
+    window.location.reload()
+  }
+  return true
+}
+
+router.onError((err, to) => {
+  recoverFromChunkError(err, to?.fullPath)
+})
+
 export default router

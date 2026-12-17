@@ -106,6 +106,9 @@ async def security_headers_and_prod_guards(request: Request, call_next):
 
     if request.url.path.startswith("/media/"):
         response.headers.setdefault("Content-Security-Policy", "default-src 'none'; sandbox")
+    # Gene - Dec, 17, 2026: Cache hashed Vite bundles long-term only on 200 responses
+    if request.url.path.startswith("/assets/") and response.status_code == 200:
+        response.headers.setdefault("Cache-Control", "public, max-age=31536000, immutable")
     if not request.url.path.startswith("/embed"):
         response.headers.setdefault("X-Frame-Options", "SAMEORIGIN")
 
@@ -247,9 +250,23 @@ if (dist_dir / "assets").exists():
     app.mount("/assets", StaticFiles(directory=str(dist_dir / "assets")), name="spa-assets")
 
 
+# Gene - Dec, 17, 2026: Stop browsers and IIS ARR from caching index.html across deploys
+SPA_INDEX_HEADERS = {
+    "Cache-Control": "no-cache, no-store, must-revalidate",
+    "Pragma": "no-cache",
+}
+
+
 @app.get("/{full_path:path}", include_in_schema=False)
 def spa_fallback(full_path: str):
-    if full_path.startswith("api/") or full_path == "api" or full_path.startswith("media/"):
+    # Gene - Dec, 17, 2026: Return 404 for missing /assets files instead of serving index.html
+    # if full_path.startswith("api/") or full_path == "api" or full_path.startswith("media/"):
+    if (
+        full_path.startswith("api/")
+        or full_path == "api"
+        or full_path.startswith("media/")
+        or full_path.startswith("assets/")
+    ):
         raise HTTPException(status_code=404, detail="Not found")
 
     if dist_dir.exists():
@@ -257,10 +274,13 @@ def spa_fallback(full_path: str):
         # Gene - Dec, 17, 2026: Use is_relative_to instead of string prefix check for path traversal safety
         # if full_path and str(candidate).startswith(str(dist_dir.resolve())) and candidate.is_file():
         if full_path and candidate.is_relative_to(dist_dir.resolve()) and candidate.is_file():
-            return FileResponse(str(candidate))
+            # return FileResponse(str(candidate))
+            file_headers = SPA_INDEX_HEADERS if candidate.name == "index.html" else None
+            return FileResponse(str(candidate), headers=file_headers)
         index_html = dist_dir / "index.html"
         if index_html.exists():
-            return FileResponse(str(index_html))
+            # return FileResponse(str(index_html))
+            return FileResponse(str(index_html), headers=SPA_INDEX_HEADERS)
 
     return {
         "message": "myFLO Help Center API is running. Build frontend/dist or run Vite dev server for UI.",

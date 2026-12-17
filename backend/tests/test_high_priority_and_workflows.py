@@ -706,3 +706,54 @@ def test_cli_reset_admin_password_script(isolated_env):
 
     # Login succeeds with the new password
     assert _login(client, admin_email, new_pw).status_code == 200
+
+
+# Gene - Dec, 17, 2026: Verify index.html avoids caching while only 200 /assets responses get immutable cache
+def test_spa_index_no_cache_and_asset_headers(isolated_env, tmp_path, monkeypatch):
+    import asyncio
+    from starlette.responses import Response
+    from app import main as app_main
+
+    client, _ = isolated_env
+    fake_dist = tmp_path / "dist"
+    fake_dist.mkdir(parents=True, exist_ok=True)
+    (fake_dist / "index.html").write_text("<!doctype html><html><body>ok</body></html>", encoding="utf-8")
+    (fake_dist / "favicon.ico").write_bytes(b"ico")
+    monkeypatch.setattr(app_main, "dist_dir", fake_dist)
+
+    for spa_path in ("/", "/index.html", "/studio/dashboard"):
+        res = client.get(spa_path)
+        assert res.status_code == 200, f"{spa_path} -> {res.status_code}"
+        cc = res.headers.get("cache-control", "").lower()
+        assert "no-store" in cc and "no-cache" in cc, f"{spa_path} headers: {res.headers}"
+        assert res.headers.get("pragma", "").lower() == "no-cache"
+
+    res_fav = client.get("/favicon.ico")
+    assert res_fav.status_code == 200
+    assert "no-store" not in res_fav.headers.get("cache-control", "").lower()
+
+    res_missing = client.get("/assets/missing-chunk-000.js")
+    assert res_missing.status_code == 404
+    assert "immutable" not in res_missing.headers.get("cache-control", "").lower()
+
+    scope = {
+        "type": "http",
+        "method": "GET",
+        "path": "/assets/app-abc123.js",
+        "scheme": "https",
+        "headers": [],
+        "client": ("127.0.0.1", 50000),
+    }
+    req = Request(scope)
+
+    async def _ok_next(_request):
+        return Response(content=b"console.log(1);", media_type="application/javascript", status_code=200)
+
+    async def _missing_next(_request):
+        return Response(content=b"missing", media_type="text/plain", status_code=404)
+
+    res_200 = asyncio.run(app_main.security_headers_and_prod_guards(req, _ok_next))
+    assert res_200.headers.get("cache-control") == "public, max-age=31536000, immutable"
+
+    res_404 = asyncio.run(app_main.security_headers_and_prod_guards(req, _missing_next))
+    assert "immutable" not in res_404.headers.get("cache-control", "").lower()
