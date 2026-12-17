@@ -188,6 +188,12 @@
             </div>
           </div>
 
+          <!-- Gene - Dec, 17, 2026: Toggle inclusion in the dedicated Workflows menu -->
+          <label class="flex items-center gap-2 rounded-lg border border-[#DCEAE2] bg-[#F6FAF8] px-2.5 py-2 dark:border-[#1E332B] dark:bg-[#0B1411]">
+            <input v-model="form.is_workflow" type="checkbox" class="rounded accent-[#0A8F5C]" />
+            <span class="font-semibold">Show in Workflows menu</span>
+          </label>
+
           <div>
             <label class="block font-semibold mb-1">Revision Change Note</label>
             <input v-model="form.change_note" type="text" placeholder="What changed in this edit?" class="w-full rounded-lg border border-[#DCEAE2] bg-[#F6FAF8] px-2.5 py-2 dark:border-[#1E332B] dark:bg-[#0B1411]" />
@@ -331,6 +337,8 @@ const form = reactive({
   audience: 'public',
   doc_type: 'user_guide',
   status: 'draft',
+  // Gene - Dec, 17, 2026: Track dedicated Workflows menu membership in editor form
+  is_workflow: false,
   superseded_by_id: null,
   version_label: '1.0',
   content_md: '',
@@ -513,6 +521,8 @@ onMounted(async () => {
     form.audience = art.audience
     form.doc_type = art.doc_type
     form.status = art.status
+    // Gene - Dec, 17, 2026: Populate workflow menu checkbox from article record
+    form.is_workflow = Boolean(art.is_workflow)
     form.superseded_by_id = art.superseded_by_id
     form.version_label = art.version_label
     form.content_md = art.content_md || ''

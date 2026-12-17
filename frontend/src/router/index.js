@@ -30,12 +30,17 @@ const StudioEmailTemplatesView = () => import('@/views/StudioEmailTemplatesView.
 const StudioAuditLogsView = () => import('@/views/StudioAuditLogsView.vue')
 // Gene - Dec, 17, 2026: Lazy-load 404 Not Found view
 const NotFoundView = () => import('@/views/NotFoundView.vue')
+// Gene - Dec, 17, 2026: Lazy-load dedicated public and Studio Workflows views
+const WorkflowsView = () => import('@/views/WorkflowsView.vue')
+const StudioWorkflowsView = () => import('@/views/StudioWorkflowsView.vue')
 
 const routes = [
   { path: '/', name: 'home', component: HomeView },
   { path: '/docs/:slug', name: 'article', component: ArticleView },
   { path: '/category/:slug', name: 'category', component: SearchView },
   { path: '/search', name: 'search', component: SearchView },
+  // Gene - Dec, 17, 2026: Dedicated public Workflows & Diagrams gallery route
+  { path: '/workflows', name: 'workflows', component: WorkflowsView },
   { path: '/help', name: 'context-help', component: ContextRedirectView },
   { path: '/embed', name: 'embed', component: EmbedView, meta: { chromeless: true } },
   { path: '/embed/articles/:slug', name: 'embed-article', component: EmbedView, meta: { chromeless: true } },
@@ -50,6 +55,8 @@ const routes = [
       { path: 'import', name: 'studio-import', component: StudioImportView, meta: { menuKey: 'import' } },
       { path: 'triage', name: 'studio-triage', component: StudioTriageView, meta: { menuKey: 'triage' } },
       { path: 'articles', name: 'studio-articles', component: StudioArticlesView, meta: { menuKey: 'articles' } },
+      // Gene - Dec, 17, 2026: Dedicated Studio Workflows manager route guarded by workflows menu key
+      { path: 'workflows', name: 'studio-workflows', component: StudioWorkflowsView, meta: { menuKey: 'workflows' } },
       { path: 'editor/:id?', name: 'studio-editor', component: StudioEditorView, meta: { permission: 'articles.create_edit' } },
       { path: 'templates', name: 'studio-templates', component: StudioTemplatesView, meta: { menuKey: 'templates' } },
       { path: 'media', name: 'studio-media', component: StudioMediaView, meta: { menuKey: 'media' } },

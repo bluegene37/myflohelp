@@ -757,3 +757,120 @@ def test_spa_index_no_cache_and_asset_headers(isolated_env, tmp_path, monkeypatc
 
     res_404 = asyncio.run(app_main.security_headers_and_prod_guards(req, _missing_next))
     assert "immutable" not in res_404.headers.get("cache-control", "").lower()
+
+
+# Gene - Dec, 17, 2026: Verify workflows RBAC backfill, is_workflow filtering, and duplicate behavior
+def test_workflows_flag_filtering_duplicate_and_rbac_backfill(isolated_env):
+    from app.init_db import initialize_database
+
+    client, data_dir = isolated_env
+    _login_super_admin(client)
+
+    levels = {lvl["slug"]: lvl for lvl in client.get("/api/v1/access-levels").json()["items"]}
+    for slug in ("super_admin", "admin", "editor", "developer", "support"):
+        assert levels[slug]["menus"].get("workflows") is True, f"Missing workflows menu for {slug}"
+
+    # Missing workflows key on an existing access level is backfilled to True
+    with sqlite3.connect(data_dir / "myflo_help.db") as conn:
+        ed_menus = json.loads(
+            conn.execute("SELECT menus_json FROM access_levels WHERE slug = 'editor'").fetchone()[0]
+        )
+        ed_menus.pop("workflows", None)
+        conn.execute(
+            "UPDATE access_levels SET menus_json = ? WHERE slug = 'editor'",
+            (json.dumps(ed_menus),),
+        )
+        conn.commit()
+    initialize_database(seed_welcome=False)
+    refreshed = {lvl["slug"]: lvl for lvl in client.get("/api/v1/access-levels").json()["items"]}
+    assert refreshed["editor"]["menus"].get("workflows") is True
+
+    # Explicit workflows=False override is kept intact across init_db runs
+    with sqlite3.connect(data_dir / "myflo_help.db") as conn:
+        ed_menus = json.loads(
+            conn.execute("SELECT menus_json FROM access_levels WHERE slug = 'editor'").fetchone()[0]
+        )
+        ed_menus["workflows"] = False
+        conn.execute(
+            "UPDATE access_levels SET menus_json = ? WHERE slug = 'editor'",
+            (json.dumps(ed_menus),),
+        )
+        conn.commit()
+    initialize_database(seed_welcome=False)
+    preserved = {lvl["slug"]: lvl for lvl in client.get("/api/v1/access-levels").json()["items"]}
+    assert preserved["editor"]["menus"].get("workflows") is False
+
+    wf_md = """Overview text.
+
+```workflow
+{
+  "v": 1,
+  "title": "Sample Dispatch",
+  "background": "grid",
+  "nodes": [
+    {"id": "n1", "shape": "pill", "label": "Start", "subtitle": "Intake", "x": 40, "y": 80, "w": 160, "h": 60, "color": "emerald"},
+    {"id": "n2", "shape": "rect", "label": "Assign", "subtitle": "Dispatch tech", "x": 260, "y": 74, "w": 176, "h": 72, "color": "blue"}
+  ],
+  "edges": [
+    {"id": "e1", "from": "n1", "to": "n2", "label": "Route", "style": "solid", "arrow": "forward", "color": "emerald", "fromPort": "right", "toPort": "left"}
+  ]
+}
+```
+"""
+    r_wf = client.post(
+        "/api/v1/articles",
+        json={
+            "title": "Dispatch Workflow",
+            "summary": "Tracks job intake through dispatch.",
+            "audience": "public",
+            "doc_type": "how_to",
+            "status": "published",
+            "is_workflow": True,
+            "content_md": wf_md,
+        },
+    )
+    assert r_wf.status_code == 201, r_wf.text
+    wf_id = r_wf.json()["id"]
+    assert r_wf.json()["is_workflow"] is True
+
+    r_art = client.post(
+        "/api/v1/articles",
+        json={
+            "title": "Standard FAQ Article",
+            "summary": "Plain text guide.",
+            "audience": "public",
+            "doc_type": "user_guide",
+            "status": "published",
+            "is_workflow": False,
+            "content_md": "# Standard FAQ\nRegular text.",
+        },
+    )
+    assert r_art.status_code == 201, r_art.text
+    art_id = r_art.json()["id"]
+    assert r_art.json()["is_workflow"] is False
+
+    res_wf = client.get("/api/v1/articles?is_workflow=true&status=all&include_content=true")
+    assert res_wf.status_code == 200, res_wf.text
+    wf_items = res_wf.json()["items"]
+    assert [it["id"] for it in wf_items] == [wf_id]
+    assert "```workflow" in wf_items[0]["content_md"]
+
+    res_std = client.get("/api/v1/articles?is_workflow=false&status=all")
+    assert res_std.status_code == 200
+    std_ids = [it["id"] for it in res_std.json()["items"]]
+    assert art_id in std_ids
+    assert wf_id not in std_ids
+
+    r_dup = client.post(f"/api/v1/articles/{wf_id}/duplicate")
+    assert r_dup.status_code == 201, r_dup.text
+    assert r_dup.json()["is_workflow"] is True
+    assert r_dup.json()["status"] == "draft"
+
+    # PATCH without is_workflow preserves True; explicit False turns it off
+    r_keep = client.patch(f"/api/v1/articles/{wf_id}", json={"summary": "Updated desc"})
+    assert r_keep.status_code == 200
+    assert r_keep.json()["is_workflow"] is True
+
+    r_unset = client.patch(f"/api/v1/articles/{wf_id}", json={"is_workflow": False})
+    assert r_unset.status_code == 200
+    assert r_unset.json()["is_workflow"] is False

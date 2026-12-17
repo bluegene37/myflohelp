@@ -62,6 +62,7 @@
               <Download class="h-3.5 w-3.5" />
               Download PNG
             </button>
+            <!-- Gene - Dec, 17, 2026: Allow dedicated Workflows manager to hide Insert as PNG and customize Save text
             <button
               type="button"
               :disabled="exporting"
@@ -77,6 +78,24 @@
             <button type="button" @click="saveDiagram" class="myflo-btn-primary !px-3 !py-1.5 !text-xs">
               <Check class="h-3.5 w-3.5" />
               {{ isEdit ? 'Update Diagram' : 'Insert Diagram' }}
+            </button>
+            -->
+            <button
+              v-if="showInsertPng"
+              type="button"
+              :disabled="exporting"
+              @click="insertAsPng"
+              class="myflo-btn-secondary !px-2.5 !py-1.5 !text-xs"
+            >
+              <ImagePlus class="h-3.5 w-3.5 text-[#0A8F5C]" />
+              Insert as PNG
+            </button>
+            <button type="button" @click="handleClose" class="myflo-btn-secondary !px-2.5 !py-1.5 !text-xs">
+              Cancel
+            </button>
+            <button type="button" @click="saveDiagram" class="myflo-btn-primary !px-3 !py-1.5 !text-xs">
+              <Check class="h-3.5 w-3.5" />
+              {{ saveLabel || (isEdit ? 'Update Diagram' : 'Insert Diagram') }}
             </button>
           </div>
         </div>
@@ -556,6 +575,7 @@
                   />
                 </div>
                 <div>
+                  <!-- Gene - Dec, 17, 2026: Use multi-line description box for node subtitles
                   <label class="block font-semibold mb-1">Subtitle (optional)</label>
                   <input
                     v-model="selectedNode.subtitle"
@@ -565,6 +585,16 @@
                     @focus="recordHistorySnapshot"
                     class="w-full rounded-lg border border-[#DCEAE2] bg-white px-2.5 py-1.5 dark:border-[#1E332B] dark:bg-[#121F1A]"
                   />
+                  -->
+                  <label class="block font-semibold mb-1">Description / Subtitle (optional)</label>
+                  <textarea
+                    v-model="selectedNode.subtitle"
+                    rows="2"
+                    maxlength="120"
+                    placeholder="Short description or step details..."
+                    @focus="recordHistorySnapshot"
+                    class="w-full rounded-lg border border-[#DCEAE2] bg-white px-2.5 py-1.5 text-xs dark:border-[#1E332B] dark:bg-[#121F1A]"
+                  ></textarea>
                 </div>
 
                 <div>
@@ -938,10 +968,18 @@ const STAGE_W = 1600
 const STAGE_H = 1000
 const PORTS = ['top', 'right', 'bottom', 'left']
 
+// const props = defineProps({
+//   initialKind: { type: String, default: 'workflow' },
+//   initialCode: { type: String, default: '' },
+//   isEdit: { type: Boolean, default: false }
+// })
+// Gene - Dec, 17, 2026: Support hiding PNG insert button and customizing Save button text
 const props = defineProps({
   initialKind: { type: String, default: 'workflow' },
   initialCode: { type: String, default: '' },
-  isEdit: { type: Boolean, default: false }
+  isEdit: { type: Boolean, default: false },
+  showInsertPng: { type: Boolean, default: true },
+  saveLabel: { type: String, default: '' }
 })
 
 const emit = defineEmits(['close', 'save', 'insert-image'])

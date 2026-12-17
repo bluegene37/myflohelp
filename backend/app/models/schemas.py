@@ -74,6 +74,8 @@ class ArticleCreateRequest(BaseModel):
     audience: AudienceType = "public"
     doc_type: DocType = "user_guide"
     status: StatusType = "draft"
+    # Gene - Dec, 17, 2026: Support marking articles for the dedicated Workflows menu
+    is_workflow: bool = False
     content_md: str = ""
     tags: list[str] = Field(default_factory=list)
     version_label: str = "1.0"
@@ -92,6 +94,8 @@ class ArticleUpdateRequest(BaseModel):
     audience: AudienceType | None = None
     doc_type: DocType | None = None
     status: StatusType | None = None
+    # Gene - Dec, 17, 2026: Allow toggling workflow menu membership on article update
+    is_workflow: bool | None = None
     content_md: str | None = None
     tags: list[str] | None = None
     version_label: str | None = None

@@ -45,6 +45,8 @@ export const useAuthStore = defineStore('auth', () => {
     const candidates = [
       ['dashboard', '/studio'],
       ['articles', '/studio/articles'],
+      // Gene - Dec, 17, 2026: Allow Workflows as fallback landing route
+      ['workflows', '/studio/workflows'],
       ['triage', '/studio/triage'],
       ['import', '/studio/import'],
       ['templates', '/studio/templates'],

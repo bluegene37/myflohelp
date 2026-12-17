@@ -230,6 +230,134 @@ export const WORKFLOW_TEMPLATES = [
         { id: 'e3', from: 'n3', to: 'n4', label: '', style: 'solid', arrow: 'forward', color: 'emerald', fromPort: 'right', toPort: 'left' }
       ]
     }
+  },
+  // Gene - Dec, 17, 2026: Expanded multi-flow starter templates with arrows, descriptions, and colors
+  {
+    id: 'help-center-e2e',
+    name: 'Help Center Workflow',
+    description: 'Capture docs, standardize with Gemini AI, publish to FTS5, and gather feedback.',
+    spec: {
+      v: 1,
+      title: 'myFLO Help Center Workflow',
+      background: 'grid',
+      nodes: [
+        { id: 'n1', shape: 'pill', label: 'Upload or Scan', subtitle: 'DOCX, MD, PDF, ZIP', x: 40, y: 60, w: 176, h: 64, color: 'emerald' },
+        { id: 'n2', shape: 'rect', label: 'Write in TipTap', subtitle: 'Visual, Split, Markdown', x: 40, y: 236, w: 176, h: 72, color: 'teal' },
+        { id: 'n3', shape: 'rect', label: 'Triage Queue', subtitle: 'Batch approve or drop', x: 280, y: 56, w: 176, h: 72, color: 'blue' },
+        { id: 'n4', shape: 'diamond', label: 'Use Gemini?', subtitle: 'ai.standardize', x: 520, y: 44, w: 152, h: 96, color: 'amber' },
+        { id: 'n5', shape: 'rect', label: 'AI Standardize', subtitle: 'Clean format & tags', x: 508, y: 236, w: 176, h: 72, color: 'violet' },
+        { id: 'n6', shape: 'rect', label: 'Draft & Review', subtitle: 'draft -> in_review', x: 280, y: 236, w: 176, h: 72, color: 'slate' },
+        { id: 'n7', shape: 'rect', label: 'Publish Doc', subtitle: 'Slug & audience', x: 744, y: 56, w: 176, h: 72, color: 'emerald' },
+        { id: 'n8', shape: 'cylinder', label: 'SQLite + FTS5', subtitle: 'Search & diagram text', x: 752, y: 230, w: 160, h: 84, color: 'dark' },
+        { id: 'n9', shape: 'doc', label: 'Share & Export', subtitle: 'Help UI, Email, PDF', x: 984, y: 52, w: 176, h: 80, color: 'blue' },
+        { id: 'n10', shape: 'rect', label: 'Feedback Loop', subtitle: 'Ratings & search gaps', x: 984, y: 236, w: 176, h: 72, color: 'amber' }
+      ],
+      edges: [
+        { id: 'e1', from: 'n1', to: 'n3', label: 'Import', style: 'solid', arrow: 'forward', color: 'emerald', fromPort: 'right', toPort: 'left' },
+        { id: 'e2', from: 'n3', to: 'n4', label: '', style: 'solid', arrow: 'forward', color: 'blue', fromPort: 'right', toPort: 'left' },
+        { id: 'e3', from: 'n4', to: 'n5', label: 'Yes', style: 'solid', arrow: 'forward', color: 'amber', fromPort: 'bottom', toPort: 'top' },
+        { id: 'e4', from: 'n5', to: 'n6', label: '', style: 'solid', arrow: 'forward', color: 'violet', fromPort: 'left', toPort: 'right' },
+        { id: 'e5', from: 'n4', to: 'n7', label: 'Approved', style: 'solid', arrow: 'forward', color: 'emerald', fromPort: 'right', toPort: 'left' },
+        { id: 'e6', from: 'n2', to: 'n6', label: 'Edit', style: 'solid', arrow: 'forward', color: 'slate', fromPort: 'right', toPort: 'left' },
+        { id: 'e7', from: 'n6', to: 'n7', label: 'Ready', style: 'solid', arrow: 'forward', color: 'emerald', fromPort: 'top', toPort: 'left' },
+        { id: 'e8', from: 'n7', to: 'n8', label: 'Index', style: 'solid', arrow: 'forward', color: 'emerald', fromPort: 'bottom', toPort: 'top' },
+        { id: 'e9', from: 'n7', to: 'n9', label: 'Live', style: 'solid', arrow: 'forward', color: 'blue', fromPort: 'right', toPort: 'left' },
+        { id: 'e10', from: 'n9', to: 'n10', label: 'Metrics', style: 'solid', arrow: 'forward', color: 'amber', fromPort: 'bottom', toPort: 'top' },
+        { id: 'e11', from: 'n10', to: 'n2', label: 'Update gaps', style: 'dashed', arrow: 'forward', color: 'emerald', fromPort: 'bottom', toPort: 'bottom' }
+      ]
+    }
+  },
+  {
+    id: 'staff-onboarding',
+    name: 'Staff Onboarding & Recovery',
+    description: 'Invite staff, check email domain readiness, fall back to copyable links, and revoke sessions.',
+    spec: {
+      v: 1,
+      title: 'Staff Onboarding & Password Recovery',
+      background: 'grid',
+      nodes: [
+        { id: 's1', shape: 'pill', label: 'Add Staff User', subtitle: 'Studio Settings', x: 40, y: 72, w: 168, h: 62, color: 'emerald' },
+        { id: 's2', shape: 'diamond', label: 'Email Ready?', subtitle: 'Domain verified', x: 272, y: 54, w: 152, h: 96, color: 'amber' },
+        { id: 's3', shape: 'rect', label: 'Send Invite', subtitle: 'Resend or SMTP', x: 492, y: 66, w: 176, h: 72, color: 'teal' },
+        { id: 's4', shape: 'note', label: 'Copy Reset URL', subtitle: 'Offline fallback', x: 492, y: 236, w: 176, h: 72, color: 'rose' },
+        { id: 's5', shape: 'doc', label: 'One-Time Link', subtitle: '24h token expiry', x: 740, y: 62, w: 176, h: 80, color: 'blue' },
+        { id: 's6', shape: 'rect', label: 'Set 8+ Char PW', subtitle: 'Confirm new password', x: 740, y: 236, w: 176, h: 72, color: 'violet' },
+        { id: 's7', shape: 'cylinder', label: 'Revoke Sessions', subtitle: 'Bump token_version', x: 988, y: 60, w: 168, h: 84, color: 'dark' },
+        { id: 's8', shape: 'pill', label: 'Sign In Studio', subtitle: 'CLI script backup', x: 988, y: 242, w: 168, h: 62, color: 'emerald' }
+      ],
+      edges: [
+        { id: 'e1', from: 's1', to: 's2', label: '', style: 'solid', arrow: 'forward', color: 'emerald', fromPort: 'right', toPort: 'left' },
+        { id: 'e2', from: 's2', to: 's3', label: 'Yes', style: 'solid', arrow: 'forward', color: 'emerald', fromPort: 'right', toPort: 'left' },
+        { id: 'e3', from: 's2', to: 's4', label: 'No', style: 'dashed', arrow: 'forward', color: 'rose', fromPort: 'bottom', toPort: 'left' },
+        { id: 'e4', from: 's3', to: 's5', label: 'Deliver', style: 'solid', arrow: 'forward', color: 'blue', fromPort: 'right', toPort: 'left' },
+        { id: 'e5', from: 's4', to: 's5', label: 'Manual', style: 'dashed', arrow: 'forward', color: 'rose', fromPort: 'right', toPort: 'bottom' },
+        { id: 'e6', from: 's5', to: 's6', label: 'Open', style: 'solid', arrow: 'forward', color: 'violet', fromPort: 'bottom', toPort: 'top' },
+        { id: 'e7', from: 's6', to: 's7', label: 'Save', style: 'solid', arrow: 'forward', color: 'amber', fromPort: 'right', toPort: 'left' },
+        { id: 'e8', from: 's7', to: 's8', label: 'Ready', style: 'solid', arrow: 'forward', color: 'emerald', fromPort: 'bottom', toPort: 'top' }
+      ]
+    }
+  },
+  {
+    id: 'quote-to-invoice',
+    name: 'Quote to Invoice Flow',
+    description: 'Convert new inquiries into approved quotes, scheduled jobs, and tracked payments.',
+    spec: {
+      v: 1,
+      title: 'Quote to Invoice Business Flow',
+      background: 'grid',
+      nodes: [
+        { id: 'q1', shape: 'pill', label: 'New Inquiry', subtitle: 'Web, phone, or email', x: 40, y: 140, w: 168, h: 62, color: 'emerald' },
+        { id: 'q2', shape: 'rect', label: 'Build Quote', subtitle: 'Scope, hours & rate', x: 268, y: 136, w: 176, h: 72, color: 'blue' },
+        { id: 'q3', shape: 'diamond', label: 'Approved?', subtitle: 'Client sign-off', x: 504, y: 124, w: 152, h: 96, color: 'amber' },
+        { id: 'q4', shape: 'note', label: 'Revise Quote', subtitle: 'Adjust price or scope', x: 504, y: 296, w: 176, h: 72, color: 'rose' },
+        { id: 'q5', shape: 'rect', label: 'Schedule Job', subtitle: 'Assign tech & slot', x: 724, y: 56, w: 176, h: 72, color: 'teal' },
+        { id: 'q6', shape: 'doc', label: 'Send Invoice', subtitle: 'Bill completed work', x: 964, y: 56, w: 176, h: 72, color: 'blue' },
+        { id: 'q7', shape: 'diamond', label: 'Paid?', subtitle: 'Check settlement', x: 1200, y: 44, w: 152, h: 96, color: 'amber' },
+        { id: 'q8', shape: 'pill', label: 'Archive & Close', subtitle: 'Sync to ledger', x: 1200, y: 224, w: 168, h: 62, color: 'emerald' }
+      ],
+      edges: [
+        { id: 'e1', from: 'q1', to: 'q2', label: '', style: 'solid', arrow: 'forward', color: 'emerald', fromPort: 'right', toPort: 'left' },
+        { id: 'e2', from: 'q2', to: 'q3', label: 'Send', style: 'solid', arrow: 'forward', color: 'blue', fromPort: 'right', toPort: 'left' },
+        { id: 'e3', from: 'q3', to: 'q5', label: 'Yes', style: 'solid', arrow: 'forward', color: 'emerald', fromPort: 'top', toPort: 'left' },
+        { id: 'e4', from: 'q3', to: 'q4', label: 'No', style: 'dashed', arrow: 'forward', color: 'rose', fromPort: 'bottom', toPort: 'top' },
+        { id: 'e5', from: 'q4', to: 'q2', label: 'Updated', style: 'dashed', arrow: 'forward', color: 'slate', fromPort: 'left', toPort: 'bottom' },
+        { id: 'e6', from: 'q5', to: 'q6', label: 'Complete', style: 'solid', arrow: 'forward', color: 'blue', fromPort: 'right', toPort: 'left' },
+        { id: 'e7', from: 'q6', to: 'q7', label: '', style: 'solid', arrow: 'forward', color: 'slate', fromPort: 'right', toPort: 'left' },
+        { id: 'e8', from: 'q7', to: 'q8', label: 'Paid', style: 'solid', arrow: 'forward', color: 'emerald', fromPort: 'bottom', toPort: 'top' },
+        { id: 'e9', from: 'q7', to: 'q6', label: 'Remind', style: 'dashed', arrow: 'forward', color: 'amber', fromPort: 'top', toPort: 'top' }
+      ]
+    }
+  },
+  {
+    id: 'incident-triage',
+    name: 'Incident & Bug Triage',
+    description: 'Route reported bugs by severity through hotfix or sprint backlog, QA, and release notes.',
+    spec: {
+      v: 1,
+      title: 'Incident & Bug Triage Flow',
+      background: 'grid',
+      nodes: [
+        { id: 'i1', shape: 'pill', label: 'Issue Reported', subtitle: 'Support or telemetry', x: 40, y: 136, w: 168, h: 62, color: 'rose' },
+        { id: 'i2', shape: 'rect', label: 'Reproduce & Log', subtitle: 'Capture steps & logs', x: 268, y: 132, w: 176, h: 72, color: 'blue' },
+        { id: 'i3', shape: 'diamond', label: 'High Severity?', subtitle: 'Outage or data risk', x: 504, y: 120, w: 152, h: 96, color: 'amber' },
+        { id: 'i4', shape: 'rect', label: 'Hotfix Branch', subtitle: 'Immediate patch', x: 724, y: 48, w: 176, h: 72, color: 'rose' },
+        { id: 'i5', shape: 'rect', label: 'Sprint Backlog', subtitle: 'Planned release fix', x: 724, y: 228, w: 176, h: 72, color: 'slate' },
+        { id: 'i6', shape: 'rect', label: 'QA Verify', subtitle: 'Test & regression', x: 964, y: 132, w: 176, h: 72, color: 'violet' },
+        { id: 'i7', shape: 'rect', label: 'Deploy Release', subtitle: 'Roll out to prod', x: 1204, y: 132, w: 176, h: 72, color: 'emerald' },
+        { id: 'i8', shape: 'doc', label: 'Postmortem Note', subtitle: 'Update Help & logs', x: 1204, y: 284, w: 176, h: 80, color: 'teal' }
+      ],
+      edges: [
+        { id: 'e1', from: 'i1', to: 'i2', label: '', style: 'solid', arrow: 'forward', color: 'rose', fromPort: 'right', toPort: 'left' },
+        { id: 'e2', from: 'i2', to: 'i3', label: '', style: 'solid', arrow: 'forward', color: 'blue', fromPort: 'right', toPort: 'left' },
+        { id: 'e3', from: 'i3', to: 'i4', label: 'Urgent', style: 'solid', arrow: 'forward', color: 'rose', fromPort: 'top', toPort: 'left' },
+        { id: 'e4', from: 'i3', to: 'i5', label: 'Normal', style: 'solid', arrow: 'forward', color: 'slate', fromPort: 'bottom', toPort: 'left' },
+        { id: 'e5', from: 'i4', to: 'i6', label: 'PR Ready', style: 'solid', arrow: 'forward', color: 'emerald', fromPort: 'right', toPort: 'left' },
+        { id: 'e6', from: 'i5', to: 'i6', label: 'Fixed', style: 'solid', arrow: 'forward', color: 'blue', fromPort: 'right', toPort: 'left' },
+        { id: 'e7', from: 'i6', to: 'i7', label: 'Pass', style: 'solid', arrow: 'forward', color: 'emerald', fromPort: 'right', toPort: 'left' },
+        { id: 'e8', from: 'i6', to: 'i2', label: 'Reopen', style: 'dashed', arrow: 'forward', color: 'rose', fromPort: 'top', toPort: 'top' },
+        { id: 'e9', from: 'i7', to: 'i8', label: 'Document', style: 'solid', arrow: 'forward', color: 'teal', fromPort: 'bottom', toPort: 'top' }
+      ]
+    }
   }
 ]
 
@@ -1230,4 +1358,59 @@ export async function renderChartToCanvas(canvasEl, spec, { dark = false, animat
     data: { labels: s.labels, datasets: [dataset] },
     options
   })
+}
+
+// Gene - Dec, 17, 2026: Extract, count, and replace primary diagram code fences inside Markdown articles
+const DIAGRAM_FENCE_RE = /```(workflow|chart|mermaid)[ \t]*\r?\n([\s\S]*?)\r?\n```/i
+const DIAGRAM_FENCE_GLOBAL_RE = /```(workflow|chart|mermaid)[ \t]*\r?\n[\s\S]*?\r?\n```/gi
+
+export function extractPrimaryDiagram(contentMd) {
+  const m = String(contentMd || '').match(DIAGRAM_FENCE_RE)
+  if (!m) return null
+  const kind = m[1].toLowerCase()
+  const code = m[2]
+  if (kind === 'workflow') {
+    const parsed = parseWorkflowSpec(code)
+    return {
+      kind,
+      code,
+      stats: parsed.ok
+        ? { nodes: parsed.spec.nodes.length, edges: parsed.spec.edges.length, title: parsed.spec.title || 'Workflow Diagram' }
+        : { nodes: 0, edges: 0, title: 'Workflow Diagram' }
+    }
+  }
+  if (kind === 'chart') {
+    const parsed = parseChartSpec(code)
+    return {
+      kind,
+      code,
+      stats: parsed.ok
+        ? { items: parsed.spec.labels.length, chartType: parsed.spec.type, title: parsed.spec.title || 'Data Chart' }
+        : { items: 0, chartType: 'bar', title: 'Data Chart' }
+    }
+  }
+  const lines = code.split(/\r?\n/).filter((l) => l.trim()).length
+  return {
+    kind: 'mermaid',
+    code,
+    stats: { lines, title: 'Mermaid Diagram' }
+  }
+}
+
+export function countDiagramBlocks(contentMd) {
+  const matches = String(contentMd || '').match(DIAGRAM_FENCE_GLOBAL_RE)
+  return matches ? matches.length : 0
+}
+
+export function replacePrimaryDiagram(contentMd, kind, code) {
+  const cleanKind = ['workflow', 'chart', 'mermaid'].includes(String(kind || '').toLowerCase())
+    ? String(kind).toLowerCase()
+    : 'workflow'
+  const block = `\`\`\`${cleanKind}\n${String(code || '').trimEnd()}\n\`\`\``
+  const src = String(contentMd || '')
+  if (DIAGRAM_FENCE_RE.test(src)) {
+    return src.replace(DIAGRAM_FENCE_RE, () => block)
+  }
+  const trimmed = src.trim()
+  return trimmed ? `${trimmed}\n\n${block}\n` : `${block}\n`
 }

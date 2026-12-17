@@ -29,6 +29,13 @@ MENU_CATALOG: list[dict[str, Any]] = [
         "description": "Browse, filter, edit, publish, and organize documentation.",
         "super_admin_only": False,
     },
+    # Gene - Dec, 17, 2026: Dedicated Workflows menu for visual business flows, charts, and Mermaid diagrams
+    {
+        "key": "workflows",
+        "label": "Workflows",
+        "description": "Create and manage visual business flows, charts, and Mermaid diagrams.",
+        "super_admin_only": False,
+    },
     {
         "key": "templates",
         "label": "Templates",
@@ -326,9 +333,14 @@ DEFAULT_ACCESS_LEVELS: list[dict[str, Any]] = [
         "is_super_admin": 0,
         "is_system": 1,
         "sort_order": 30,
+        # "menus": _dict_for(
+        #     ALL_MENU_KEYS,
+        #     {"dashboard", "import", "triage", "articles", "templates", "media", "categories"},
+        # ),
+        # Gene - Dec, 17, 2026: Include workflows menu by default for editor access level
         "menus": _dict_for(
             ALL_MENU_KEYS,
-            {"dashboard", "import", "triage", "articles", "templates", "media", "categories"},
+            {"dashboard", "import", "triage", "articles", "workflows", "templates", "media", "categories"},
         ),
         "permissions": _dict_for(
             ALL_PERMISSION_KEYS,
@@ -356,9 +368,14 @@ DEFAULT_ACCESS_LEVELS: list[dict[str, Any]] = [
         "is_super_admin": 0,
         "is_system": 1,
         "sort_order": 40,
+        # "menus": _dict_for(
+        #     ALL_MENU_KEYS,
+        #     {"dashboard", "import", "triage", "articles", "templates", "media", "categories"},
+        # ),
+        # Gene - Dec, 17, 2026: Include workflows menu by default for developer access level
         "menus": _dict_for(
             ALL_MENU_KEYS,
-            {"dashboard", "import", "triage", "articles", "templates", "media", "categories"},
+            {"dashboard", "import", "triage", "articles", "workflows", "templates", "media", "categories"},
         ),
         "permissions": _dict_for(
             ALL_PERMISSION_KEYS,
@@ -381,9 +398,14 @@ DEFAULT_ACCESS_LEVELS: list[dict[str, Any]] = [
         "is_super_admin": 0,
         "is_system": 1,
         "sort_order": 50,
+        # "menus": _dict_for(
+        #     ALL_MENU_KEYS,
+        #     {"dashboard", "import", "triage", "articles", "templates", "media", "categories"},
+        # ),
+        # Gene - Dec, 17, 2026: Include workflows menu by default for support access level
         "menus": _dict_for(
             ALL_MENU_KEYS,
-            {"dashboard", "import", "triage", "articles", "templates", "media", "categories"},
+            {"dashboard", "import", "triage", "articles", "workflows", "templates", "media", "categories"},
         ),
         "permissions": _dict_for(
             ALL_PERMISSION_KEYS,

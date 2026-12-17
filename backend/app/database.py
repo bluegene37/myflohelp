@@ -149,6 +149,8 @@ CREATE TABLE IF NOT EXISTS articles (
     audience TEXT NOT NULL DEFAULT 'public' CHECK(audience IN ('public','internal','developer')),
     doc_type TEXT NOT NULL DEFAULT 'user_guide' CHECK(doc_type IN ('user_guide','release_note','how_to','dev_doc','internal_sop')),
     status TEXT NOT NULL DEFAULT 'draft' CHECK(status IN ('triage','draft','in_review','published','archived')),
+    -- Gene - Dec, 17, 2026: Flag articles shown in the dedicated Workflows menu
+    is_workflow INTEGER NOT NULL DEFAULT 0,
     superseded_by_id INTEGER REFERENCES articles(id) ON DELETE SET NULL,
     companion_article_id INTEGER REFERENCES articles(id) ON DELETE SET NULL,
     content_md TEXT NOT NULL DEFAULT '',
@@ -418,6 +420,11 @@ def init_schema(conn: sqlite3.Connection) -> None:
     if "delivery_event" not in email_log_cols:
         conn.execute("ALTER TABLE email_logs ADD COLUMN delivery_event TEXT NOT NULL DEFAULT ''")
     conn.execute("CREATE INDEX IF NOT EXISTS idx_email_logs_provider_msg ON email_logs(provider_message_id)")
+    # Gene - Dec, 17, 2026: Add is_workflow flag and index on existing SQLite databases
+    article_cols = {r["name"] for r in conn.execute("PRAGMA table_info(articles)").fetchall()}
+    if "is_workflow" not in article_cols:
+        conn.execute("ALTER TABLE articles ADD COLUMN is_workflow INTEGER NOT NULL DEFAULT 0")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_articles_workflow ON articles(is_workflow, status, updated_at)")
 
 
 def sync_article_fts(conn: sqlite3.Connection, article_id: int) -> None:
