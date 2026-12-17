@@ -82,6 +82,8 @@ class Settings(BaseSettings):
     # Gene - Dec 17, 2026: Optional DB-backed email toggle and Mandrill provider defaults
     myflo_email_enabled: bool = True
     myflo_email_provider: str = ""
+    # Gene - Dec, 17, 2026: Optional Resend REST API key fallback from environment
+    resend_api_key: str = ""
     myflo_mandrill_tags: str = "myflohelp"
     myflo_mandrill_subaccount: str = ""
     myflo_mandrill_track_opens: bool = False

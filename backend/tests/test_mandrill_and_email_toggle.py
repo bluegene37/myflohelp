@@ -71,6 +71,8 @@ def fake_smtp(monkeypatch: pytest.MonkeyPatch):
         "MYFLO_SMTP_FROM_NAME",
         "MYFLO_EMAIL_PROVIDER",
         "MYFLO_MANDRILL_SUBACCOUNT",
+        # Gene - Dec, 17, 2026: Ensure ambient RESEND_API_KEY env does not override SMTP/Mandrill tests
+        "RESEND_API_KEY",
     ):
         monkeypatch.setenv(var, "")
     monkeypatch.setenv("MYFLO_SMTP_PORT", "587")

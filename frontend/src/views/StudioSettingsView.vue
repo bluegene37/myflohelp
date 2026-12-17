@@ -127,14 +127,16 @@
         </div>
 
         <!-- Gene - Dec 17, 2026: Provider preset switcher (Mandrill, MailChannels, Custom SMTP) -->
+        <!-- Gene - Dec, 17, 2026: Add Resend REST API as first email provider option -->
         <div>
           <label class="block font-semibold mb-1.5">Email Provider</label>
-          <div class="grid grid-cols-3 gap-2">
+          <div class="grid grid-cols-2 sm:grid-cols-4 gap-2">
             <button
               v-for="opt in [
+                { id: 'resend', label: 'Resend' },
                 { id: 'mandrill', label: 'Mandrill' },
                 { id: 'mailchannels', label: 'MailChannels' },
-                { id: 'smtp', label: 'Custom SMTP / Relay' }
+                { id: 'smtp', label: 'Custom SMTP' }
               ]"
               :key="opt.id"
               type="button"
@@ -151,6 +153,40 @@
           </div>
         </div>
 
+        <!-- Gene - Dec, 17, 2026: Resend HTTPS API key input and clear button -->
+        <div
+          v-if="isResend"
+          class="rounded-xl border border-[#DCEAE2] bg-[#F6FAF8] p-3.5 space-y-2.5 dark:border-[#1E332B] dark:bg-[#0B1411]"
+        >
+          <div class="flex items-center justify-between gap-2">
+            <label class="font-semibold">Resend API Key</label>
+            <button
+              v-if="settings.resend_api_key_set"
+              type="button"
+              :disabled="clearingResendKey"
+              @click="clearResendKey"
+              class="text-[11px] font-semibold text-red-600 hover:underline disabled:opacity-50 dark:text-red-400"
+            >
+              Clear saved key
+            </button>
+          </div>
+          <input
+            v-model="newResendApiKey"
+            type="password"
+            autocomplete="new-password"
+            :placeholder="
+              settings.resend_api_key_set
+                ? `Saved (${settings.resend_api_key_masked || 'set'}) - leave blank to keep`
+                : 're_...'
+            "
+            class="w-full rounded-lg border border-[#DCEAE2] bg-white px-3 py-2 font-mono dark:border-[#1E332B] dark:bg-[#121F1A]"
+          />
+          <p class="text-[11px] text-[#4B6359] dark:text-[#98B3A7]">
+            Create a send-only API key at <code class="font-mono">resend.com/api-keys</code>. Sends over HTTPS with no SMTP ports required.
+          </p>
+        </div>
+
+        <template v-if="!isResend">
         <div class="grid grid-cols-3 gap-3">
           <div class="col-span-2">
             <label class="block font-semibold mb-1">SMTP Host</label>
@@ -269,6 +305,7 @@
             Password reset links always send <code class="font-mono">X-MC-Track: none</code> so one-time tokens are never wrapped.
           </p>
         </div>
+        </template>
 
         <div class="grid grid-cols-2 gap-3">
           <div>
@@ -279,6 +316,9 @@
               placeholder="noreply@example.com"
               class="w-full rounded-lg border border-[#DCEAE2] bg-[#F6FAF8] px-3 py-2 dark:border-[#1E332B] dark:bg-[#0B1411]"
             />
+            <p v-if="isResend" class="mt-1 text-[11px] text-[#4B6359] dark:text-[#98B3A7]">
+              Use a verified domain (e.g. <code class="font-mono">noreply@myflo.com.au</code>), or <code class="font-mono">onboarding@resend.dev</code> to test sending to your own Resend email.
+            </p>
           </div>
           <div>
             <label class="block font-semibold mb-1">From Name</label>
@@ -620,6 +660,9 @@ const settings = reactive({
   smtp_password_set: false,
   smtp_password_masked: '',
   smtp_configured: false,
+  // Gene - Dec, 17, 2026: Track saved Resend API key status
+  resend_api_key_set: false,
+  resend_api_key_masked: '',
   mandrill_tags: 'myflohelp',
   mandrill_subaccount: '',
   mandrill_track_opens: false,
@@ -628,9 +671,11 @@ const settings = reactive({
 const settingsLoaded = ref(false)
 const newGeminiKey = ref('')
 const newSmtpPassword = ref('')
+const newResendApiKey = ref('')
 const savingSmtp = ref(false)
 const togglingEmail = ref(false)
 const clearingSmtpPassword = ref(false)
+const clearingResendKey = ref(false)
 const testEmailTo = ref('')
 const sendingTest = ref(false)
 const users = ref([])
@@ -643,6 +688,7 @@ const emailUserRecipient = ref('')
 const emailUserError = ref('')
 const sendingUserEmail = ref(false)
 
+const isResend = computed(() => settings.email_provider === 'resend')
 const isMandrill = computed(() => settings.email_provider === 'mandrill')
 
 const emailStatusBadge = computed(() => {
@@ -653,7 +699,9 @@ const emailStatusBadge = computed(() => {
     }
   }
   if (settings.email_ready) {
-    const names = { mandrill: 'Mandrill', mailchannels: 'MailChannels', smtp: 'SMTP' }
+    // const names = { mandrill: 'Mandrill', mailchannels: 'MailChannels', smtp: 'SMTP' }
+    // Gene - Dec, 17, 2026: Include Resend in status badge label map
+    const names = { resend: 'Resend', mandrill: 'Mandrill', mailchannels: 'MailChannels', smtp: 'SMTP' }
     const providerLabel = names[settings.email_provider] || 'SMTP'
     return {
       label: `Enabled · ${providerLabel}`,
@@ -802,32 +850,83 @@ async function clearSmtpPassword() {
   }
 }
 
+async function clearResendKey() {
+  if (!window.confirm('Clear the saved Resend API key?')) return
+  clearingResendKey.value = true
+  try {
+    const updated = await apiRequest('/api/v1/settings', {
+      method: 'PATCH',
+      body: { clear_resend_api_key: true }
+    })
+    settings.resend_api_key_set = updated.resend_api_key_set
+    settings.resend_api_key_masked = updated.resend_api_key_masked
+    settings.smtp_configured = updated.smtp_configured
+    settings.email_ready = updated.email_ready
+    newResendApiKey.value = ''
+    await runtime.loadRuntime()
+    ui.notify('Saved Resend API key cleared')
+  } catch (err) {
+    ui.notify(err.message || 'Failed to clear Resend API key', 'error')
+  } finally {
+    clearingResendKey.value = false
+  }
+}
+
 async function saveEmailSettings() {
   savingSmtp.value = true
   try {
+    // Gene - Dec, 17, 2026: Save shared sender fields plus Resend key or SMTP settings depending on provider
+    // const body = {
+    //   public_base_url: settings.public_base_url,
+    //   email_enabled: Boolean(settings.email_enabled),
+    //   email_provider: settings.email_provider,
+    //   smtp_host: settings.smtp_host,
+    //   smtp_port: Number(settings.smtp_port) || 587,
+    //   smtp_username: settings.smtp_username,
+    //   smtp_use_tls: Boolean(settings.smtp_use_tls),
+    //   smtp_use_ssl: Boolean(settings.smtp_use_ssl),
+    //   smtp_from_email: settings.smtp_from_email,
+    //   smtp_from_name: settings.smtp_from_name,
+    //   mandrill_tags: settings.mandrill_tags,
+    //   mandrill_subaccount: settings.mandrill_subaccount,
+    //   mandrill_track_opens: Boolean(settings.mandrill_track_opens),
+    //   mandrill_track_clicks: Boolean(settings.mandrill_track_clicks)
+    // }
+    // if (newSmtpPassword.value.trim()) {
+    //   body.smtp_password = newSmtpPassword.value.trim()
+    // }
     const body = {
       public_base_url: settings.public_base_url,
       email_enabled: Boolean(settings.email_enabled),
       email_provider: settings.email_provider,
-      smtp_host: settings.smtp_host,
-      smtp_port: Number(settings.smtp_port) || 587,
-      smtp_username: settings.smtp_username,
-      smtp_use_tls: Boolean(settings.smtp_use_tls),
-      smtp_use_ssl: Boolean(settings.smtp_use_ssl),
       smtp_from_email: settings.smtp_from_email,
-      smtp_from_name: settings.smtp_from_name,
-      mandrill_tags: settings.mandrill_tags,
-      mandrill_subaccount: settings.mandrill_subaccount,
-      mandrill_track_opens: Boolean(settings.mandrill_track_opens),
-      mandrill_track_clicks: Boolean(settings.mandrill_track_clicks)
+      smtp_from_name: settings.smtp_from_name
     }
-    if (newSmtpPassword.value.trim()) {
-      body.smtp_password = newSmtpPassword.value.trim()
+    if (isResend.value) {
+      if (newResendApiKey.value.trim()) {
+        body.resend_api_key = newResendApiKey.value.trim()
+      }
+    } else {
+      Object.assign(body, {
+        smtp_host: settings.smtp_host,
+        smtp_port: Number(settings.smtp_port) || 587,
+        smtp_username: settings.smtp_username,
+        smtp_use_tls: Boolean(settings.smtp_use_tls),
+        smtp_use_ssl: Boolean(settings.smtp_use_ssl),
+        mandrill_tags: settings.mandrill_tags,
+        mandrill_subaccount: settings.mandrill_subaccount,
+        mandrill_track_opens: Boolean(settings.mandrill_track_opens),
+        mandrill_track_clicks: Boolean(settings.mandrill_track_clicks)
+      })
+      if (newSmtpPassword.value.trim()) {
+        body.smtp_password = newSmtpPassword.value.trim()
+      }
     }
     const updated = await apiRequest('/api/v1/settings', { method: 'PATCH', body })
     Object.assign(settings, updated)
     settingsLoaded.value = true
     newSmtpPassword.value = ''
+    newResendApiKey.value = ''
     await runtime.loadRuntime()
     ui.notify('Email settings saved')
   } catch (err) {

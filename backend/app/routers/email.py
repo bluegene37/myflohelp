@@ -34,7 +34,9 @@ from ..services.email_service import (
     is_valid_email,
     parse_recipient_emails,
     resolve_public_base_url,
-    send_smtp_messages,
+    # send_smtp_messages,
+    # Gene - Dec, 17, 2026: Dispatch via Resend API or SMTP depending on active provider
+    send_email_messages,
 )
 from .articles import get_article_row
 
@@ -153,7 +155,8 @@ def send_user_reset_email(
 
     t0 = time.perf_counter()
     try:
-        result = send_smtp_messages(cfg, [msg], template_category="user_reset")
+        # result = send_smtp_messages(cfg, [msg], template_category="user_reset")
+        result = send_email_messages(cfg, [msg], template_category="user_reset")
     except EmailDeliveryError as exc:
         duration_ms = int((time.perf_counter() - t0) * 1000)
         conn.execute("DELETE FROM password_reset_tokens WHERE token_hash = ?", (token_hash,))
@@ -164,8 +167,10 @@ def send_user_reset_email(
             subject=msg["Subject"],
             status="failed",
             error_message=str(exc),
-            smtp_host=cfg["host"],
-            smtp_port=cfg["port"],
+            # smtp_host=cfg["host"],
+            # smtp_port=cfg["port"],
+            smtp_host=cfg["delivery_host"],
+            smtp_port=cfg["delivery_port"],
             from_email=cfg["from_email"],
             user=current_user,
             related_entity_type="user",
@@ -201,8 +206,10 @@ def send_user_reset_email(
             subject=msg["Subject"],
             status="failed",
             error_message=err_msg,
-            smtp_host=cfg["host"],
-            smtp_port=cfg["port"],
+            # smtp_host=cfg["host"],
+            # smtp_port=cfg["port"],
+            smtp_host=cfg["delivery_host"],
+            smtp_port=cfg["delivery_port"],
             from_email=cfg["from_email"],
             user=current_user,
             related_entity_type="user",
@@ -233,8 +240,10 @@ def send_user_reset_email(
         recipient_email=to_email,
         subject=msg["Subject"],
         status="sent",
-        smtp_host=cfg["host"],
-        smtp_port=cfg["port"],
+        # smtp_host=cfg["host"],
+        # smtp_port=cfg["port"],
+        smtp_host=cfg["delivery_host"],
+        smtp_port=cfg["delivery_port"],
         from_email=cfg["from_email"],
         user=current_user,
         related_entity_type="user",
@@ -402,7 +411,8 @@ def email_article_link(
 
     t0 = time.perf_counter()
     try:
-        result = send_smtp_messages(cfg, messages, template_category="document_share")
+        # result = send_smtp_messages(cfg, messages, template_category="document_share")
+        result = send_email_messages(cfg, messages, template_category="document_share")
     except EmailDeliveryError as exc:
         duration_ms = int((time.perf_counter() - t0) * 1000)
         for addr in valid_emails:
@@ -414,8 +424,10 @@ def email_article_link(
                 subject=m["Subject"],
                 status="failed",
                 error_message=str(exc),
-                smtp_host=cfg["host"],
-                smtp_port=cfg["port"],
+                # smtp_host=cfg["host"],
+                # smtp_port=cfg["port"],
+                smtp_host=cfg["delivery_host"],
+                smtp_port=cfg["delivery_port"],
                 from_email=cfg["from_email"],
                 user=user,
                 related_entity_type="article",
@@ -449,8 +461,10 @@ def email_article_link(
             recipient_email=addr,
             subject=m["Subject"] if m else "",
             status="sent",
-            smtp_host=cfg["host"],
-            smtp_port=cfg["port"],
+            # smtp_host=cfg["host"],
+            # smtp_port=cfg["port"],
+            smtp_host=cfg["delivery_host"],
+            smtp_port=cfg["delivery_port"],
             from_email=cfg["from_email"],
             user=user,
             related_entity_type="article",
@@ -470,8 +484,10 @@ def email_article_link(
             subject=m["Subject"] if m else "",
             status="failed",
             error_message=item["error"],
-            smtp_host=cfg["host"],
-            smtp_port=cfg["port"],
+            # smtp_host=cfg["host"],
+            # smtp_port=cfg["port"],
+            smtp_host=cfg["delivery_host"],
+            smtp_port=cfg["delivery_port"],
             from_email=cfg["from_email"],
             user=user,
             related_entity_type="article",
@@ -536,7 +552,8 @@ def send_settings_test_email(
     if not cfg["ready"]:
         raise HTTPException(
             status_code=503,
-            detail=get_email_unavailable_reason(cfg, "Save SMTP Host and From Email first."),
+            # detail=get_email_unavailable_reason(cfg, "Save SMTP Host and From Email first."),
+            detail=get_email_unavailable_reason(cfg, "Save Email Settings first."),
         )
 
     sender_name = (user.get("full_name") or user.get("email") or "Admin").strip()
@@ -547,7 +564,8 @@ def send_settings_test_email(
 
     t0 = time.perf_counter()
     try:
-        result = send_smtp_messages(cfg, [msg], template_category="test_email")
+        # result = send_smtp_messages(cfg, [msg], template_category="test_email")
+        result = send_email_messages(cfg, [msg], template_category="test_email")
     except EmailDeliveryError as exc:
         duration_ms = int((time.perf_counter() - t0) * 1000)
         log_email_delivery(
@@ -557,8 +575,10 @@ def send_settings_test_email(
             subject=msg["Subject"],
             status="failed",
             error_message=str(exc),
-            smtp_host=cfg["host"],
-            smtp_port=cfg["port"],
+            # smtp_host=cfg["host"],
+            # smtp_port=cfg["port"],
+            smtp_host=cfg["delivery_host"],
+            smtp_port=cfg["delivery_port"],
             from_email=cfg["from_email"],
             user=user,
             related_entity_type="settings",
@@ -591,8 +611,10 @@ def send_settings_test_email(
             subject=msg["Subject"],
             status="failed",
             error_message=err_msg,
-            smtp_host=cfg["host"],
-            smtp_port=cfg["port"],
+            # smtp_host=cfg["host"],
+            # smtp_port=cfg["port"],
+            smtp_host=cfg["delivery_host"],
+            smtp_port=cfg["delivery_port"],
             from_email=cfg["from_email"],
             user=user,
             related_entity_type="settings",
@@ -621,8 +643,10 @@ def send_settings_test_email(
         recipient_email=to_email,
         subject=msg["Subject"],
         status="sent",
-        smtp_host=cfg["host"],
-        smtp_port=cfg["port"],
+        # smtp_host=cfg["host"],
+        # smtp_port=cfg["port"],
+        smtp_host=cfg["delivery_host"],
+        smtp_port=cfg["delivery_port"],
         from_email=cfg["from_email"],
         user=user,
         related_entity_type="settings",

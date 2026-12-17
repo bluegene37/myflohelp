@@ -24,7 +24,9 @@ from ..services.email_service import (
     get_smtp_config,
     is_valid_email,
     render_email_template_preview,
-    send_smtp_messages,
+    # send_smtp_messages,
+    # Gene - Dec, 17, 2026: Dispatch template test sends through active provider (Resend or SMTP)
+    send_email_messages,
 )
 
 router = APIRouter(prefix="/api/v1/email-templates", tags=["email-templates"])
@@ -332,7 +334,8 @@ def test_send_email_template(
 
     t0 = time.perf_counter()
     try:
-        result = send_smtp_messages(cfg, [msg], template_category=str(row["category"] or "test_email"))
+        # result = send_smtp_messages(cfg, [msg], template_category=str(row["category"] or "test_email"))
+        result = send_email_messages(cfg, [msg], template_category=str(row["category"] or "test_email"))
     except EmailDeliveryError as exc:
         duration_ms = int((time.perf_counter() - t0) * 1000)
         log_email_delivery(
@@ -342,8 +345,10 @@ def test_send_email_template(
             subject=msg["Subject"],
             status="failed",
             error_message=str(exc),
-            smtp_host=cfg["host"],
-            smtp_port=cfg["port"],
+            # smtp_host=cfg["host"],
+            # smtp_port=cfg["port"],
+            smtp_host=cfg["delivery_host"],
+            smtp_port=cfg["delivery_port"],
             from_email=cfg["from_email"],
             user=user,
             related_entity_type="email_template",
@@ -378,8 +383,10 @@ def test_send_email_template(
             subject=msg["Subject"],
             status="failed",
             error_message=err_msg,
-            smtp_host=cfg["host"],
-            smtp_port=cfg["port"],
+            # smtp_host=cfg["host"],
+            # smtp_port=cfg["port"],
+            smtp_host=cfg["delivery_host"],
+            smtp_port=cfg["delivery_port"],
             from_email=cfg["from_email"],
             user=user,
             related_entity_type="email_template",
@@ -410,8 +417,10 @@ def test_send_email_template(
         recipient_email=to_email,
         subject=msg["Subject"],
         status="sent",
-        smtp_host=cfg["host"],
-        smtp_port=cfg["port"],
+        # smtp_host=cfg["host"],
+        # smtp_port=cfg["port"],
+        smtp_host=cfg["delivery_host"],
+        smtp_port=cfg["delivery_port"],
         from_email=cfg["from_email"],
         user=user,
         related_entity_type="email_template",

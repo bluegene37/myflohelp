@@ -7,7 +7,9 @@ AudienceType = Literal["public", "internal", "developer"]
 DocType = Literal["user_guide", "release_note", "how_to", "dev_doc", "internal_sop"]
 StatusType = Literal["triage", "draft", "in_review", "published", "archived"]
 # Gene - Dec 17, 2026: Supported DB-driven email delivery provider modes
-EmailProviderType = Literal["mandrill", "mailchannels", "smtp"]
+# EmailProviderType = Literal["mandrill", "mailchannels", "smtp"]
+# Gene - Dec, 17, 2026: Include Resend REST API as a supported email provider
+EmailProviderType = Literal["resend", "mandrill", "mailchannels", "smtp"]
 
 
 class LoginRequest(BaseModel):
@@ -157,6 +159,9 @@ class SettingsUpdateRequest(BaseModel):
     email_enabled: bool | None = None
     email_provider: EmailProviderType | None = None
     clear_smtp_password: bool | None = None
+    # Gene - Dec, 17, 2026: Allow saving or clearing a dedicated Resend API key
+    resend_api_key: str | None = None
+    clear_resend_api_key: bool | None = None
     mandrill_tags: str | None = Field(default=None, max_length=200)
     mandrill_subaccount: str | None = Field(default=None, max_length=100)
     mandrill_track_opens: bool | None = None

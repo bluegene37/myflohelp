@@ -299,6 +299,9 @@ def get_app_settings(user=Depends(require_permission("settings.manage")), conn=D
         "smtp_password_set": smtp["password_set"],
         "smtp_password_masked": smtp["password_masked"],
         "smtp_configured": smtp["configured"],
+        # Gene - Dec, 17, 2026: Expose masked Resend API key status
+        "resend_api_key_set": smtp["resend_api_key_set"],
+        "resend_api_key_masked": smtp["resend_api_key_masked"],
         "mandrill_tags": smtp["mandrill_tags"],
         "mandrill_subaccount": smtp["mandrill_subaccount"],
         "mandrill_track_opens": smtp["mandrill_track_opens"],
@@ -346,6 +349,11 @@ def update_app_settings(body: SettingsUpdateRequest, request: Request, user=Depe
         updates["smtp_password"] = ""
     elif body.smtp_password is not None:
         updates["smtp_password"] = body.smtp_password.strip()
+    # Gene - Dec, 17, 2026: Save or explicitly clear the Resend API key
+    if body.clear_resend_api_key:
+        updates["resend_api_key"] = ""
+    elif body.resend_api_key is not None:
+        updates["resend_api_key"] = body.resend_api_key.strip()
     if body.smtp_use_tls is not None:
         updates["smtp_use_tls"] = "true" if body.smtp_use_tls else "false"
     if body.smtp_use_ssl is not None:

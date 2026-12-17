@@ -57,7 +57,8 @@
             {{
               runtime.capabilities.email_enabled === false
                 ? 'Email sending is currently disabled in Studio Settings.'
-                : 'Email (SMTP) is not configured yet. Ask an admin to set it up in Studio Settings.'
+                : /* 'Email (SMTP) is not configured yet. Ask an admin to set it up in Studio Settings.' */
+                  'Email is not configured yet. Ask an admin to set it up in Studio Settings.'
             }}
           </div>
 
