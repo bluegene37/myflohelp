@@ -24,7 +24,7 @@ from ..models.schemas import FeedbackCreateRequest, SettingsUpdateRequest
 from ..rate_limit import feedback_limiter
 # Gene - Dec, 17, 2026: Read and validate SMTP config alongside general settings
 from ..services.audit_service import log_audit
-from ..services.email_service import get_smtp_config, is_valid_email, sanitize_email_header_value
+from ..services.email_service import get_smtp_config, is_valid_email, normalize_smtp_password, sanitize_email_header_value
 from ..services.gemini_service import get_gemini_config
 
 router = APIRouter(prefix="/api/v1", tags=["feedback-settings"])
@@ -345,7 +345,15 @@ def update_app_settings(body: SettingsUpdateRequest, request: Request, user=Depe
     if body.clear_smtp_password:
         updates["smtp_password"] = ""
     elif body.smtp_password is not None:
-        updates["smtp_password"] = body.smtp_password.strip()
+        # Gene - Dec 18, 2026: Normalize pasted Gmail App Passwords by removing spaces before persisting
+        existing_smtp = get_smtp_config(conn)
+        effective_provider = (body.email_provider or existing_smtp["provider"]).strip().lower()
+        effective_host = (body.smtp_host if body.smtp_host is not None else existing_smtp["host"]).strip().lower()
+        updates["smtp_password"] = normalize_smtp_password(
+            body.smtp_password,
+            provider=effective_provider,
+            host=effective_host,
+        )
     if body.smtp_use_tls is not None:
         updates["smtp_use_tls"] = "true" if body.smtp_use_tls else "false"
     if body.smtp_use_ssl is not None:

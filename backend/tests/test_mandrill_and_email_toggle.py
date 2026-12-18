@@ -343,3 +343,117 @@ def test_provider_switching_and_clear_password_without_audit_leak(isolated_env, 
     combined = "\n".join(" ".join(str(col or "") for col in row) for row in rows)
     assert secret_key not in combined
     assert env_secret not in combined
+
+
+# Gene - Dec 18, 2026: Verify Gmail preset defaults, required fields, and App Password space stripping
+def test_gmail_provider_defaults_validation_and_app_password_spaces(isolated_env, fake_smtp):
+    client, data_dir = isolated_env
+    _login_super_admin(client)
+
+    r_no_user = client.patch(
+        "/api/v1/settings",
+        json={
+            "email_provider": "gmail",
+            "smtp_host": "",
+            "smtp_port": 587,
+            "smtp_use_tls": True,
+            "smtp_use_ssl": False,
+        },
+    )
+    assert r_no_user.status_code == 200, r_no_user.text
+    d_no_user = r_no_user.json()
+    assert d_no_user["email_provider"] == "gmail"
+    assert d_no_user["smtp_host"] == "smtp.gmail.com"
+    assert d_no_user["smtp_configured"] is False
+    assert d_no_user["email_ready"] is False
+
+    r_block_user = client.post("/api/v1/settings/test-email", json={"to_email": "check@example.invalid"})
+    assert r_block_user.status_code == 503
+    assert "Gmail address" in r_block_user.json()["detail"]
+
+    r_no_pw = client.patch(
+        "/api/v1/settings",
+        json={"email_provider": "gmail", "smtp_username": "docs@gmail.com"},
+    )
+    assert r_no_pw.status_code == 200, r_no_pw.text
+    assert r_no_pw.json()["email_ready"] is False
+
+    r_block_pw = client.post("/api/v1/settings/test-email", json={"to_email": "check@example.invalid"})
+    assert r_block_pw.status_code == 503
+    assert "Gmail App Password" in r_block_pw.json()["detail"]
+
+    r_ready = client.patch(
+        "/api/v1/settings",
+        json={
+            "email_provider": "gmail",
+            "smtp_username": "docs@gmail.com",
+            "smtp_password": "abcd efgh ijkl mnop",
+        },
+    )
+    assert r_ready.status_code == 200, r_ready.text
+    ready_data = r_ready.json()
+    assert ready_data["smtp_password_set"] is True
+    assert ready_data["smtp_password_masked"] == "...mnop"
+    assert "smtp_password" not in ready_data
+    assert ready_data["smtp_from_email"] == "docs@gmail.com"
+    assert ready_data["email_ready"] is True
+
+    rt = client.get("/api/v1/runtime").json()
+    assert rt["capabilities"]["email_provider"] == "gmail"
+    assert rt["capabilities"]["email_configured"] is True
+
+    r_test = client.post("/api/v1/settings/test-email", json={"to_email": "tester@example.invalid"})
+    assert r_test.status_code == 200, r_test.text
+    assert fake_smtp.sessions[-1]["starttls"] is True
+    assert fake_smtp.sessions[-1]["login"] == ("docs@gmail.com", "abcdefghijklmnop")
+    sent_msg = fake_smtp.messages[-1]
+    for hdr in ("X-MC-Tags", "X-MC-Subaccount", "X-MC-PreserveRecipients", "X-MC-Track"):
+        assert hdr not in sent_msg
+
+    with sqlite3.connect(str(data_dir / "myflo_help.db")) as conn:
+        row = conn.execute("SELECT value FROM app_settings WHERE key = 'smtp_password'").fetchone()
+    assert row is not None
+    assert row[0] == "abcdefghijklmnop"
+
+    # Gene - Dec 18, 2026: Generic SMTP passwords must preserve internal spaces
+    r_generic = client.patch(
+        "/api/v1/settings",
+        json={
+            "email_provider": "smtp",
+            "smtp_host": "relay.example.invalid",
+            "smtp_username": "relay-user",
+            "smtp_password": "keep internal space",
+            "smtp_from_email": "noreply@example.invalid",
+        },
+    )
+    assert r_generic.status_code == 200, r_generic.text
+    r_generic_test = client.post("/api/v1/settings/test-email", json={"to_email": "relay@example.invalid"})
+    assert r_generic_test.status_code == 200, r_generic_test.text
+    assert fake_smtp.sessions[-1]["login"] == ("relay-user", "keep internal space")
+
+
+# Gene - Dec 18, 2026: Verify env-based smtp.gmail.com auto-detection and App Password normalization
+def test_gmail_env_autodetect_and_password_normalization(isolated_env, fake_smtp, monkeypatch):
+    client, _ = isolated_env
+    _login_super_admin(client)
+
+    monkeypatch.setenv("MYFLO_EMAIL_PROVIDER", "")
+    monkeypatch.setenv("MYFLO_SMTP_HOST", "smtp.gmail.com")
+    monkeypatch.setenv("MYFLO_SMTP_USERNAME", "envdocs@gmail.com")
+    monkeypatch.setenv("MYFLO_SMTP_PASSWORD", "wxyz 1234 qwer 5678")
+    from app.config import get_settings
+
+    get_settings.cache_clear()
+
+    r_cfg = client.get("/api/v1/settings")
+    assert r_cfg.status_code == 200, r_cfg.text
+    cfg_data = r_cfg.json()
+    assert cfg_data["email_provider"] == "gmail"
+    assert cfg_data["smtp_configured"] is True
+    assert cfg_data["email_ready"] is True
+    assert cfg_data["smtp_password_masked"] == "...5678"
+    assert cfg_data["smtp_from_email"] == "envdocs@gmail.com"
+
+    r_send = client.post("/api/v1/settings/test-email", json={"to_email": "envcheck@example.invalid"})
+    assert r_send.status_code == 200, r_send.text
+    assert fake_smtp.sessions[-1]["login"] == ("envdocs@gmail.com", "wxyz1234qwer5678")

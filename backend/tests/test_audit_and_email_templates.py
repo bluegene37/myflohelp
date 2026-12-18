@@ -64,6 +64,7 @@ class _FakeSmtpClient:
 
 @pytest.fixture()
 def fake_smtp(monkeypatch: pytest.MonkeyPatch):
+    # Gene - Dec 18, 2026: Isolate MYFLO_EMAIL_PROVIDER and MYFLO_EMAIL_ENABLED from local .env
     for var in (
         "MYFLO_PUBLIC_BASE_URL",
         "MYFLO_SMTP_HOST",
@@ -71,11 +72,13 @@ def fake_smtp(monkeypatch: pytest.MonkeyPatch):
         "MYFLO_SMTP_PASSWORD",
         "MYFLO_SMTP_FROM_EMAIL",
         "MYFLO_SMTP_FROM_NAME",
+        "MYFLO_EMAIL_PROVIDER",
     ):
         monkeypatch.setenv(var, "")
     monkeypatch.setenv("MYFLO_SMTP_PORT", "587")
     monkeypatch.setenv("MYFLO_SMTP_USE_TLS", "true")
     monkeypatch.setenv("MYFLO_SMTP_USE_SSL", "false")
+    monkeypatch.setenv("MYFLO_EMAIL_ENABLED", "true")
 
     from app.config import get_settings
 

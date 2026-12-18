@@ -127,11 +127,13 @@
         </div>
 
         <!-- Gene - Dec 17, 2026: Provider preset switcher (Mandrill, MailChannels, Custom SMTP) -->
+        <!-- Gene - Dec 18, 2026: Include Gmail preset in provider switcher -->
         <div>
           <label class="block font-semibold mb-1.5">Email Provider</label>
-          <div class="grid grid-cols-3 gap-2">
+          <div class="grid grid-cols-2 gap-2">
             <button
               v-for="opt in [
+                { id: 'gmail', label: 'Gmail' },
                 { id: 'mandrill', label: 'Mandrill' },
                 { id: 'mailchannels', label: 'MailChannels' },
                 { id: 'smtp', label: 'Custom SMTP / Relay' }
@@ -186,12 +188,12 @@
 
         <div class="grid grid-cols-2 gap-3">
           <div>
-            <label class="block font-semibold mb-1">{{ isMandrill ? 'Mandrill Username' : 'SMTP Username' }}</label>
+            <label class="block font-semibold mb-1">{{ isMandrill ? 'Mandrill Username' : isGmail ? 'Gmail Address' : 'SMTP Username' }}</label>
             <input
               v-model="settings.smtp_username"
               type="text"
               autocomplete="off"
-              :placeholder="isMandrill ? 'myflo or Mandrill account name' : 'mailer@example.com'"
+              :placeholder="isMandrill ? 'myflo or Mandrill account name' : isGmail ? 'youraccount@gmail.com' : 'mailer@example.com'"
               class="w-full rounded-lg border border-[#DCEAE2] bg-[#F6FAF8] px-3 py-2 font-mono dark:border-[#1E332B] dark:bg-[#0B1411]"
             />
             <p v-if="isMandrill" class="mt-1 text-[11px] text-[#4B6359] dark:text-[#98B3A7]">
@@ -200,7 +202,7 @@
           </div>
           <div>
             <div class="flex items-center justify-between gap-2 mb-1">
-              <label class="font-semibold">{{ isMandrill ? 'Mandrill API Key' : 'New SMTP Password' }}</label>
+              <label class="font-semibold">{{ isMandrill ? 'Mandrill API Key' : isGmail ? 'Gmail App Password' : 'New SMTP Password' }}</label>
               <button
                 v-if="settings.smtp_password_set"
                 type="button"
@@ -220,7 +222,9 @@
                   ? `Saved (${settings.smtp_password_masked || 'set'}) — leave blank to keep`
                   : isMandrill
                     ? 'Paste dedicated Mandrill API key'
-                    : 'Enter SMTP password'
+                    : isGmail
+                      ? 'Paste 16-character App Password (spaces ignored)'
+                      : 'Enter SMTP password'
               "
               class="w-full rounded-lg border border-[#DCEAE2] bg-[#F6FAF8] px-3 py-2 font-mono dark:border-[#1E332B] dark:bg-[#0B1411]"
             />
@@ -267,6 +271,19 @@
           </div>
           <p class="text-[11px] text-[#4B6359] dark:text-[#98B3A7]">
             Password reset links always send <code class="font-mono">X-MC-Track: none</code> so one-time tokens are never wrapped.
+          </p>
+        </div>
+
+        <!-- Gene - Dec 18, 2026: Gmail App Password guidance and sender behavior notes -->
+        <div
+          v-else-if="isGmail"
+          class="rounded-xl border border-[#DCEAE2] bg-[#F6FAF8] p-3.5 space-y-1.5 text-[11px] text-[#4B6359] dark:border-[#1E332B] dark:bg-[#0B1411] dark:text-[#98B3A7]"
+        >
+          <p>
+            Use a 16-character Google <strong>App Password</strong> (requires 2-Step Verification; spaces are removed automatically), not your normal Google password.
+          </p>
+          <p>
+            Gmail sends <strong>From</strong> your authenticated Gmail address (replies still go to Support Email or the sender), and copies of sent emails are saved in Gmail's <strong>Sent</strong> folder.
           </p>
         </div>
 
@@ -643,6 +660,8 @@ const emailUserRecipient = ref('')
 const emailUserError = ref('')
 const sendingUserEmail = ref(false)
 
+// Gene - Dec 18, 2026: Track Gmail provider selection alongside Mandrill
+const isGmail = computed(() => settings.email_provider === 'gmail')
 const isMandrill = computed(() => settings.email_provider === 'mandrill')
 
 const emailStatusBadge = computed(() => {
@@ -653,7 +672,7 @@ const emailStatusBadge = computed(() => {
     }
   }
   if (settings.email_ready) {
-    const names = { mandrill: 'Mandrill', mailchannels: 'MailChannels', smtp: 'SMTP' }
+    const names = { gmail: 'Gmail', mandrill: 'Mandrill', mailchannels: 'MailChannels', smtp: 'SMTP' }
     const providerLabel = names[settings.email_provider] || 'SMTP'
     return {
       label: `Enabled · ${providerLabel}`,
@@ -742,9 +761,18 @@ function onToggleSsl() {
 }
 
 // Gene - Dec 17, 2026: Provider preset, immediate ON/OFF toggle, and saved credential clearing handlers
+// Gene - Dec 18, 2026: Add Gmail SMTP preset defaults alongside Mandrill and MailChannels
 function selectEmailProvider(provider) {
   settings.email_provider = provider
-  if (provider === 'mandrill') {
+  if (provider === 'gmail') {
+    settings.smtp_host = 'smtp.gmail.com'
+    settings.smtp_port = 587
+    settings.smtp_use_tls = true
+    settings.smtp_use_ssl = false
+    if (!settings.smtp_from_email && settings.smtp_username && settings.smtp_username.includes('@')) {
+      settings.smtp_from_email = settings.smtp_username.trim()
+    }
+  } else if (provider === 'mandrill') {
     settings.smtp_host = 'smtp.mandrillapp.com'
     settings.smtp_port = 587
     settings.smtp_use_tls = true
@@ -821,8 +849,10 @@ async function saveEmailSettings() {
       mandrill_track_opens: Boolean(settings.mandrill_track_opens),
       mandrill_track_clicks: Boolean(settings.mandrill_track_clicks)
     }
-    if (newSmtpPassword.value.trim()) {
-      body.smtp_password = newSmtpPassword.value.trim()
+    // Gene - Dec 18, 2026: Strip spaces from Gmail App Passwords before saving
+    const cleanedPassword = isGmail.value ? newSmtpPassword.value.replace(/\s+/g, '') : newSmtpPassword.value.trim()
+    if (cleanedPassword) {
+      body.smtp_password = cleanedPassword
     }
     const updated = await apiRequest('/api/v1/settings', { method: 'PATCH', body })
     Object.assign(settings, updated)

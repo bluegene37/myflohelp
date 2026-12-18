@@ -19,11 +19,14 @@ _HOST_RE = re.compile(r"^[A-Za-z0-9.\-:[\]]+$")
 HEX_COLOR_RE = re.compile(r"^#[0-9A-Fa-f]{6}$")
 PLACEHOLDER_RE = re.compile(r"\{\{\s*([a-zA-Z0-9_]+)\s*\}\}")
 # Gene - Dec 17, 2026: Supported email delivery providers and Mandrill SMTP metadata headers
-VALID_EMAIL_PROVIDERS = ("mandrill", "mailchannels", "smtp")
+# Gene - Dec 18, 2026: Add gmail SMTP preset and default host
+VALID_EMAIL_PROVIDERS = ("gmail", "mandrill", "mailchannels", "smtp")
 EMAIL_PROVIDER_DEFAULT_HOSTS = {
+    "gmail": "smtp.gmail.com",
     "mandrill": "smtp.mandrillapp.com",
     "mailchannels": "smtp.mailchannels.net",
 }
+_GMAIL_SMTP_HOSTS = ("smtp.gmail.com", "smtp-relay.gmail.com")
 _CONTROL_CHARS_RE = re.compile(r"[\x00-\x1f\x7f]+")
 _MANDRILL_HEADERS = ("X-MC-Tags", "X-MC-Subaccount", "X-MC-PreserveRecipients", "X-MC-Track")
 
@@ -290,6 +293,15 @@ def sanitize_email_header_value(raw: str | None, max_len: int = 200) -> str:
     return _CONTROL_CHARS_RE.sub("", str(raw or "")).strip()[:max_len]
 
 
+# Gene - Dec 18, 2026: Strip all internal whitespace from Gmail App Passwords while leaving other SMTP passwords intact
+def normalize_smtp_password(raw: str | None, provider: str = "", host: str = "") -> str:
+    """Strip surrounding whitespace, plus internal whitespace for Gmail App Passwords."""
+    val = str(raw or "").strip()
+    if provider.strip().lower() == "gmail" or host.strip().lower() in _GMAIL_SMTP_HOSTS:
+        return re.sub(r"\s+", "", val)
+    return val
+
+
 def get_email_unavailable_reason(cfg: dict[str, Any], admin_hint: str = "Set it up in Studio Settings.") -> str:
     """Return a user-facing 503 message explaining whether email is disabled or missing credentials."""
     if not cfg.get("enabled", True):
@@ -297,6 +309,11 @@ def get_email_unavailable_reason(cfg: dict[str, Any], admin_hint: str = "Set it 
     hint = f" {admin_hint.strip()}" if admin_hint.strip() else ""
     if cfg.get("provider") == "mandrill" and not cfg.get("password"):
         return f"Mandrill API key is not configured yet.{hint}"
+    if cfg.get("provider") == "gmail":
+        if not is_valid_email(cfg.get("username", "")):
+            return f"Gmail address (SMTP Username) is not configured yet.{hint}"
+        if not cfg.get("password"):
+            return f"Gmail App Password is not configured yet.{hint}"
     return f"Email (SMTP) is not configured yet.{hint}"
 
 
@@ -372,6 +389,8 @@ def get_smtp_config(conn: sqlite3.Connection) -> dict[str, Any]:
             provider = "mandrill"
         elif lower_host in ("smtp.mailchannels.net", "relay.mailchannels.net"):
             provider = "mailchannels"
+        elif lower_host in _GMAIL_SMTP_HOSTS:
+            provider = "gmail"
         else:
             provider = "smtp"
 
@@ -389,9 +408,10 @@ def get_smtp_config(conn: sqlite3.Connection) -> dict[str, Any]:
     username = (kv.get("smtp_username") or settings.myflo_smtp_username or "").strip()
     # Gene - Dec 17, 2026: Honor explicit empty DB value after clearing a saved key instead of falling back to .env
     if "smtp_password" in kv:
-        password = (kv["smtp_password"] or "").strip()
+        raw_password = kv["smtp_password"]
     else:
-        password = (settings.myflo_smtp_password or "").strip()
+        raw_password = settings.myflo_smtp_password
+    password = normalize_smtp_password(raw_password, provider=provider, host=host)
     password_masked = f"...{password[-4:]}" if len(password) >= 4 else ("set" if password else "")
     use_ssl = _parse_bool(kv.get("smtp_use_ssl"), bool(settings.myflo_smtp_use_ssl))
     use_tls = False if use_ssl else _parse_bool(kv.get("smtp_use_tls"), bool(settings.myflo_smtp_use_tls))
@@ -411,6 +431,8 @@ def get_smtp_config(conn: sqlite3.Connection) -> dict[str, Any]:
 
     if provider == "mandrill":
         configured = bool(host and from_email and is_valid_email(from_email) and password)
+    elif provider == "gmail":
+        configured = bool(host and is_valid_email(username) and password and from_email and is_valid_email(from_email))
     else:
         configured = bool(host and from_email and is_valid_email(from_email))
     ready = bool(enabled and configured)

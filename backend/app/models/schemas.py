@@ -7,7 +7,8 @@ AudienceType = Literal["public", "internal", "developer"]
 DocType = Literal["user_guide", "release_note", "how_to", "dev_doc", "internal_sop"]
 StatusType = Literal["triage", "draft", "in_review", "published", "archived"]
 # Gene - Dec 17, 2026: Supported DB-driven email delivery provider modes
-EmailProviderType = Literal["mandrill", "mailchannels", "smtp"]
+# Gene - Dec 18, 2026: Include gmail in supported DB-driven email delivery provider modes
+EmailProviderType = Literal["gmail", "mandrill", "mailchannels", "smtp"]
 
 
 class LoginRequest(BaseModel):
