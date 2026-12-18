@@ -97,15 +97,19 @@ def fake_smtp(monkeypatch: pytest.MonkeyPatch):
     get_settings.cache_clear()
 
 
-def _configure_smtp(client, smtp_password: str = ""):
+# Gene - Dec 18, 2026: Configure non-secret SMTP settings via API and credentials via .env/env vars
+def _configure_smtp(client, monkeypatch: pytest.MonkeyPatch, smtp_password: str = ""):
     pw = smtp_password or f"smtp_{secrets.token_urlsafe(10)}"
+    monkeypatch.setenv("MYFLO_SMTP_USERNAME", "mailer@example.invalid")
+    monkeypatch.setenv("MYFLO_SMTP_PASSWORD", pw)
+    from app.config import get_settings
+
+    get_settings.cache_clear()
     resp = client.patch(
         "/api/v1/settings",
         json={
             "smtp_host": "smtp.example.invalid",
             "smtp_port": 587,
-            "smtp_username": "mailer@example.invalid",
-            "smtp_password": pw,
             "smtp_use_tls": True,
             "smtp_use_ssl": False,
             "smtp_from_email": "noreply@example.invalid",
@@ -153,22 +157,27 @@ def test_audit_trail_captures_auth_crud_and_masks_secrets(isolated_env):
     uid = r_usr.json()["id"]
     assert client.patch(f"/api/v1/users/{uid}", json={"full_name": "Auditee Renamed"}).status_code == 200
 
+    # Gene - Dec 18, 2026: Reject credential writes via /api/v1/settings and ensure secrets are neither stored nor leaked
     smtp_secret = f"SmtpSec_{secrets.token_urlsafe(12)}"
     gemini_secret = f"GemSec_{secrets.token_urlsafe(12)}"
-    assert (
-        client.patch(
-            "/api/v1/settings",
-            json={"smtp_password": smtp_secret, "gemini_api_key": gemini_secret},
-        ).status_code
-        == 200
+    r_reject = client.patch(
+        "/api/v1/settings",
+        json={"smtp_password": smtp_secret, "gemini_api_key": gemini_secret},
     )
+    assert r_reject.status_code == 400
+    assert smtp_secret not in r_reject.text
+    assert gemini_secret not in r_reject.text
 
-    # Gene - Dec 17, 2026: Verify secrets never appear anywhere in audit_logs
+    # Gene - Dec 17, 2026: Verify secrets never appear anywhere in audit_logs or app_settings
     with sqlite3.connect(str(data_dir / "myflo_help.db")) as conn:
         dump = "\n".join(
             f"{r[0]} {r[1]} {r[2]}"
             for r in conn.execute("SELECT summary, target_label, details_json FROM audit_logs").fetchall()
         )
+        secret_rows = conn.execute(
+            "SELECT key FROM app_settings WHERE key IN ('gemini_api_key', 'smtp_username', 'smtp_password')"
+        ).fetchall()
+    assert secret_rows == []
     assert smtp_secret not in dump
     assert gemini_secret not in dump
     assert user_pw not in dump
@@ -275,10 +284,10 @@ def test_audit_prune_and_rbac_enforcement(isolated_env):
     assert logs_after[0]["details"]["deleted"] == 1
 
 
-def test_email_logs_record_sent_failed_partial_and_redact_reset_tokens(isolated_env, fake_smtp):
+def test_email_logs_record_sent_failed_partial_and_redact_reset_tokens(isolated_env, fake_smtp, monkeypatch):
     client, _ = isolated_env
     _login_super_admin(client)
-    smtp_pw = _configure_smtp(client)
+    smtp_pw = _configure_smtp(client, monkeypatch)
 
     levels = {l["slug"]: l for l in client.get("/api/v1/access-levels").json()["items"]}
     usr_pw = f"Usr_{secrets.token_urlsafe(8)}!1"
@@ -351,10 +360,10 @@ def test_email_logs_record_sent_failed_partial_and_redact_reset_tokens(isolated_
     assert "good@example.invalid" in csv_resp.text
 
 
-def test_email_templates_crud_preview_reset_test_send_and_xss_safety(isolated_env, fake_smtp):
+def test_email_templates_crud_preview_reset_test_send_and_xss_safety(isolated_env, fake_smtp, monkeypatch):
     client, _ = isolated_env
     _login_super_admin(client)
-    _configure_smtp(client)
+    _configure_smtp(client, monkeypatch)
 
     # Gene - Dec 17, 2026: All 3 built-ins seeded and protected from deletion
     list_res = client.get("/api/v1/email-templates")

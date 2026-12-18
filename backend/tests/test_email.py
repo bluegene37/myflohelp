@@ -114,12 +114,18 @@ def fake_smtp(monkeypatch: pytest.MonkeyPatch):
     get_settings.cache_clear()
 
 
-def _configure_smtp(client, **overrides):
+# Gene - Dec 18, 2026: Configure non-secret SMTP settings via API and credentials via .env/env vars
+def _configure_smtp(client, monkeypatch: pytest.MonkeyPatch, **overrides):
+    username = overrides.pop("smtp_username", "mailer@example.invalid")
+    password = overrides.pop("smtp_password", "example_smtp_password")
+    monkeypatch.setenv("MYFLO_SMTP_USERNAME", username)
+    monkeypatch.setenv("MYFLO_SMTP_PASSWORD", password)
+    from app.config import get_settings
+
+    get_settings.cache_clear()
     payload = {
         "smtp_host": "smtp.example.invalid",
         "smtp_port": 587,
-        "smtp_username": "mailer@example.invalid",
-        "smtp_password": "example_smtp_password",
         "smtp_use_tls": True,
         "smtp_use_ssl": False,
         "smtp_from_email": "noreply@example.invalid",
@@ -132,7 +138,7 @@ def _configure_smtp(client, **overrides):
     return resp.json()
 
 
-def test_smtp_settings_masking_validation_and_unconfigured_guards(isolated_env, fake_smtp):
+def test_smtp_settings_masking_validation_and_unconfigured_guards(isolated_env, fake_smtp, monkeypatch):
     client, _ = isolated_env
     admin = _login_super_admin(client)
 
@@ -162,7 +168,7 @@ def test_smtp_settings_masking_validation_and_unconfigured_guards(isolated_env, 
     assert client.patch("/api/v1/settings", json={"smtp_from_email": "not-an-email"}).status_code == 400
 
     # Save valid SMTP settings and confirm password stays masked while updates preserve it
-    saved = _configure_smtp(client)
+    saved = _configure_smtp(client, monkeypatch)
     assert saved["smtp_configured"] is True
     assert saved["smtp_password_set"] is True
     assert "smtp_password" not in saved
@@ -182,17 +188,17 @@ def test_smtp_settings_masking_validation_and_unconfigured_guards(isolated_env, 
     assert fake_smtp.sessions[0]["login"] == ("mailer@example.invalid", "example_smtp_password")
 
     # SSL mode uses SMTP_SSL
-    _configure_smtp(client, smtp_port=465, smtp_use_ssl=True, smtp_use_tls=False)
+    _configure_smtp(client, monkeypatch, smtp_port=465, smtp_use_ssl=True, smtp_use_tls=False)
     r_ssl = client.post("/api/v1/settings/test-email", json={"to_email": "ssl@example.invalid"})
     assert r_ssl.status_code == 200
     assert fake_smtp.sessions[-1]["use_ssl"] is True
     assert fake_smtp.sessions[-1]["starttls"] is False
 
 
-def test_user_reset_email_rbac_tokens_and_password_change_flow(isolated_env, fake_smtp):
+def test_user_reset_email_rbac_tokens_and_password_change_flow(isolated_env, fake_smtp, monkeypatch):
     client, _ = isolated_env
     super_admin = _login_super_admin(client)
-    _configure_smtp(client)
+    _configure_smtp(client, monkeypatch)
 
     levels = {l["slug"]: l for l in client.get("/api/v1/access-levels").json()["items"]}
     sup_pw = f"Sup_{secrets.token_urlsafe(8)}!1"
@@ -307,7 +313,7 @@ def test_user_reset_email_rbac_tokens_and_password_change_flow(isolated_env, fak
     assert v_still.json()["email"] == "alice@example.invalid"
 
     # Successful second send invalidates first token and obeys public_base_url override
-    _configure_smtp(client, public_base_url="https://docs.example.invalid")
+    _configure_smtp(client, monkeypatch, public_base_url="https://docs.example.invalid")
     r_send_2 = client.post(f"/api/v1/users/{target_user['id']}/send-reset-email")
     assert r_send_2.status_code == 200
     token_2 = _extract_reset_token(fake_smtp.messages[-1])
@@ -364,10 +370,10 @@ def test_user_reset_email_rbac_tokens_and_password_change_flow(isolated_env, fak
     assert client.post(f"/api/v1/users/{sup_user['id']}/send-reset-email").status_code == 400
 
 
-def test_email_document_link_comma_separated_rbac_and_partial_failures(isolated_env, fake_smtp):
+def test_email_document_link_comma_separated_rbac_and_partial_failures(isolated_env, fake_smtp, monkeypatch):
     client, _ = isolated_env
     _login_super_admin(client)
-    _configure_smtp(client, public_base_url="https://help.example.invalid")
+    _configure_smtp(client, monkeypatch, public_base_url="https://help.example.invalid")
 
     pub_art = client.post(
         "/api/v1/articles",

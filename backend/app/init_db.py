@@ -2,7 +2,7 @@
 # Gene - Dec, 16, 2026: Seed built-in access levels and assign default levels to existing users
 import json
 from .auth import hash_password
-from .config import get_settings
+from .config import ENV_ONLY_SECRET_KEYS, get_settings
 from .database import db_session, init_schema, save_article_content_and_sync, utc_now_iso
 from .permissions import DEFAULT_ACCESS_LEVELS, fallback_level_slug_for_role
 from .services.email_service import seed_default_email_templates
@@ -549,12 +549,36 @@ def initialize_database(seed_welcome: bool = True) -> None:
             "support_email": "support@myflo.com.au",
             "support_phone": "02 9146 6210",
             "gemini_model": settings.gemini_model,
-            "gemini_api_key": settings.gemini_api_key or "",
         }
         for k, v in default_settings.items():
             conn.execute(
                 "INSERT OR IGNORE INTO app_settings (key, value, updated_at) VALUES (?, ?, ?)",
                 (k, v, now),
+            )
+
+        # Gene - Dec 18, 2026: Purge legacy integration credentials from SQLite app_settings (.env-only)
+        placeholders = ", ".join("?" for _ in ENV_ONLY_SECRET_KEYS)
+        legacy_rows = conn.execute(
+            f"SELECT key, value FROM app_settings WHERE key IN ({placeholders})",
+            ENV_ONLY_SECRET_KEYS,
+        ).fetchall()
+        env_map = {
+            "gemini_api_key": (settings.gemini_api_key or "").strip(),
+            "smtp_username": (settings.myflo_smtp_username or "").strip(),
+            "smtp_password": (settings.myflo_smtp_password or "").strip(),
+        }
+        missing_in_env = [
+            r["key"] for r in legacy_rows if (r["value"] or "").strip() and not env_map.get(r["key"])
+        ]
+        if legacy_rows:
+            conn.execute(
+                f"DELETE FROM app_settings WHERE key IN ({placeholders})",
+                ENV_ONLY_SECRET_KEYS,
+            )
+        if missing_in_env:
+            print(
+                "WARNING: Removed legacy SQLite app_settings credentials not yet set in .env: "
+                + ", ".join(sorted(missing_in_env))
             )
 
         # Gene - Dec, 16, 2026: Seed built-in article templates and snippets idempotently

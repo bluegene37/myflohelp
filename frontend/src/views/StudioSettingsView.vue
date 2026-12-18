@@ -50,9 +50,15 @@
               {{ settings.gemini_configured ? `Active (${settings.gemini_key_masked})` : 'Not Configured' }}
             </span>
           </div>
+          <!-- Gene - Dec 18, 2026: Display .env-only Gemini API key status as read-only -->
           <div>
-            <label class="block font-semibold mb-1">New Gemini API Key (leave blank to keep current)</label>
-            <input v-model="newGeminiKey" type="password" placeholder="AIza..." class="w-full rounded-lg border border-[#DCEAE2] bg-[#F6FAF8] px-3 py-2 font-mono dark:border-[#1E332B] dark:bg-[#0B1411]" />
+            <label class="block font-semibold mb-1">Gemini API Key</label>
+            <div class="w-full rounded-lg border border-[#DCEAE2] bg-[#F6FAF8] px-3 py-2 font-mono text-[#4B6359] dark:border-[#1E332B] dark:bg-[#0B1411] dark:text-[#98B3A7]">
+              {{ settings.gemini_configured ? `Configured in .env (${settings.gemini_key_masked})` : 'Not set in .env' }}
+            </div>
+            <p class="mt-1 text-[11px] text-[#4B6359] dark:text-[#98B3A7]">
+              Managed via <code class="font-mono">GEMINI_API_KEY</code> in <code class="font-mono">.env</code> (never stored in SQLite). Restart the server after editing.
+            </p>
           </div>
           <div>
             <label class="block font-semibold mb-1">Gemini Model</label>
@@ -186,48 +192,25 @@
           </label>
         </div>
 
+        <!-- Gene - Dec 18, 2026: Display .env-only SMTP credentials as read-only -->
         <div class="grid grid-cols-2 gap-3">
           <div>
             <label class="block font-semibold mb-1">{{ isMandrill ? 'Mandrill Username' : isGmail ? 'Gmail Address' : 'SMTP Username' }}</label>
-            <input
-              v-model="settings.smtp_username"
-              type="text"
-              autocomplete="off"
-              :placeholder="isMandrill ? 'myflo or Mandrill account name' : isGmail ? 'youraccount@gmail.com' : 'mailer@example.com'"
-              class="w-full rounded-lg border border-[#DCEAE2] bg-[#F6FAF8] px-3 py-2 font-mono dark:border-[#1E332B] dark:bg-[#0B1411]"
-            />
-            <p v-if="isMandrill" class="mt-1 text-[11px] text-[#4B6359] dark:text-[#98B3A7]">
-              Optional — if blank, From Email is used for SMTP login.
+            <div class="w-full rounded-lg border border-[#DCEAE2] bg-[#F6FAF8] px-3 py-2 font-mono text-[#4B6359] truncate dark:border-[#1E332B] dark:bg-[#0B1411] dark:text-[#98B3A7]">
+              {{ settings.smtp_username || 'Not set in .env' }}
+            </div>
+            <p class="mt-1 text-[11px] text-[#4B6359] dark:text-[#98B3A7]">
+              Managed via <code class="font-mono">MYFLO_SMTP_USERNAME</code> in <code class="font-mono">.env</code>.{{ isMandrill ? ' Optional for Mandrill.' : '' }}
             </p>
           </div>
           <div>
-            <div class="flex items-center justify-between gap-2 mb-1">
-              <label class="font-semibold">{{ isMandrill ? 'Mandrill API Key' : isGmail ? 'Gmail App Password' : 'New SMTP Password' }}</label>
-              <button
-                v-if="settings.smtp_password_set"
-                type="button"
-                :disabled="clearingSmtpPassword"
-                @click="clearSmtpPassword"
-                class="text-[11px] font-semibold text-red-600 hover:underline disabled:opacity-50 dark:text-red-400"
-              >
-                {{ isMandrill ? 'Clear saved key' : 'Clear saved password' }}
-              </button>
+            <label class="block font-semibold mb-1">{{ isMandrill ? 'Mandrill API Key' : isGmail ? 'Gmail App Password' : 'SMTP Password' }}</label>
+            <div class="w-full rounded-lg border border-[#DCEAE2] bg-[#F6FAF8] px-3 py-2 font-mono text-[#4B6359] dark:border-[#1E332B] dark:bg-[#0B1411] dark:text-[#98B3A7]">
+              {{ settings.smtp_password_set ? `Configured in .env (${settings.smtp_password_masked || 'set'})` : 'Not set in .env' }}
             </div>
-            <input
-              v-model="newSmtpPassword"
-              type="password"
-              autocomplete="new-password"
-              :placeholder="
-                settings.smtp_password_set
-                  ? `Saved (${settings.smtp_password_masked || 'set'}) — leave blank to keep`
-                  : isMandrill
-                    ? 'Paste dedicated Mandrill API key'
-                    : isGmail
-                      ? 'Paste 16-character App Password (spaces ignored)'
-                      : 'Enter SMTP password'
-              "
-              class="w-full rounded-lg border border-[#DCEAE2] bg-[#F6FAF8] px-3 py-2 font-mono dark:border-[#1E332B] dark:bg-[#0B1411]"
-            />
+            <p class="mt-1 text-[11px] text-[#4B6359] dark:text-[#98B3A7]">
+              Managed via <code class="font-mono">MYFLO_SMTP_PASSWORD</code> in <code class="font-mono">.env</code> (never stored in SQLite). Restart the server after editing.
+            </p>
           </div>
         </div>
 
@@ -643,11 +626,8 @@ const settings = reactive({
   mandrill_track_clicks: false
 })
 const settingsLoaded = ref(false)
-const newGeminiKey = ref('')
-const newSmtpPassword = ref('')
 const savingSmtp = ref(false)
 const togglingEmail = ref(false)
-const clearingSmtpPassword = ref(false)
 const testEmailTo = ref('')
 const sendingTest = ref(false)
 const users = ref([])
@@ -737,14 +717,11 @@ async function saveSettings() {
     support_phone: settings.support_phone,
     gemini_model: settings.gemini_model
   }
-  if (newGeminiKey.value.trim()) {
-    body.gemini_api_key = newGeminiKey.value.trim()
-  }
   // Gene - Dec, 17, 2026: Catch API validation or network errors on settings save
+  // Gene - Dec 18, 2026: Omit .env-only GEMINI_API_KEY from settings PATCH payloads
   try {
     const updated = await apiRequest('/api/v1/settings', { method: 'PATCH', body })
     Object.assign(settings, updated)
-    newGeminiKey.value = ''
     searchStore.loadSearchIndex(true)
     ui.notify('Settings saved')
   } catch (err) {
@@ -808,38 +785,16 @@ async function toggleEmailEnabled() {
   }
 }
 
-async function clearSmtpPassword() {
-  if (!window.confirm('Clear the saved SMTP password / Mandrill API key?')) return
-  clearingSmtpPassword.value = true
-  try {
-    const updated = await apiRequest('/api/v1/settings', {
-      method: 'PATCH',
-      body: { clear_smtp_password: true }
-    })
-    settings.smtp_password_set = updated.smtp_password_set
-    settings.smtp_password_masked = updated.smtp_password_masked
-    settings.smtp_configured = updated.smtp_configured
-    settings.email_ready = updated.email_ready
-    newSmtpPassword.value = ''
-    await runtime.loadRuntime()
-    ui.notify('Saved key / password cleared')
-  } catch (err) {
-    ui.notify(err.message || 'Failed to clear saved key', 'error')
-  } finally {
-    clearingSmtpPassword.value = false
-  }
-}
-
 async function saveEmailSettings() {
   savingSmtp.value = true
   try {
+    // Gene - Dec 18, 2026: Credentials (MYFLO_SMTP_USERNAME / MYFLO_SMTP_PASSWORD) live strictly in .env
     const body = {
       public_base_url: settings.public_base_url,
       email_enabled: Boolean(settings.email_enabled),
       email_provider: settings.email_provider,
       smtp_host: settings.smtp_host,
       smtp_port: Number(settings.smtp_port) || 587,
-      smtp_username: settings.smtp_username,
       smtp_use_tls: Boolean(settings.smtp_use_tls),
       smtp_use_ssl: Boolean(settings.smtp_use_ssl),
       smtp_from_email: settings.smtp_from_email,
@@ -849,15 +804,9 @@ async function saveEmailSettings() {
       mandrill_track_opens: Boolean(settings.mandrill_track_opens),
       mandrill_track_clicks: Boolean(settings.mandrill_track_clicks)
     }
-    // Gene - Dec 18, 2026: Strip spaces from Gmail App Passwords before saving
-    const cleanedPassword = isGmail.value ? newSmtpPassword.value.replace(/\s+/g, '') : newSmtpPassword.value.trim()
-    if (cleanedPassword) {
-      body.smtp_password = cleanedPassword
-    }
     const updated = await apiRequest('/api/v1/settings', { method: 'PATCH', body })
     Object.assign(settings, updated)
     settingsLoaded.value = true
-    newSmtpPassword.value = ''
     await runtime.loadRuntime()
     ui.notify('Email settings saved')
   } catch (err) {

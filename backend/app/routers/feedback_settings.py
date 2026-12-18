@@ -18,13 +18,13 @@ from ..auth import (
     require_roles,
     require_staff,
 )
-from ..config import get_settings
+from ..config import ENV_ONLY_SECRET_KEYS, get_settings
 from ..database import get_db, utc_now_iso
 from ..models.schemas import FeedbackCreateRequest, SettingsUpdateRequest
 from ..rate_limit import feedback_limiter
 # Gene - Dec, 17, 2026: Read and validate SMTP config alongside general settings
 from ..services.audit_service import log_audit
-from ..services.email_service import get_smtp_config, is_valid_email, normalize_smtp_password, sanitize_email_header_value
+from ..services.email_service import get_smtp_config, is_valid_email, sanitize_email_header_value
 from ..services.gemini_service import get_gemini_config
 
 router = APIRouter(prefix="/api/v1", tags=["feedback-settings"])
@@ -310,14 +310,24 @@ def get_app_settings(user=Depends(require_permission("settings.manage")), conn=D
 # def update_app_settings(body: SettingsUpdateRequest, user=Depends(require_roles("admin")), conn=Depends(get_db)):
 def update_app_settings(body: SettingsUpdateRequest, request: Request, user=Depends(require_permission("settings.manage")), conn=Depends(get_db)):
     now = utc_now_iso()
+    # Gene - Dec 18, 2026: Reject attempts to modify or store .env-only integration credentials in SQLite
+    if (
+        body.gemini_api_key is not None
+        or body.smtp_username is not None
+        or body.smtp_password is not None
+        or body.clear_smtp_password is not None
+    ):
+        raise HTTPException(
+            status_code=400,
+            detail="Integration credentials (GEMINI_API_KEY, MYFLO_SMTP_USERNAME, MYFLO_SMTP_PASSWORD) are managed strictly in .env and cannot be edited or stored in SQLite.",
+        )
+
     updates = {
         "site_name": body.site_name,
         "support_email": body.support_email,
         "support_phone": body.support_phone,
         "gemini_model": body.gemini_model,
     }
-    if body.gemini_api_key is not None:
-        updates["gemini_api_key"] = body.gemini_api_key.strip()
 
     # Gene - Dec, 17, 2026: Validate and store SMTP and public site URL settings
     if body.public_base_url is not None:
@@ -340,20 +350,6 @@ def update_app_settings(body: SettingsUpdateRequest, request: Request, user=Depe
         if body.smtp_port < 1 or body.smtp_port > 65535:
             raise HTTPException(status_code=400, detail="SMTP port must be between 1 and 65535.")
         updates["smtp_port"] = str(body.smtp_port)
-    if body.smtp_username is not None:
-        updates["smtp_username"] = body.smtp_username.strip()
-    if body.clear_smtp_password:
-        updates["smtp_password"] = ""
-    elif body.smtp_password is not None:
-        # Gene - Dec 18, 2026: Normalize pasted Gmail App Passwords by removing spaces before persisting
-        existing_smtp = get_smtp_config(conn)
-        effective_provider = (body.email_provider or existing_smtp["provider"]).strip().lower()
-        effective_host = (body.smtp_host if body.smtp_host is not None else existing_smtp["host"]).strip().lower()
-        updates["smtp_password"] = normalize_smtp_password(
-            body.smtp_password,
-            provider=effective_provider,
-            host=effective_host,
-        )
     if body.smtp_use_tls is not None:
         updates["smtp_use_tls"] = "true" if body.smtp_use_tls else "false"
     if body.smtp_use_ssl is not None:
@@ -375,7 +371,7 @@ def update_app_settings(body: SettingsUpdateRequest, request: Request, user=Depe
         updates["mandrill_track_clicks"] = "true" if body.mandrill_track_clicks else "false"
 
     for k, v in updates.items():
-        if v is not None:
+        if v is not None and k not in ENV_ONLY_SECRET_KEYS:
             conn.execute(
                 """
                 INSERT INTO app_settings (key, value, updated_at) VALUES (?, ?, ?)

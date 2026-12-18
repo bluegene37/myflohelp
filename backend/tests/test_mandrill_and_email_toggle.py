@@ -63,6 +63,7 @@ class _FakeSmtpClient:
 @pytest.fixture()
 def fake_smtp(monkeypatch: pytest.MonkeyPatch):
     for var in (
+        "GEMINI_API_KEY",
         "MYFLO_PUBLIC_BASE_URL",
         "MYFLO_SMTP_HOST",
         "MYFLO_SMTP_USERNAME",
@@ -99,7 +100,25 @@ def fake_smtp(monkeypatch: pytest.MonkeyPatch):
     get_settings.cache_clear()
 
 
-def test_mandrill_db_config_masking_and_headers(isolated_env, fake_smtp):
+# Gene - Dec 18, 2026: Configure .env-only integration credentials in tests via environment variables
+def _set_env_creds(
+    monkeypatch: pytest.MonkeyPatch,
+    username: str | None = None,
+    password: str | None = None,
+    gemini_key: str | None = None,
+) -> None:
+    if username is not None:
+        monkeypatch.setenv("MYFLO_SMTP_USERNAME", username)
+    if password is not None:
+        monkeypatch.setenv("MYFLO_SMTP_PASSWORD", password)
+    if gemini_key is not None:
+        monkeypatch.setenv("GEMINI_API_KEY", gemini_key)
+    from app.config import get_settings
+
+    get_settings.cache_clear()
+
+
+def test_mandrill_db_config_masking_and_headers(isolated_env, fake_smtp, monkeypatch):
     client, _ = isolated_env
     _login_super_admin(client)
 
@@ -131,12 +150,12 @@ def test_mandrill_db_config_masking_and_headers(isolated_env, fake_smtp):
     assert "Mandrill API key" in r_blocked.json()["detail"]
 
     # Gene - Dec 17, 2026: Saving Mandrill API key enables sending and exposes only masked suffix
+    # Gene - Dec 18, 2026: Supply Mandrill API key via .env/environment while saving non-secret settings in DB
+    _set_env_creds(monkeypatch, username="", password="md-test-apikey-9876")
     r_saved = client.patch(
         "/api/v1/settings",
         json={
             "email_provider": "mandrill",
-            "smtp_username": "",
-            "smtp_password": "md-test-apikey-9876",
             "smtp_from_email": "noreply@myflo.com.au",
             "mandrill_tags": "myflohelp, prod-kb",
             "mandrill_subaccount": "help-center",
@@ -214,16 +233,15 @@ def test_mandrill_db_config_masking_and_headers(isolated_env, fake_smtp):
     assert test_msg["X-MC-Track"] == "none"
 
 
-def test_email_enabled_toggle_preserves_credentials_and_blocks_all_endpoints(isolated_env, fake_smtp):
+def test_email_enabled_toggle_preserves_credentials_and_blocks_all_endpoints(isolated_env, fake_smtp, monkeypatch):
     client, _ = isolated_env
     admin = _login_super_admin(client)
 
+    _set_env_creds(monkeypatch, username="myflo-acct", password="md-keep-secret-4321")
     client.patch(
         "/api/v1/settings",
         json={
             "email_provider": "mandrill",
-            "smtp_username": "myflo-acct",
-            "smtp_password": "md-keep-secret-4321",
             "smtp_from_email": "noreply@myflo.com.au",
         },
     )
@@ -283,16 +301,17 @@ def test_provider_switching_and_clear_password_without_audit_leak(isolated_env, 
     _login_super_admin(client)
 
     secret_key = "md-rotate-key-7777"
+    _set_env_creds(monkeypatch, password=secret_key)
     client.patch(
         "/api/v1/settings",
         json={
             "email_provider": "mandrill",
-            "smtp_password": secret_key,
             "smtp_from_email": "noreply@myflo.com.au",
         },
     )
 
     # Gene - Dec 17, 2026: Switching to generic SMTP stops attaching X-MC-* Mandrill headers
+    _set_env_creds(monkeypatch, username="")
     client.patch(
         "/api/v1/settings",
         json={
@@ -301,7 +320,6 @@ def test_provider_switching_and_clear_password_without_audit_leak(isolated_env, 
             "smtp_port": 25,
             "smtp_use_tls": False,
             "smtp_use_ssl": False,
-            "smtp_username": "",
         },
     )
     r_smtp = client.post("/api/v1/settings/test-email", json={"to_email": "relay@example.invalid"})
@@ -320,16 +338,11 @@ def test_provider_switching_and_clear_password_without_audit_leak(isolated_env, 
     assert r_mc.json()["email_provider"] == "mailchannels"
     assert r_mc.json()["smtp_host"] == "smtp.mailchannels.net"
 
-    # Gene - Dec 17, 2026: Clearing saved key stays empty even if MYFLO_SMTP_PASSWORD is set in env
-    env_secret = "env-fallback-should-not-resurface"
-    monkeypatch.setenv("MYFLO_SMTP_PASSWORD", env_secret)
-    from app.config import get_settings
-
-    get_settings.cache_clear()
-
+    # Gene - Dec 18, 2026: Removing MYFLO_SMTP_PASSWORD from env marks Mandrill unconfigured
+    _set_env_creds(monkeypatch, password="")
     r_cleared = client.patch(
         "/api/v1/settings",
-        json={"email_provider": "mandrill", "smtp_host": "", "clear_smtp_password": True},
+        json={"email_provider": "mandrill", "smtp_host": ""},
     )
     assert r_cleared.status_code == 200, r_cleared.text
     cleared = r_cleared.json()
@@ -342,11 +355,10 @@ def test_provider_switching_and_clear_password_without_audit_leak(isolated_env, 
         rows = conn.execute("SELECT summary, target_label, details_json FROM audit_logs").fetchall()
     combined = "\n".join(" ".join(str(col or "") for col in row) for row in rows)
     assert secret_key not in combined
-    assert env_secret not in combined
 
 
-# Gene - Dec 18, 2026: Verify Gmail preset defaults, required fields, and App Password space stripping
-def test_gmail_provider_defaults_validation_and_app_password_spaces(isolated_env, fake_smtp):
+# Gene - Dec 18, 2026: Verify Gmail preset defaults, required .env credentials, and App Password space stripping
+def test_gmail_provider_defaults_validation_and_app_password_spaces(isolated_env, fake_smtp, monkeypatch):
     client, data_dir = isolated_env
     _login_super_admin(client)
 
@@ -369,27 +381,19 @@ def test_gmail_provider_defaults_validation_and_app_password_spaces(isolated_env
 
     r_block_user = client.post("/api/v1/settings/test-email", json={"to_email": "check@example.invalid"})
     assert r_block_user.status_code == 503
-    assert "Gmail address" in r_block_user.json()["detail"]
+    assert "MYFLO_SMTP_USERNAME" in r_block_user.json()["detail"]
 
-    r_no_pw = client.patch(
-        "/api/v1/settings",
-        json={"email_provider": "gmail", "smtp_username": "docs@gmail.com"},
-    )
+    _set_env_creds(monkeypatch, username="docs@gmail.com")
+    r_no_pw = client.get("/api/v1/settings")
     assert r_no_pw.status_code == 200, r_no_pw.text
     assert r_no_pw.json()["email_ready"] is False
 
     r_block_pw = client.post("/api/v1/settings/test-email", json={"to_email": "check@example.invalid"})
     assert r_block_pw.status_code == 503
-    assert "Gmail App Password" in r_block_pw.json()["detail"]
+    assert "MYFLO_SMTP_PASSWORD" in r_block_pw.json()["detail"]
 
-    r_ready = client.patch(
-        "/api/v1/settings",
-        json={
-            "email_provider": "gmail",
-            "smtp_username": "docs@gmail.com",
-            "smtp_password": "abcd efgh ijkl mnop",
-        },
-    )
+    _set_env_creds(monkeypatch, username="docs@gmail.com", password="abcd efgh ijkl mnop")
+    r_ready = client.get("/api/v1/settings")
     assert r_ready.status_code == 200, r_ready.text
     ready_data = r_ready.json()
     assert ready_data["smtp_password_set"] is True
@@ -411,18 +415,18 @@ def test_gmail_provider_defaults_validation_and_app_password_spaces(isolated_env
         assert hdr not in sent_msg
 
     with sqlite3.connect(str(data_dir / "myflo_help.db")) as conn:
-        row = conn.execute("SELECT value FROM app_settings WHERE key = 'smtp_password'").fetchone()
-    assert row is not None
-    assert row[0] == "abcdefghijklmnop"
+        secret_rows = conn.execute(
+            "SELECT key FROM app_settings WHERE key IN ('gemini_api_key', 'smtp_username', 'smtp_password')"
+        ).fetchall()
+    assert secret_rows == []
 
     # Gene - Dec 18, 2026: Generic SMTP passwords must preserve internal spaces
+    _set_env_creds(monkeypatch, username="relay-user", password="keep internal space")
     r_generic = client.patch(
         "/api/v1/settings",
         json={
             "email_provider": "smtp",
             "smtp_host": "relay.example.invalid",
-            "smtp_username": "relay-user",
-            "smtp_password": "keep internal space",
             "smtp_from_email": "noreply@example.invalid",
         },
     )
@@ -457,3 +461,72 @@ def test_gmail_env_autodetect_and_password_normalization(isolated_env, fake_smtp
     r_send = client.post("/api/v1/settings/test-email", json={"to_email": "envcheck@example.invalid"})
     assert r_send.status_code == 200, r_send.text
     assert fake_smtp.sessions[-1]["login"] == ("envdocs@gmail.com", "wxyz1234qwer5678")
+
+
+# Gene - Dec 18, 2026: Reject credential writes via API, ignore legacy DB rows, and purge them on init_db
+def test_env_only_credentials_reject_api_writes_and_purge_legacy_db_rows(isolated_env, fake_smtp, monkeypatch, capsys):
+    client, data_dir = isolated_env
+    _login_super_admin(client)
+
+    forbidden_payloads = [
+        ({"smtp_password": "secret-smtp-value"}, "secret-smtp-value"),
+        ({"smtp_username": "user@example.invalid"}, "user@example.invalid"),
+        ({"clear_smtp_password": True}, None),
+        ({"gemini_api_key": "AIzaSecretTestValue9999"}, "AIzaSecretTestValue9999"),
+    ]
+    for payload, secret_val in forbidden_payloads:
+        resp = client.patch("/api/v1/settings", json=payload)
+        assert resp.status_code == 400, resp.text
+        assert ".env" in resp.json()["detail"]
+        if secret_val:
+            assert secret_val not in resp.text
+
+    with sqlite3.connect(str(data_dir / "myflo_help.db")) as conn:
+        assert conn.execute(
+            "SELECT key FROM app_settings WHERE key IN ('gemini_api_key', 'smtp_username', 'smtp_password')"
+        ).fetchall() == []
+        audit_dump = "\n".join(
+            f"{r[0]} {r[1]} {r[2]}"
+            for r in conn.execute("SELECT summary, target_label, details_json FROM audit_logs").fetchall()
+        )
+    for _, secret_val in forbidden_payloads:
+        if secret_val:
+            assert secret_val not in audit_dump
+
+    with sqlite3.connect(str(data_dir / "myflo_help.db")) as conn:
+        conn.executemany(
+            "INSERT OR REPLACE INTO app_settings (key, value, updated_at) VALUES (?, ?, '2026-12-18T00:00:00Z')",
+            [
+                ("gemini_api_key", "legacy-gem-1234"),
+                ("smtp_username", "legacy@gmail.com"),
+                ("smtp_password", "legacy-pw-9999"),
+            ],
+        )
+        conn.commit()
+
+    ignored = client.get("/api/v1/settings").json()
+    assert ignored["gemini_configured"] is False
+    assert ignored["gemini_key_masked"] == ""
+    assert ignored["smtp_username"] == ""
+    assert ignored["smtp_password_set"] is False
+    assert ignored["smtp_password_masked"] == ""
+
+    from app.init_db import initialize_database
+
+    capsys.readouterr()
+    initialize_database(seed_welcome=False)
+    out = capsys.readouterr().out
+    assert "WARNING: Removed legacy SQLite app_settings credentials" in out
+    assert "gemini_api_key" in out and "smtp_password" in out and "smtp_username" in out
+    for leaked in ("legacy-gem-1234", "legacy@gmail.com", "legacy-pw-9999"):
+        assert leaked not in out
+
+    with sqlite3.connect(str(data_dir / "myflo_help.db")) as conn:
+        assert conn.execute(
+            "SELECT key FROM app_settings WHERE key IN ('gemini_api_key', 'smtp_username', 'smtp_password')"
+        ).fetchall() == []
+
+    _set_env_creds(monkeypatch, gemini_key="AIzaTestKey5678")
+    gem_on = client.get("/api/v1/settings").json()
+    assert gem_on["gemini_configured"] is True
+    assert gem_on["gemini_key_masked"] == "...5678"

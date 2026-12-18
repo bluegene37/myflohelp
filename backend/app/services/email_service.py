@@ -307,13 +307,14 @@ def get_email_unavailable_reason(cfg: dict[str, Any], admin_hint: str = "Set it 
     if not cfg.get("enabled", True):
         return "Email sending is currently disabled in Studio Settings."
     hint = f" {admin_hint.strip()}" if admin_hint.strip() else ""
+    # Gene - Dec 18, 2026: Point missing .env-only credentials directly to .env
     if cfg.get("provider") == "mandrill" and not cfg.get("password"):
-        return f"Mandrill API key is not configured yet.{hint}"
+        return "Mandrill API key is not configured yet. Set MYFLO_SMTP_PASSWORD in .env and restart the server."
     if cfg.get("provider") == "gmail":
         if not is_valid_email(cfg.get("username", "")):
-            return f"Gmail address (SMTP Username) is not configured yet.{hint}"
+            return "Gmail address is not configured yet. Set MYFLO_SMTP_USERNAME in .env and restart the server."
         if not cfg.get("password"):
-            return f"Gmail App Password is not configured yet.{hint}"
+            return "Gmail App Password is not configured yet. Set MYFLO_SMTP_PASSWORD in .env and restart the server."
     return f"Email (SMTP) is not configured yet.{hint}"
 
 
@@ -366,7 +367,7 @@ def get_smtp_config(conn: sqlite3.Connection) -> dict[str, Any]:
         WHERE key IN (
             'site_name', 'support_email', 'public_base_url',
             'email_enabled', 'email_provider',
-            'smtp_host', 'smtp_port', 'smtp_username', 'smtp_password',
+            'smtp_host', 'smtp_port',
             'smtp_use_tls', 'smtp_use_ssl', 'smtp_from_email', 'smtp_from_name',
             'mandrill_tags', 'mandrill_subaccount', 'mandrill_track_opens', 'mandrill_track_clicks'
         )
@@ -405,13 +406,9 @@ def get_smtp_config(conn: sqlite3.Connection) -> dict[str, Any]:
     else:
         port = 587
 
-    username = (kv.get("smtp_username") or settings.myflo_smtp_username or "").strip()
-    # Gene - Dec 17, 2026: Honor explicit empty DB value after clearing a saved key instead of falling back to .env
-    if "smtp_password" in kv:
-        raw_password = kv["smtp_password"]
-    else:
-        raw_password = settings.myflo_smtp_password
-    password = normalize_smtp_password(raw_password, provider=provider, host=host)
+    # Gene - Dec 18, 2026: Read SMTP credentials strictly from .env/environment (never SQLite app_settings)
+    username = (settings.myflo_smtp_username or "").strip()
+    password = normalize_smtp_password(settings.myflo_smtp_password, provider=provider, host=host)
     password_masked = f"...{password[-4:]}" if len(password) >= 4 else ("set" if password else "")
     use_ssl = _parse_bool(kv.get("smtp_use_ssl"), bool(settings.myflo_smtp_use_ssl))
     use_tls = False if use_ssl else _parse_bool(kv.get("smtp_use_tls"), bool(settings.myflo_smtp_use_tls))

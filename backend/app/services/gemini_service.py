@@ -10,13 +10,14 @@ GEMINI_ENDPOINT = "https://generativelanguage.googleapis.com/v1beta/models/{mode
 
 
 def get_gemini_config(conn: sqlite3.Connection) -> tuple[str, str]:
-    """Resolve Gemini API key and model from app_settings with .env fallback."""
+    """Resolve Gemini API key strictly from .env and model from app_settings with .env fallback."""
     settings = get_settings()
     rows = conn.execute(
-        "SELECT key, value FROM app_settings WHERE key IN ('gemini_api_key', 'gemini_model')"
+        "SELECT key, value FROM app_settings WHERE key = 'gemini_model'"
     ).fetchall()
     kv = {r["key"]: r["value"] for r in rows}
-    api_key = (kv.get("gemini_api_key") or settings.gemini_api_key or "").strip()
+    # Gene - Dec 18, 2026: Read Gemini API key strictly from .env/environment (never SQLite app_settings)
+    api_key = (settings.gemini_api_key or "").strip()
     model = (kv.get("gemini_model") or settings.gemini_model or "gemini-2.5-flash").strip()
     return api_key, model
 

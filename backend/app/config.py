@@ -19,6 +19,8 @@ def resolve_base_dir() -> Path:
 
 
 BASE_DIR: Path = resolve_base_dir()
+# Gene - Dec 18, 2026: Integration credentials stored strictly in .env (never in SQLite app_settings)
+ENV_ONLY_SECRET_KEYS: tuple[str, ...] = ("gemini_api_key", "smtp_username", "smtp_password")
 
 
 # Gene - Dec, 16, 2026: Load release version and timestamp from version.json at repo root
