@@ -4,18 +4,29 @@ import math
 import threading
 import time
 from fastapi import HTTPException, Request, status
+# Gene - Dec, 17, 2026: Read proxy trust setting before honoring forwarded IP headers
+from .config import get_settings
 
 
 def get_client_ip(request: Request) -> str:
     """Resolve client IP from X-Forwarded-For (behind IIS/HAProxy) or direct socket."""
-    xff = (request.headers.get("x-forwarded-for") or "").strip()
-    if xff:
-        first_ip = xff.split(",")[0].strip()
-        if first_ip:
-            return first_ip
-    xri = (request.headers.get("x-real-ip") or "").strip()
-    if xri:
-        return xri
+    # xff = (request.headers.get("x-forwarded-for") or "").strip()
+    # if xff:
+    #     first_ip = xff.split(",")[0].strip()
+    #     if first_ip:
+    #         return first_ip
+    # xri = (request.headers.get("x-real-ip") or "").strip()
+    # if xri:
+    #     return xri
+    if get_settings().myflo_trust_proxy_headers:
+        xff = (request.headers.get("x-forwarded-for") or "").strip()
+        if xff:
+            first_ip = xff.split(",")[0].strip()
+            if first_ip:
+                return first_ip
+        xri = (request.headers.get("x-real-ip") or "").strip()
+        if xri:
+            return xri
     return request.client.host if request.client and request.client.host else "unknown"
 
 
@@ -72,11 +83,21 @@ feedback_limiter = RateLimiter(max_requests=20, window_seconds=300, name="feedba
 # Gene - Dec, 17, 2026: Rate limit outgoing emails and password reset token checks
 email_send_limiter = RateLimiter(max_requests=30, window_seconds=300, name="email_send")
 password_reset_limiter = RateLimiter(max_requests=20, window_seconds=300, name="password_reset")
+# Gene - Dec, 17, 2026: Strict rate limit on public forgot-password requests
+forgot_password_limiter = RateLimiter(max_requests=5, window_seconds=300, name="forgot_password")
 
 
 def reset_all_rate_limiters() -> None:
     """Reset all rate limiter buckets (used in test fixtures)."""
     # for limiter in (login_limiter, ai_ask_limiter, feedback_limiter):
     # Gene - Dec, 17, 2026: Also reset email and password reset rate limiters in tests
-    for limiter in (login_limiter, ai_ask_limiter, feedback_limiter, email_send_limiter, password_reset_limiter):
+    # for limiter in (login_limiter, ai_ask_limiter, feedback_limiter, email_send_limiter, password_reset_limiter):
+    for limiter in (
+        login_limiter,
+        ai_ask_limiter,
+        feedback_limiter,
+        email_send_limiter,
+        password_reset_limiter,
+        forgot_password_limiter,
+    ):
         limiter.reset()

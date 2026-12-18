@@ -34,6 +34,8 @@ CALLOUT_RE = re.compile(
     r"^\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\]\s*(.*)$",
     re.IGNORECASE,
 )
+# Gene - Dec, 17, 2026: Fenced diagram blocks rendered on the client and indexed for search
+DIAGRAM_FENCE_LANGS = ("mermaid", "workflow", "chart")
 
 
 def slugify(text: str) -> str:
@@ -60,13 +62,17 @@ def _preprocess_mermaid_and_callouts(md_text: str) -> str:
             if not in_fence:
                 in_fence = True
                 fence_lang = stripped[3:].strip().lower()
-                if fence_lang == "mermaid":
-                    out.append('<pre class="mermaid">')
+                # Gene - Dec, 17, 2026: Handle workflow and chart diagram fences alongside mermaid
+                # if fence_lang == "mermaid":
+                #     out.append('<pre class="mermaid">')
+                if fence_lang in DIAGRAM_FENCE_LANGS:
+                    out.append(f'<pre class="{fence_lang}">')
                     i += 1
                     continue
             else:
                 in_fence = False
-                if fence_lang == "mermaid":
+                # if fence_lang == "mermaid":
+                if fence_lang in DIAGRAM_FENCE_LANGS:
                     out.append("</pre>")
                     fence_lang = ""
                     i += 1
@@ -77,7 +83,8 @@ def _preprocess_mermaid_and_callouts(md_text: str) -> str:
             continue
 
         if in_fence:
-            if fence_lang == "mermaid":
+            # if fence_lang == "mermaid":
+            if fence_lang in DIAGRAM_FENCE_LANGS:
                 # Gene - Dec 12, 2026: Escape HTML brackets inside mermaid diagram source
                 safe = line.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
                 out.append(safe)
@@ -124,6 +131,36 @@ def _preprocess_mermaid_and_callouts(md_text: str) -> str:
         i += 1
 
     return "\n".join(out)
+
+
+# Gene - Dec, 17, 2026: Extract readable titles and node/edge labels from workflow/chart JSON for FTS5
+def _extract_diagram_search_text(kind: str, raw_text: str) -> str:
+    """Pull readable labels out of workflow or chart JSON so FTS skips raw JSON keys."""
+    try:
+        data = json.loads(raw_text or "")
+    except Exception:
+        return ""
+    if not isinstance(data, dict):
+        return ""
+    parts: list[str] = []
+    if data.get("title"):
+        parts.append(str(data["title"]).strip())
+    if kind == "workflow":
+        for node in data.get("nodes") or []:
+            if isinstance(node, dict):
+                if node.get("label"):
+                    parts.append(str(node["label"]).strip())
+                if node.get("subtitle"):
+                    parts.append(str(node["subtitle"]).strip())
+        for edge in data.get("edges") or []:
+            if isinstance(edge, dict) and edge.get("label"):
+                parts.append(str(edge["label"]).strip())
+    elif kind == "chart":
+        for lbl in data.get("labels") or []:
+            s = str(lbl or "").strip()
+            if s:
+                parts.append(s)
+    return " ".join(p for p in parts if p)
 
 
 def render_markdown_to_html_and_toc(md_text: str) -> tuple[str, list[dict[str, Any]], str]:
@@ -211,6 +248,13 @@ def render_markdown_to_html_and_toc(md_text: str) -> tuple[str, list[dict[str, A
 
     body_el = soup.body
     final_html = "".join(str(child) for child in body_el.contents) if body_el else str(soup)
+    # Gene - Dec, 17, 2026: Replace raw JSON inside workflow/chart pre tags with readable text before FTS indexing
+    for pre in soup.find_all("pre"):
+        classes = pre.get("class") or []
+        for kind in ("workflow", "chart"):
+            if kind in classes:
+                pre.string = _extract_diagram_search_text(kind, pre.get_text())
+                break
     plain_text = soup.get_text(" ", strip=True)
     return final_html, toc, plain_text
 

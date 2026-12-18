@@ -116,6 +116,8 @@ def serialize_article(
         "audience": row["audience"],
         "doc_type": row["doc_type"],
         "status": row["status"],
+        # Gene - Dec, 17, 2026: Expose workflow flag so lists and editors filter dedicated workflows
+        "is_workflow": bool(row["is_workflow"]) if "is_workflow" in row.keys() else False,
         "tags": tags,
         "toc": toc,
         "version_label": row["version_label"],
@@ -160,8 +162,14 @@ def get_article_row(conn: sqlite3.Connection, slug_or_id: str) -> sqlite3.Row | 
 @router.get("/articles")
 def list_articles(
     category: str | None = None,
+    # Gene - Dec, 17, 2026: Allow filtering workflows and optionally returning content_md for gallery cards
+    # doc_type: str | None = None,
+    # audience: str | None = None,
+    # status_filter: str | None = Query(default=None, alias="status"),
     doc_type: str | None = None,
     audience: str | None = None,
+    is_workflow: bool | None = None,
+    include_content: bool = False,
     status_filter: str | None = Query(default=None, alias="status"),
     year: int | None = None,
     # Gene - Dec, 16, 2026: Add optional keyword filter for Studio All Articles search
@@ -197,6 +205,11 @@ def list_articles(
         where_clauses.append("a.doc_type = ?")
         params.append(doc_type)
 
+    # Gene - Dec, 17, 2026: Filter dedicated Workflows menu items when is_workflow is specified
+    if is_workflow is not None:
+        where_clauses.append("a.is_workflow = ?")
+        params.append(1 if is_workflow else 0)
+
     if year:
         where_clauses.append("a.source_year = ?")
         params.append(year)
@@ -217,7 +230,28 @@ def list_articles(
         params,
     ).fetchone()[0]
 
-    offset = (page - 1) * limit
+    # offset = (page - 1) * limit
+    # rows = conn.execute(
+    #     f"""
+    #     SELECT a.*, c.name AS category_name, c.slug AS category_slug
+    #     FROM articles a
+    #     LEFT JOIN categories c ON c.id = a.category_id
+    #     WHERE {where_sql}
+    #     ORDER BY {order_sql}
+    #     LIMIT ? OFFSET ?
+    #     """,
+    #     (*params, limit, offset),
+    # ).fetchall()
+    #
+    # return {
+    #     "items": [serialize_article(conn, r, user, include_content=False) for r in rows],
+    #     "total": total,
+    #     "page": page,
+    #     "limit": limit,
+    # }
+    # Gene - Dec, 17, 2026: Cap inline-content list queries at 50 rows and serialize content when requested
+    effective_limit = min(limit, 50) if include_content else limit
+    offset = (page - 1) * effective_limit
     rows = conn.execute(
         f"""
         SELECT a.*, c.name AS category_name, c.slug AS category_slug
@@ -227,14 +261,14 @@ def list_articles(
         ORDER BY {order_sql}
         LIMIT ? OFFSET ?
         """,
-        (*params, limit, offset),
+        (*params, effective_limit, offset),
     ).fetchall()
 
     return {
-        "items": [serialize_article(conn, r, user, include_content=False) for r in rows],
+        "items": [serialize_article(conn, r, user, include_content=include_content) for r in rows],
         "total": total,
         "page": page,
-        "limit": limit,
+        "limit": effective_limit,
     }
 
 
@@ -270,14 +304,45 @@ def create_article(body: ArticleCreateRequest, request: Request, user=Depends(re
     slug = _unique_slug(conn, body.slug or body.title)
     pub_at = now if body.status == "published" else None
 
+    # Gene - Dec, 17, 2026: Persist is_workflow when creating an article or workflow
+    # cur = conn.execute(
+    #     """
+    #     INSERT INTO articles (
+    #         slug, title, summary, category_id, audience, doc_type, status,
+    #         superseded_by_id, companion_article_id, content_md, tags_json,
+    #         version_label, source_year, author_id, updated_by_id,
+    #         published_at, created_at, updated_at
+    #     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    #     """,
+    #     (
+    #         slug,
+    #         body.title.strip(),
+    #         body.summary.strip(),
+    #         body.category_id,
+    #         body.audience,
+    #         body.doc_type,
+    #         body.status,
+    #         body.superseded_by_id,
+    #         body.companion_article_id,
+    #         body.content_md,
+    #         json.dumps(body.tags),
+    #         body.version_label,
+    #         body.source_year,
+    #         user["id"],
+    #         user["id"],
+    #         pub_at,
+    #         now,
+    #         now,
+    #     ),
+    # )
     cur = conn.execute(
         """
         INSERT INTO articles (
-            slug, title, summary, category_id, audience, doc_type, status,
+            slug, title, summary, category_id, audience, doc_type, status, is_workflow,
             superseded_by_id, companion_article_id, content_md, tags_json,
             version_label, source_year, author_id, updated_by_id,
             published_at, created_at, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         """,
         (
             slug,
@@ -287,6 +352,7 @@ def create_article(body: ArticleCreateRequest, request: Request, user=Depends(re
             body.audience,
             body.doc_type,
             body.status,
+            1 if body.is_workflow else 0,
             body.superseded_by_id,
             body.companion_article_id,
             body.content_md,
@@ -362,17 +428,33 @@ def update_article(article_id: int, body: ArticleUpdateRequest, request: Request
     if new_status == "published" and not pub_at:
         pub_at = now
 
+    # Gene - Dec, 17, 2026: Preserve or update is_workflow on article edit
+    # conn.execute(
+    #     """
+    #     UPDATE articles
+    #     SET slug = ?, title = ?, summary = ?, category_id = ?, audience = ?, doc_type = ?,
+    #         status = ?, superseded_by_id = ?, companion_article_id = ?, tags_json = ?,
+    #         version_label = ?, source_year = ?, updated_by_id = ?, published_at = ?, updated_at = ?
+    #     WHERE id = ?
+    #     """,
+    #     (
+    #         slug, title, summary, category_id, audience, doc_type,
+    #         new_status, superseded_id, companion_id, tags_json,
+    #         version_label, source_year, user["id"], pub_at, now, article_id,
+    #     ),
+    # )
+    is_workflow_val = int(body.is_workflow) if body.is_workflow is not None else int(existing["is_workflow"] or 0)
     conn.execute(
         """
         UPDATE articles
         SET slug = ?, title = ?, summary = ?, category_id = ?, audience = ?, doc_type = ?,
-            status = ?, superseded_by_id = ?, companion_article_id = ?, tags_json = ?,
+            status = ?, is_workflow = ?, superseded_by_id = ?, companion_article_id = ?, tags_json = ?,
             version_label = ?, source_year = ?, updated_by_id = ?, published_at = ?, updated_at = ?
         WHERE id = ?
         """,
         (
             slug, title, summary, category_id, audience, doc_type,
-            new_status, superseded_id, companion_id, tags_json,
+            new_status, is_workflow_val, superseded_id, companion_id, tags_json,
             version_label, source_year, user["id"], pub_at, now, article_id,
         ),
     )
@@ -399,9 +481,14 @@ def update_article(article_id: int, body: ArticleUpdateRequest, request: Request
         )
 
     row = get_article_row(conn, str(article_id))
+    # changed = [
+    #     k
+    #     for k in ("title", "slug", "summary", "category_id", "audience", "doc_type", "status", "content_md", "tags", "screen_keys")
+    #     if getattr(body, k) is not None
+    # ]
     changed = [
         k
-        for k in ("title", "slug", "summary", "category_id", "audience", "doc_type", "status", "content_md", "tags", "screen_keys")
+        for k in ("title", "slug", "summary", "category_id", "audience", "doc_type", "status", "is_workflow", "content_md", "tags", "screen_keys")
         if getattr(body, k) is not None
     ]
     log_audit(
@@ -488,13 +575,39 @@ def duplicate_article(article_id: int, request: Request, user=Depends(require_pe
     now = utc_now_iso()
     copy_title = f"{existing['title']} (Copy)"
     copy_slug = _unique_slug(conn, f"{existing['slug']}-copy")
+    # Gene - Dec, 17, 2026: Preserve is_workflow flag when duplicating a workflow
+    # cur = conn.execute(
+    #     """
+    #     INSERT INTO articles (
+    #         slug, title, summary, category_id, audience, doc_type, status,
+    #         content_md, tags_json, version_label, source_year,
+    #         author_id, updated_by_id, created_at, updated_at
+    #     ) VALUES (?, ?, ?, ?, ?, ?, 'draft', ?, ?, ?, ?, ?, ?, ?, ?)
+    #     """,
+    #     (
+    #         copy_slug,
+    #         copy_title,
+    #         existing["summary"],
+    #         existing["category_id"],
+    #         existing["audience"],
+    #         existing["doc_type"],
+    #         existing["content_md"],
+    #         existing["tags_json"],
+    #         existing["version_label"],
+    #         existing["source_year"],
+    #         user["id"],
+    #         user["id"],
+    #         now,
+    #         now,
+    #     ),
+    # )
     cur = conn.execute(
         """
         INSERT INTO articles (
-            slug, title, summary, category_id, audience, doc_type, status,
+            slug, title, summary, category_id, audience, doc_type, status, is_workflow,
             content_md, tags_json, version_label, source_year,
             author_id, updated_by_id, created_at, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, 'draft', ?, ?, ?, ?, ?, ?, ?, ?)
+        ) VALUES (?, ?, ?, ?, ?, ?, 'draft', ?, ?, ?, ?, ?, ?, ?, ?, ?)
         """,
         (
             copy_slug,
@@ -503,6 +616,7 @@ def duplicate_article(article_id: int, request: Request, user=Depends(require_pe
             existing["category_id"],
             existing["audience"],
             existing["doc_type"],
+            int(existing["is_workflow"] or 0),
             existing["content_md"],
             existing["tags_json"],
             existing["version_label"],
@@ -667,10 +781,17 @@ def rollback_revision(article_id: int, revision_id: int, request: Request, user=
     return serialize_article(conn, row, user, include_content=True)
 
 
+# Gene - Dec, 17, 2026: Cap uploaded screenshot size at 15 MB
+MAX_MEDIA_UPLOAD_BYTES = 15 * 1024 * 1024
+
+
 @router.post("/media/upload")
 # async def upload_media(file: UploadFile = File(...), user=Depends(require_staff), conn=Depends(get_db)):
 async def upload_media(request: Request, file: UploadFile = File(...), user=Depends(require_permission("media.upload")), conn=Depends(get_db)):
-    raw = await file.read()
+    # raw = await file.read()
+    raw = await file.read(MAX_MEDIA_UPLOAD_BYTES + 1)
+    if len(raw) > MAX_MEDIA_UPLOAD_BYTES:
+        raise HTTPException(status_code=413, detail="Image exceeds the 15 MB upload limit")
     if not raw:
         raise HTTPException(status_code=400, detail="Empty file")
     # Gene - Dec 15, 2026: Reject SVGs and non-raster uploads to prevent stored XSS on /media

@@ -7,8 +7,12 @@ AudienceType = Literal["public", "internal", "developer"]
 DocType = Literal["user_guide", "release_note", "how_to", "dev_doc", "internal_sop"]
 StatusType = Literal["triage", "draft", "in_review", "published", "archived"]
 # Gene - Dec 17, 2026: Supported DB-driven email delivery provider modes
-# Gene - Dec 18, 2026: Include gmail in supported DB-driven email delivery provider modes
-EmailProviderType = Literal["gmail", "mandrill", "mailchannels", "smtp"]
+# EmailProviderType = Literal["mandrill", "mailchannels", "smtp"]
+# Gene - Dec, 17, 2026: Include Resend REST API as a supported email provider
+# Gene - Dec 18, 2026: Include gmail alongside Resend, Mandrill, MailChannels, and generic SMTP
+EmailProviderType = Literal["gmail", "resend", "mandrill", "mailchannels", "smtp"]
+# Gene - Dec, 17, 2026: Raise minimum staff password length to 8 characters
+MIN_PASSWORD_LENGTH = 8
 
 
 class LoginRequest(BaseModel):
@@ -20,7 +24,10 @@ class LoginRequest(BaseModel):
 class UserCreateRequest(BaseModel):
     email: str
     full_name: str
-    password: str = Field(min_length=6)
+    # password: str = Field(min_length=6)
+    # Gene - Dec, 17, 2026: Require 8+ char passwords and allow optional invite email without temp password
+    password: str | None = Field(default=None, min_length=MIN_PASSWORD_LENGTH, max_length=128)
+    send_invite: bool = False
     role: RoleType = "editor"
     access_level_id: int | None = None
 
@@ -30,7 +37,8 @@ class UserUpdateRequest(BaseModel):
     role: RoleType | None = None
     access_level_id: int | None = None
     is_active: bool | None = None
-    password: str | None = Field(default=None, min_length=6)
+    # password: str | None = Field(default=None, min_length=6)
+    password: str | None = Field(default=None, min_length=MIN_PASSWORD_LENGTH, max_length=128)
 
 
 class CategoryCreateRequest(BaseModel):
@@ -67,6 +75,8 @@ class ArticleCreateRequest(BaseModel):
     audience: AudienceType = "public"
     doc_type: DocType = "user_guide"
     status: StatusType = "draft"
+    # Gene - Dec, 17, 2026: Support marking articles for the dedicated Workflows menu
+    is_workflow: bool = False
     content_md: str = ""
     tags: list[str] = Field(default_factory=list)
     version_label: str = "1.0"
@@ -85,6 +95,8 @@ class ArticleUpdateRequest(BaseModel):
     audience: AudienceType | None = None
     doc_type: DocType | None = None
     status: StatusType | None = None
+    # Gene - Dec, 17, 2026: Allow toggling workflow menu membership on article update
+    is_workflow: bool | None = None
     content_md: str | None = None
     tags: list[str] | None = None
     version_label: str | None = None
@@ -158,6 +170,9 @@ class SettingsUpdateRequest(BaseModel):
     email_enabled: bool | None = None
     email_provider: EmailProviderType | None = None
     clear_smtp_password: bool | None = None
+    # Gene - Dec, 17, 2026: Allow saving or clearing a dedicated Resend API key
+    resend_api_key: str | None = None
+    clear_resend_api_key: bool | None = None
     mandrill_tags: str | None = Field(default=None, max_length=200)
     mandrill_subaccount: str | None = Field(default=None, max_length=100)
     mandrill_track_opens: bool | None = None
@@ -167,6 +182,11 @@ class SettingsUpdateRequest(BaseModel):
 # Gene - Dec, 17, 2026: Schemas for user password reset emails, document sharing, and test emails
 class SendUserResetEmailRequest(BaseModel):
     recipient_email: str | None = None
+
+
+# Gene - Dec, 17, 2026: Public forgot-password email lookup request
+class ForgotPasswordRequest(BaseModel):
+    email: str = Field(min_length=1, max_length=254)
 
 
 class PasswordResetVerifyRequest(BaseModel):

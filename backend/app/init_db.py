@@ -491,6 +491,21 @@ def initialize_database(seed_welcome: bool = True) -> None:
                     (json.dumps(stored_menus), json.dumps(stored_perms), now, admin_lvl["id"]),
                 )
 
+        # Gene - Dec, 17, 2026: Enable workflows menu on existing default roles only when key is absent
+        for lvl_row in conn.execute(
+            "SELECT id, menus_json FROM access_levels WHERE slug IN ('admin', 'editor', 'developer', 'support')"
+        ).fetchall():
+            try:
+                lvl_menus = json.loads(lvl_row["menus_json"] or "{}")
+            except json.JSONDecodeError:
+                lvl_menus = {}
+            if "workflows" not in lvl_menus:
+                lvl_menus["workflows"] = True
+                conn.execute(
+                    "UPDATE access_levels SET menus_json = ?, updated_at = ? WHERE id = ?",
+                    (json.dumps(lvl_menus), now, lvl_row["id"]),
+                )
+
         # Gene - Dec 12, 2026: Seed default admin user if no users exist yet
         user_count = conn.execute("SELECT COUNT(*) FROM users").fetchone()[0]
         admin_id = None
@@ -564,6 +579,7 @@ def initialize_database(seed_welcome: bool = True) -> None:
         ).fetchall()
         env_map = {
             "gemini_api_key": (settings.gemini_api_key or "").strip(),
+            "resend_api_key": (settings.resend_api_key or "").strip(),
             "smtp_username": (settings.myflo_smtp_username or "").strip(),
             "smtp_password": (settings.myflo_smtp_password or "").strip(),
         }

@@ -104,6 +104,8 @@ CREATE TABLE IF NOT EXISTS users (
     password_hash TEXT NOT NULL,
     role TEXT NOT NULL DEFAULT 'editor' CHECK(role IN ('admin','editor','developer','support')),
     access_level_id INTEGER,
+    -- Gene - Dec, 17, 2026: Bump on password change/reset or disable to revoke existing JWTs
+    token_version INTEGER NOT NULL DEFAULT 1,
     is_active INTEGER NOT NULL DEFAULT 1,
     created_at TEXT NOT NULL,
     last_login_at TEXT
@@ -147,6 +149,8 @@ CREATE TABLE IF NOT EXISTS articles (
     audience TEXT NOT NULL DEFAULT 'public' CHECK(audience IN ('public','internal','developer')),
     doc_type TEXT NOT NULL DEFAULT 'user_guide' CHECK(doc_type IN ('user_guide','release_note','how_to','dev_doc','internal_sop')),
     status TEXT NOT NULL DEFAULT 'draft' CHECK(status IN ('triage','draft','in_review','published','archived')),
+    -- Gene - Dec, 17, 2026: Flag articles shown in the dedicated Workflows menu
+    is_workflow INTEGER NOT NULL DEFAULT 0,
     superseded_by_id INTEGER REFERENCES articles(id) ON DELETE SET NULL,
     companion_article_id INTEGER REFERENCES articles(id) ON DELETE SET NULL,
     content_md TEXT NOT NULL DEFAULT '',
@@ -339,6 +343,9 @@ CREATE TABLE IF NOT EXISTS email_logs (
     smtp_host TEXT NOT NULL DEFAULT '',
     smtp_port INTEGER NOT NULL DEFAULT 0,
     from_email TEXT NOT NULL DEFAULT '',
+    -- Gene - Dec, 17, 2026: Store provider message ID and delivery webhook status (delivered/bounced/complained)
+    provider_message_id TEXT NOT NULL DEFAULT '',
+    delivery_event TEXT NOT NULL DEFAULT '',
     actor_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
     actor_email TEXT NOT NULL DEFAULT '',
     actor_name TEXT NOT NULL DEFAULT '',
@@ -404,6 +411,20 @@ def init_schema(conn: sqlite3.Connection) -> None:
     user_cols = {r["name"] for r in conn.execute("PRAGMA table_info(users)").fetchall()}
     if "access_level_id" not in user_cols:
         conn.execute("ALTER TABLE users ADD COLUMN access_level_id INTEGER REFERENCES access_levels(id) ON DELETE SET NULL")
+    # Gene - Dec, 17, 2026: Add token_version and email delivery tracking columns on existing DBs
+    if "token_version" not in user_cols:
+        conn.execute("ALTER TABLE users ADD COLUMN token_version INTEGER NOT NULL DEFAULT 1")
+    email_log_cols = {r["name"] for r in conn.execute("PRAGMA table_info(email_logs)").fetchall()}
+    if "provider_message_id" not in email_log_cols:
+        conn.execute("ALTER TABLE email_logs ADD COLUMN provider_message_id TEXT NOT NULL DEFAULT ''")
+    if "delivery_event" not in email_log_cols:
+        conn.execute("ALTER TABLE email_logs ADD COLUMN delivery_event TEXT NOT NULL DEFAULT ''")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_email_logs_provider_msg ON email_logs(provider_message_id)")
+    # Gene - Dec, 17, 2026: Add is_workflow flag and index on existing SQLite databases
+    article_cols = {r["name"] for r in conn.execute("PRAGMA table_info(articles)").fetchall()}
+    if "is_workflow" not in article_cols:
+        conn.execute("ALTER TABLE articles ADD COLUMN is_workflow INTEGER NOT NULL DEFAULT 0")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_articles_workflow ON articles(is_workflow, status, updated_at)")
 
 
 def sync_article_fts(conn: sqlite3.Connection, article_id: int) -> None:

@@ -45,6 +45,15 @@
           Browse All
         </RouterLink>
 
+        <!-- Gene - Dec, 17, 2026: Top-level navigation link to the public Workflows gallery -->
+        <RouterLink
+          to="/workflows"
+          class="hidden sm:inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-sm font-medium text-[#4B6359] hover:bg-[#ECF7F1] hover:text-[#0A8F5C] dark:text-[#98B3A7] dark:hover:bg-[#121F1A]"
+        >
+          <Workflow class="h-4 w-4 text-[#0A8F5C]" />
+          Workflows
+        </RouterLink>
+
         <button
           type="button"
           @click="ui.toggleDark()"
@@ -80,7 +89,9 @@
 
 <script setup>
 // Gene - Dec 12, 2026: TopNav logic
-import { LayoutDashboard, LogIn, Moon, Search, Sparkles, Sun } from 'lucide-vue-next'
+// import { LayoutDashboard, LogIn, Moon, Search, Sparkles, Sun } from 'lucide-vue-next'
+// Gene - Dec, 17, 2026: Import Workflow icon for public Workflows link
+import { LayoutDashboard, LogIn, Moon, Search, Sparkles, Sun, Workflow } from 'lucide-vue-next'
 import { useAuthStore } from '@/stores/auth'
 import { useSearchStore } from '@/stores/search'
 import { useUiStore } from '@/stores/ui'

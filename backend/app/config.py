@@ -20,7 +20,7 @@ def resolve_base_dir() -> Path:
 
 BASE_DIR: Path = resolve_base_dir()
 # Gene - Dec 18, 2026: Integration credentials stored strictly in .env (never in SQLite app_settings)
-ENV_ONLY_SECRET_KEYS: tuple[str, ...] = ("gemini_api_key", "smtp_username", "smtp_password")
+ENV_ONLY_SECRET_KEYS: tuple[str, ...] = ("gemini_api_key", "resend_api_key", "smtp_username", "smtp_password")
 
 
 # Gene - Dec, 16, 2026: Load release version and timestamp from version.json at repo root
@@ -84,10 +84,15 @@ class Settings(BaseSettings):
     # Gene - Dec 17, 2026: Optional DB-backed email toggle and Mandrill provider defaults
     myflo_email_enabled: bool = True
     myflo_email_provider: str = ""
+    # Gene - Dec, 17, 2026: Optional Resend REST API key fallback from environment
+    resend_api_key: str = ""
     myflo_mandrill_tags: str = "myflohelp"
     myflo_mandrill_subaccount: str = ""
     myflo_mandrill_track_opens: bool = False
     myflo_mandrill_track_clicks: bool = False
+    # Gene - Dec, 17, 2026: Optional Resend webhook signing secret and proxy header trust flag
+    myflo_resend_webhook_secret: str = ""
+    myflo_trust_proxy_headers: bool = True
 
     _jwt_secret_is_ephemeral: bool = PrivateAttr(default=False)
 

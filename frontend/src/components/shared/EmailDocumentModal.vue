@@ -57,8 +57,17 @@
             {{
               runtime.capabilities.email_enabled === false
                 ? 'Email sending is currently disabled in Studio Settings.'
-                : 'Email (SMTP) is not configured yet. Ask an admin to set it up in Studio Settings.'
+                : /* 'Email (SMTP) is not configured yet. Ask an admin to set it up in Studio Settings.' */
+                  'Email is not configured yet. Ask an admin to set it up in Studio Settings.'
             }}
+          </div>
+
+          <!-- Gene - Dec, 17, 2026: Warn when Resend uses @resend.dev test sender -->
+          <div
+            v-if="runtime.loaded && runtime.capabilities.email_configured && runtime.capabilities.email_sandbox"
+            class="rounded-xl border border-amber-300 bg-amber-50 p-3 text-xs text-amber-900 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-200"
+          >
+            Resend's <code class="font-mono">@resend.dev</code> test sender only delivers to your own Resend account email. Other recipients will be rejected until a verified domain is set in Studio Settings.
           </div>
 
           <div>
@@ -97,12 +106,25 @@
             </select>
           </div>
 
+          <!-- Gene - Dec, 17, 2026: Keep subject optional so template subject and saved site name apply -->
+          <!--
           <div>
             <label class="block font-semibold mb-1">Subject</label>
             <input
               v-model="subject"
               type="text"
               maxlength="200"
+              class="w-full rounded-xl border border-[#DCEAE2] bg-[#F6FAF8] px-3 py-2 text-xs focus:border-[#0A8F5C] focus:outline-none dark:border-[#1E332B] dark:bg-[#0B1411]"
+            />
+          </div>
+          -->
+          <div>
+            <label class="block font-semibold mb-1">Subject (optional)</label>
+            <input
+              v-model="subject"
+              type="text"
+              maxlength="200"
+              :placeholder="subjectPlaceholder"
               class="w-full rounded-xl border border-[#DCEAE2] bg-[#F6FAF8] px-3 py-2 text-xs focus:border-[#0A8F5C] focus:outline-none dark:border-[#1E332B] dark:bg-[#0B1411]"
             />
           </div>
@@ -160,7 +182,9 @@ const runtime = useRuntimeStore()
 const ui = useUiStore()
 
 const recipients = ref('')
-const subject = ref(`${props.article.title || 'Help Guide'} - myFLO Help Center`)
+// const subject = ref(`${props.article.title || 'Help Guide'} - myFLO Help Center`)
+// Gene - Dec, 17, 2026: Leave subject blank by default so template subject and site_name apply
+const subject = ref('')
 const message = ref('')
 // Gene - Dec 17, 2026: Optional share email template selector
 const shareTemplates = ref([])
@@ -169,8 +193,25 @@ const sending = ref(false)
 const errorMsg = ref('')
 const copied = ref(false)
 
+const subjectPlaceholder = computed(() => {
+  const siteName = String(runtime.site?.name || '').trim() || 'myFLO Help Center'
+  return `${props.article.title || 'Help Guide'} - ${siteName} (blank uses template default)`
+})
+
+// const docUrl = computed(() => {
+//   const path = `/docs/${props.article.slug || ''}`
+//   if (typeof window !== 'undefined' && window.location?.origin) {
+//     return `${window.location.origin}${path}`
+//   }
+//   return path
+// })
+// Gene - Dec, 17, 2026: Prefer configured public_base_url from Settings before browser origin
 const docUrl = computed(() => {
   const path = `/docs/${props.article.slug || ''}`
+  const configuredBase = String(runtime.site?.public_base_url || '').trim().replace(/\/+$/, '')
+  if (configuredBase) {
+    return `${configuredBase}${path}`
+  }
   if (typeof window !== 'undefined' && window.location?.origin) {
     return `${window.location.origin}${path}`
   }
@@ -239,7 +280,9 @@ async function submit() {
     const slugOrId = props.article.slug || props.article.id
     const body = {
       recipients: recipients.value,
-      subject: subject.value,
+      // subject: subject.value,
+      // Gene - Dec, 17, 2026: Send null when blank so selected template subject_template runs
+      subject: subject.value.trim() || null,
       message: message.value
     }
     if (selectedTemplateKey.value) {
@@ -257,7 +300,12 @@ async function submit() {
       ui.notify(`Sent to ${res.sent_to?.length || 0}, failed for ${res.failed.length}`, 'error')
       return
     }
-    ui.notify(`Guide emailed to ${res.count || parsed.value.valid.length} recipient(s)`)
+    // ui.notify(`Guide emailed to ${res.count || parsed.value.valid.length} recipient(s)`)
+    // Gene - Dec, 17, 2026: Show active provider in document share confirmation
+    // Gene - Dec 18, 2026: Include Gmail label in document share confirmation
+    const providerLabels = { gmail: 'Gmail', resend: 'Resend', mandrill: 'Mandrill', mailchannels: 'MailChannels', smtp: 'SMTP' }
+    const viaLabel = res.provider ? (providerLabels[res.provider] || res.provider) : ''
+    ui.notify(`Guide emailed to ${res.count || parsed.value.valid.length} recipient(s)${viaLabel ? ` via ${viaLabel}` : ''}`)
     emit('close')
   } catch (err) {
     errorMsg.value = err.message || 'Failed to send email'

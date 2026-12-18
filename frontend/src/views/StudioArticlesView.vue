@@ -44,6 +44,13 @@
         <option value="">All Categories</option>
         <option v-for="c in categories" :key="c.slug" :value="c.slug">{{ c.name }}</option>
       </select>
+
+      <!-- Gene - Dec, 17, 2026: Filter between standard articles and dedicated workflow entries -->
+      <select v-model="workflowFilter" @change="loadArticles" class="rounded-lg border border-[#DCEAE2] bg-[#F6FAF8] px-3 py-1.5 dark:border-[#1E332B] dark:bg-[#0B1411]">
+        <option value="">All Types</option>
+        <option value="false">Articles Only</option>
+        <option value="true">Workflows Only</option>
+      </select>
     </div>
 
     <!-- Bulk Action Bar -->
@@ -91,9 +98,18 @@
                 <input type="checkbox" :value="art.id" v-model="selectedIds" />
               </td>
               <td class="p-3 max-w-sm">
-                <RouterLink :to="`/studio/editor/${art.id}`" class="font-bold text-[#10221B] hover:text-[#0A8F5C] dark:text-[#EDF5F0]">
-                  {{ art.title }}
-                </RouterLink>
+                <div class="flex flex-wrap items-center gap-1.5">
+                  <RouterLink :to="`/studio/editor/${art.id}`" class="font-bold text-[#10221B] hover:text-[#0A8F5C] dark:text-[#EDF5F0]">
+                    {{ art.title }}
+                  </RouterLink>
+                  <!-- Gene - Dec, 17, 2026: Badge entries listed in the Workflows menu -->
+                  <span
+                    v-if="art.is_workflow"
+                    class="rounded-full bg-[#ECF7F1] px-2 py-0.5 text-[10px] font-bold text-[#077349] dark:bg-[#173026] dark:text-[#72CA9B]"
+                  >
+                    Workflow
+                  </span>
+                </div>
                 <div class="text-[11px] font-mono text-[#4B6359] truncate">/docs/{{ art.slug }}</div>
               </td>
               <td class="p-3">{{ art.category_name || 'General' }}</td>
@@ -106,7 +122,9 @@
               <td class="p-3 font-mono">{{ art.view_count }}</td>
               <td class="p-3 text-[#4B6359]">{{ (art.updated_at || '').slice(0, 10) }}</td>
               <td class="p-3 text-right space-x-2 whitespace-nowrap">
-                <RouterLink :to="`/docs/${art.slug}`" target="_blank" class="text-[#4B6359] hover:text-[#0A8F5C]">View</RouterLink>
+                <!-- Gene - Dec, 17, 2026: Prevent reverse tabnabbing on external new-tab preview link -->
+                <!-- <RouterLink :to="`/docs/${art.slug}`" target="_blank" class="text-[#4B6359] hover:text-[#0A8F5C]">View</RouterLink> -->
+                <RouterLink :to="`/docs/${art.slug}`" target="_blank" rel="noopener noreferrer" class="text-[#4B6359] hover:text-[#0A8F5C]">View</RouterLink>
                 <!-- Gene - Dec, 17, 2026: Open document email popup from Studio article list -->
                 <button type="button" @click="emailArticle = art" class="text-[#4B6359] hover:text-[#0A8F5C]">Email</button>
                 <RouterLink v-if="canCreateEdit" :to="`/studio/editor/${art.id}`" class="font-semibold text-[#0A8F5C] hover:underline">Edit</RouterLink>
@@ -161,6 +179,8 @@ const qFilter = ref('')
 const statusFilter = ref('all')
 const audienceFilter = ref('')
 const categoryFilter = ref('')
+// Gene - Dec, 17, 2026: Track workflow filter dropdown in All Articles
+const workflowFilter = ref('')
 const showTemplatePicker = ref(false)
 const emailArticle = ref(null)
 let searchTimer = null
@@ -199,6 +219,8 @@ async function loadArticles() {
   const qs = new URLSearchParams({ status: statusFilter.value, limit: '200' })
   if (audienceFilter.value) qs.set('audience', audienceFilter.value)
   if (categoryFilter.value) qs.set('category', categoryFilter.value)
+  // Gene - Dec, 17, 2026: Pass is_workflow query filter when selected
+  if (workflowFilter.value !== '') qs.set('is_workflow', workflowFilter.value)
   if (qFilter.value.trim()) qs.set('q', qFilter.value.trim())
   const res = await apiRequest(`/api/v1/articles?${qs.toString()}`)
   articles.value = res.items || []

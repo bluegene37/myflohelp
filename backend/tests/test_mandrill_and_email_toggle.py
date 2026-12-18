@@ -72,6 +72,8 @@ def fake_smtp(monkeypatch: pytest.MonkeyPatch):
         "MYFLO_SMTP_FROM_NAME",
         "MYFLO_EMAIL_PROVIDER",
         "MYFLO_MANDRILL_SUBACCOUNT",
+        # Gene - Dec, 17, 2026: Ensure ambient RESEND_API_KEY env does not override SMTP/Mandrill tests
+        "RESEND_API_KEY",
     ):
         monkeypatch.setenv(var, "")
     monkeypatch.setenv("MYFLO_SMTP_PORT", "587")
@@ -106,6 +108,7 @@ def _set_env_creds(
     username: str | None = None,
     password: str | None = None,
     gemini_key: str | None = None,
+    resend_key: str | None = None,
 ) -> None:
     if username is not None:
         monkeypatch.setenv("MYFLO_SMTP_USERNAME", username)
@@ -113,6 +116,8 @@ def _set_env_creds(
         monkeypatch.setenv("MYFLO_SMTP_PASSWORD", password)
     if gemini_key is not None:
         monkeypatch.setenv("GEMINI_API_KEY", gemini_key)
+    if resend_key is not None:
+        monkeypatch.setenv("RESEND_API_KEY", resend_key)
     from app.config import get_settings
 
     get_settings.cache_clear()
@@ -473,6 +478,8 @@ def test_env_only_credentials_reject_api_writes_and_purge_legacy_db_rows(isolate
         ({"smtp_username": "user@example.invalid"}, "user@example.invalid"),
         ({"clear_smtp_password": True}, None),
         ({"gemini_api_key": "AIzaSecretTestValue9999"}, "AIzaSecretTestValue9999"),
+        ({"resend_api_key": "re_secret_test_value_8888"}, "re_secret_test_value_8888"),
+        ({"clear_resend_api_key": True}, None),
     ]
     for payload, secret_val in forbidden_payloads:
         resp = client.patch("/api/v1/settings", json=payload)
@@ -483,7 +490,7 @@ def test_env_only_credentials_reject_api_writes_and_purge_legacy_db_rows(isolate
 
     with sqlite3.connect(str(data_dir / "myflo_help.db")) as conn:
         assert conn.execute(
-            "SELECT key FROM app_settings WHERE key IN ('gemini_api_key', 'smtp_username', 'smtp_password')"
+            "SELECT key FROM app_settings WHERE key IN ('gemini_api_key', 'resend_api_key', 'smtp_username', 'smtp_password')"
         ).fetchall() == []
         audit_dump = "\n".join(
             f"{r[0]} {r[1]} {r[2]}"
@@ -498,6 +505,7 @@ def test_env_only_credentials_reject_api_writes_and_purge_legacy_db_rows(isolate
             "INSERT OR REPLACE INTO app_settings (key, value, updated_at) VALUES (?, ?, '2026-12-18T00:00:00Z')",
             [
                 ("gemini_api_key", "legacy-gem-1234"),
+                ("resend_api_key", "re_legacy_4321"),
                 ("smtp_username", "legacy@gmail.com"),
                 ("smtp_password", "legacy-pw-9999"),
             ],
@@ -507,6 +515,8 @@ def test_env_only_credentials_reject_api_writes_and_purge_legacy_db_rows(isolate
     ignored = client.get("/api/v1/settings").json()
     assert ignored["gemini_configured"] is False
     assert ignored["gemini_key_masked"] == ""
+    assert ignored["resend_api_key_set"] is False
+    assert ignored["resend_api_key_masked"] == ""
     assert ignored["smtp_username"] == ""
     assert ignored["smtp_password_set"] is False
     assert ignored["smtp_password_masked"] == ""
@@ -517,16 +527,23 @@ def test_env_only_credentials_reject_api_writes_and_purge_legacy_db_rows(isolate
     initialize_database(seed_welcome=False)
     out = capsys.readouterr().out
     assert "WARNING: Removed legacy SQLite app_settings credentials" in out
-    assert "gemini_api_key" in out and "smtp_password" in out and "smtp_username" in out
-    for leaked in ("legacy-gem-1234", "legacy@gmail.com", "legacy-pw-9999"):
+    assert (
+        "gemini_api_key" in out
+        and "resend_api_key" in out
+        and "smtp_password" in out
+        and "smtp_username" in out
+    )
+    for leaked in ("legacy-gem-1234", "re_legacy_4321", "legacy@gmail.com", "legacy-pw-9999"):
         assert leaked not in out
 
     with sqlite3.connect(str(data_dir / "myflo_help.db")) as conn:
         assert conn.execute(
-            "SELECT key FROM app_settings WHERE key IN ('gemini_api_key', 'smtp_username', 'smtp_password')"
+            "SELECT key FROM app_settings WHERE key IN ('gemini_api_key', 'resend_api_key', 'smtp_username', 'smtp_password')"
         ).fetchall() == []
 
-    _set_env_creds(monkeypatch, gemini_key="AIzaTestKey5678")
-    gem_on = client.get("/api/v1/settings").json()
-    assert gem_on["gemini_configured"] is True
-    assert gem_on["gemini_key_masked"] == "...5678"
+    _set_env_creds(monkeypatch, gemini_key="AIzaTestKey5678", resend_key="re_env_live_2468")
+    env_on = client.get("/api/v1/settings").json()
+    assert env_on["gemini_configured"] is True
+    assert env_on["gemini_key_masked"] == "...5678"
+    assert env_on["resend_api_key_set"] is True
+    assert env_on["resend_api_key_masked"] == "...2468"

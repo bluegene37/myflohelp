@@ -28,12 +28,19 @@ const StudioAccessLevelsView = () => import('@/views/StudioAccessLevelsView.vue'
 // Gene - Dec 17, 2026: Lazy-load Email Templates and Audit & Email Logs views
 const StudioEmailTemplatesView = () => import('@/views/StudioEmailTemplatesView.vue')
 const StudioAuditLogsView = () => import('@/views/StudioAuditLogsView.vue')
+// Gene - Dec, 17, 2026: Lazy-load 404 Not Found view
+const NotFoundView = () => import('@/views/NotFoundView.vue')
+// Gene - Dec, 17, 2026: Lazy-load dedicated public and Studio Workflows views
+const WorkflowsView = () => import('@/views/WorkflowsView.vue')
+const StudioWorkflowsView = () => import('@/views/StudioWorkflowsView.vue')
 
 const routes = [
   { path: '/', name: 'home', component: HomeView },
   { path: '/docs/:slug', name: 'article', component: ArticleView },
   { path: '/category/:slug', name: 'category', component: SearchView },
   { path: '/search', name: 'search', component: SearchView },
+  // Gene - Dec, 17, 2026: Dedicated public Workflows & Diagrams gallery route
+  { path: '/workflows', name: 'workflows', component: WorkflowsView },
   { path: '/help', name: 'context-help', component: ContextRedirectView },
   { path: '/embed', name: 'embed', component: EmbedView, meta: { chromeless: true } },
   { path: '/embed/articles/:slug', name: 'embed-article', component: EmbedView, meta: { chromeless: true } },
@@ -48,6 +55,8 @@ const routes = [
       { path: 'import', name: 'studio-import', component: StudioImportView, meta: { menuKey: 'import' } },
       { path: 'triage', name: 'studio-triage', component: StudioTriageView, meta: { menuKey: 'triage' } },
       { path: 'articles', name: 'studio-articles', component: StudioArticlesView, meta: { menuKey: 'articles' } },
+      // Gene - Dec, 17, 2026: Dedicated Studio Workflows manager route guarded by workflows menu key
+      { path: 'workflows', name: 'studio-workflows', component: StudioWorkflowsView, meta: { menuKey: 'workflows' } },
       { path: 'editor/:id?', name: 'studio-editor', component: StudioEditorView, meta: { permission: 'articles.create_edit' } },
       { path: 'templates', name: 'studio-templates', component: StudioTemplatesView, meta: { menuKey: 'templates' } },
       { path: 'media', name: 'studio-media', component: StudioMediaView, meta: { menuKey: 'media' } },
@@ -57,7 +66,9 @@ const routes = [
       { path: 'audit-logs', name: 'studio-audit-logs', component: StudioAuditLogsView, meta: { menuKey: 'audit_logs' } },
       { path: 'settings', name: 'studio-settings', component: StudioSettingsView, meta: { menuKey: 'settings' } }
     ]
-  }
+  },
+  // Gene - Dec, 17, 2026: Catch unknown paths with 404 page instead of blank screen
+  { path: '/:pathMatch(.*)*', name: 'not-found', component: NotFoundView }
 ]
 
 const router = createRouter({
@@ -103,6 +114,57 @@ router.beforeEach(async (to) => {
     }
   }
   return true
+})
+
+// Gene - Dec, 17, 2026: Reload once when an open tab requests a hashed JS chunk replaced by a new deploy
+const CHUNK_RELOAD_KEY = 'myflo_chunk_reload_at'
+const CHUNK_RELOAD_WINDOW_MS = 15000
+
+export function isChunkLoadError(err) {
+  const msg = String(err?.message || err || '')
+  return (
+    /Failed to fetch dynamically imported module/i.test(msg) ||
+    /Importing a module script failed/i.test(msg) ||
+    /error loading dynamically imported module/i.test(msg) ||
+    /Unable to preload CSS/i.test(msg) ||
+    /Loading (CSS )?chunk [\w-]+ failed/i.test(msg)
+  )
+}
+
+export function recoverFromChunkError(err, targetFullPath = '') {
+  if (!isChunkLoadError(err)) return false
+  if (typeof window === 'undefined') return false
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) return false
+
+  try {
+    const lastRaw = window.sessionStorage.getItem(CHUNK_RELOAD_KEY)
+    const last = Number(lastRaw || 0)
+    if (Number.isFinite(last) && last > 0 && Date.now() - last < CHUNK_RELOAD_WINDOW_MS) {
+      return false
+    }
+    window.sessionStorage.setItem(CHUNK_RELOAD_KEY, String(Date.now()))
+  } catch {
+    return false
+  }
+
+  const cleanTarget =
+    typeof targetFullPath === 'string' &&
+    targetFullPath.startsWith('/') &&
+    !targetFullPath.startsWith('//') &&
+    !targetFullPath.includes('\\')
+      ? targetFullPath
+      : ''
+  const currentPath = `${window.location.pathname}${window.location.search}${window.location.hash}`
+  if (cleanTarget && cleanTarget !== currentPath) {
+    window.location.assign(cleanTarget)
+  } else {
+    window.location.reload()
+  }
+  return true
+}
+
+router.onError((err, to) => {
+  recoverFromChunkError(err, to?.fullPath)
 })
 
 export default router

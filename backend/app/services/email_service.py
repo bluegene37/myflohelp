@@ -1,13 +1,18 @@
 # Gene - Dec, 17, 2026: SMTP configuration, email validation, link resolution, and message builders
+import base64
 from email.message import EmailMessage
 from email.utils import formataddr
+import hashlib
+import hmac
 import html
 import re
 import smtplib
 import sqlite3
 import ssl
+import time
 from typing import Any
 from fastapi import Request
+import httpx
 from ..auth import _is_https_request
 from ..config import get_settings
 from .audit_service import redact_sensitive_text
@@ -19,14 +24,30 @@ _HOST_RE = re.compile(r"^[A-Za-z0-9.\-:[\]]+$")
 HEX_COLOR_RE = re.compile(r"^#[0-9A-Fa-f]{6}$")
 PLACEHOLDER_RE = re.compile(r"\{\{\s*([a-zA-Z0-9_]+)\s*\}\}")
 # Gene - Dec 17, 2026: Supported email delivery providers and Mandrill SMTP metadata headers
-# Gene - Dec 18, 2026: Add gmail SMTP preset and default host
-VALID_EMAIL_PROVIDERS = ("gmail", "mandrill", "mailchannels", "smtp")
+# VALID_EMAIL_PROVIDERS = ("mandrill", "mailchannels", "smtp")
+# Gene - Dec, 17, 2026: Add Resend REST API provider and endpoints
+# Gene - Dec 18, 2026: Add gmail SMTP preset, default host, and display label
+VALID_EMAIL_PROVIDERS = ("gmail", "resend", "mandrill", "mailchannels", "smtp")
+RESEND_API_URL = "https://api.resend.com/emails"
+RESEND_BATCH_URL = "https://api.resend.com/emails/batch"
 EMAIL_PROVIDER_DEFAULT_HOSTS = {
     "gmail": "smtp.gmail.com",
     "mandrill": "smtp.mandrillapp.com",
     "mailchannels": "smtp.mailchannels.net",
 }
 _GMAIL_SMTP_HOSTS = ("smtp.gmail.com", "smtp-relay.gmail.com")
+# Gene - Dec, 17, 2026: Display labels for supported email providers
+EMAIL_PROVIDER_LABELS = {
+    "gmail": "Gmail",
+    "resend": "Resend",
+    "mandrill": "Mandrill",
+    "mailchannels": "MailChannels",
+    "smtp": "SMTP",
+}
+# Gene - Dec, 17, 2026: Per-provider sender email/name keys in app_settings
+PROVIDER_SENDER_KEYS = tuple(
+    f"email_from_{field}_{p}" for p in VALID_EMAIL_PROVIDERS for field in ("email", "name")
+)
 _CONTROL_CHARS_RE = re.compile(r"[\x00-\x1f\x7f]+")
 _MANDRILL_HEADERS = ("X-MC-Tags", "X-MC-Subaccount", "X-MC-PreserveRecipients", "X-MC-Track")
 
@@ -98,16 +119,35 @@ DEFAULT_EMAIL_TEMPLATES: list[dict[str, Any]] = [
         "is_default": 1,
         "is_active": 1,
     },
+    # Gene - Dec, 17, 2026: Use provider-neutral wording in default test_email template
+    # {
+    #     "template_key": "test_email",
+    #     "category": "test_email",
+    #     "name": "SMTP Configuration Test",
+    #     "description": "Diagnostic message sent from Studio Settings or Email Templates to verify SMTP delivery.",
+    #     "subject_template": "Test email from {{site_name}}",
+    #     "heading_template": "SMTP Test Email",
+    #     "body_text": (
+    #         "This is a test email from {{site_name}}.\n\n"
+    #         "Sent by {{sender_name}}. Your SMTP settings are working."
+    #     ),
+    #     "cta_label": "",
+    #     "accent_color": "#0A8F5C",
+    #     "footer_text": "",
+    #     "is_builtin": 1,
+    #     "is_default": 1,
+    #     "is_active": 1,
+    # },
     {
         "template_key": "test_email",
         "category": "test_email",
-        "name": "SMTP Configuration Test",
-        "description": "Diagnostic message sent from Studio Settings or Email Templates to verify SMTP delivery.",
+        "name": "Email Delivery Test",
+        "description": "Diagnostic message sent from Studio Settings or Email Templates to verify email delivery.",
         "subject_template": "Test email from {{site_name}}",
-        "heading_template": "SMTP Test Email",
+        "heading_template": "Test Email",
         "body_text": (
             "This is a test email from {{site_name}}.\n\n"
-            "Sent by {{sender_name}}. Your SMTP settings are working."
+            "Sent by {{sender_name}}. Your email settings are working."
         ),
         "cta_label": "",
         "accent_color": "#0A8F5C",
@@ -147,6 +187,23 @@ def seed_default_email_templates(conn: sqlite3.Connection, now: str, updated_by:
                 tpl["is_active"],
                 updated_by,
                 now,
+                now,
+            ),
+        )
+    # Gene - Dec, 17, 2026: Update unmodified legacy test_email template text on existing DBs
+    test_def = get_default_email_template_def("test_email")
+    if test_def:
+        conn.execute(
+            """
+            UPDATE email_templates
+            SET name = ?, description = ?, heading_template = ?, body_text = ?, updated_at = ?
+            WHERE template_key = 'test_email' AND is_builtin = 1 AND name = 'SMTP Configuration Test'
+            """,
+            (
+                test_def["name"],
+                test_def["description"],
+                test_def["heading_template"],
+                test_def["body_text"],
                 now,
             ),
         )
@@ -308,6 +365,8 @@ def get_email_unavailable_reason(cfg: dict[str, Any], admin_hint: str = "Set it 
         return "Email sending is currently disabled in Studio Settings."
     hint = f" {admin_hint.strip()}" if admin_hint.strip() else ""
     # Gene - Dec 18, 2026: Point missing .env-only credentials directly to .env
+    if cfg.get("provider") == "resend" and not cfg.get("resend_api_key"):
+        return "Resend API key is not configured yet. Set RESEND_API_KEY in .env and restart the server."
     if cfg.get("provider") == "mandrill" and not cfg.get("password"):
         return "Mandrill API key is not configured yet. Set MYFLO_SMTP_PASSWORD in .env and restart the server."
     if cfg.get("provider") == "gmail":
@@ -315,7 +374,8 @@ def get_email_unavailable_reason(cfg: dict[str, Any], admin_hint: str = "Set it 
             return "Gmail address is not configured yet. Set MYFLO_SMTP_USERNAME in .env and restart the server."
         if not cfg.get("password"):
             return "Gmail App Password is not configured yet. Set MYFLO_SMTP_PASSWORD in .env and restart the server."
-    return f"Email (SMTP) is not configured yet.{hint}"
+    # return f"Email (SMTP) is not configured yet.{hint}"
+    return f"Email is not configured yet.{hint}"
 
 
 def _apply_mandrill_headers(msg: EmailMessage, cfg: dict[str, Any], template_category: str = "") -> None:
@@ -358,20 +418,41 @@ def _apply_mandrill_headers(msg: EmailMessage, cfg: dict[str, Any], template_cat
         msg["X-MC-Track"] = ",".join(track_parts) if track_parts else "none"
 
 
+# Gene - Dec, 17, 2026: Detect Resend's @resend.dev test sender so the UI can warn about sandbox limits
+def is_resend_sandbox_sender(provider: str, from_email: str) -> bool:
+    """Return True when Resend uses its built-in @resend.dev test sender."""
+    return (provider or "").strip().lower() == "resend" and (from_email or "").strip().lower().endswith("@resend.dev")
+
+
 def get_smtp_config(conn: sqlite3.Connection) -> dict[str, Any]:
     """Load SMTP and site email settings from app_settings with .env fallback."""
     settings = get_settings()
+    # rows = conn.execute(
+    #     """
+    #     SELECT key, value FROM app_settings
+    #     WHERE key IN (
+    #         'site_name', 'support_email', 'public_base_url',
+    #         'email_enabled', 'email_provider', 'resend_api_key',
+    #         'smtp_host', 'smtp_port', 'smtp_username', 'smtp_password',
+    #         'smtp_use_tls', 'smtp_use_ssl', 'smtp_from_email', 'smtp_from_name',
+    #         'mandrill_tags', 'mandrill_subaccount', 'mandrill_track_opens', 'mandrill_track_clicks'
+    #     )
+    #     """
+    # ).fetchall()
+    # Gene - Dec, 17, 2026: Fetch shared email keys plus per-provider sender overrides
+    # Gene - Dec 18, 2026: Exclude .env-only credential keys from SQLite app_settings queries
+    setting_keys = (
+        "site_name", "support_email", "public_base_url",
+        "email_enabled", "email_provider",
+        "smtp_host", "smtp_port",
+        "smtp_use_tls", "smtp_use_ssl", "smtp_from_email", "smtp_from_name",
+        "mandrill_tags", "mandrill_subaccount", "mandrill_track_opens", "mandrill_track_clicks",
+        *PROVIDER_SENDER_KEYS,
+    )
+    placeholders = ",".join("?" for _ in setting_keys)
     rows = conn.execute(
-        """
-        SELECT key, value FROM app_settings
-        WHERE key IN (
-            'site_name', 'support_email', 'public_base_url',
-            'email_enabled', 'email_provider',
-            'smtp_host', 'smtp_port',
-            'smtp_use_tls', 'smtp_use_ssl', 'smtp_from_email', 'smtp_from_name',
-            'mandrill_tags', 'mandrill_subaccount', 'mandrill_track_opens', 'mandrill_track_clicks'
-        )
-        """
+        f"SELECT key, value FROM app_settings WHERE key IN ({placeholders})",
+        setting_keys,
     ).fetchall()
     kv = {r["key"]: r["value"] for r in rows}
 
@@ -381,9 +462,24 @@ def get_smtp_config(conn: sqlite3.Connection) -> dict[str, Any]:
     enabled = _parse_bool(kv.get("email_enabled"), bool(settings.myflo_email_enabled))
     host = (kv.get("smtp_host") or settings.myflo_smtp_host or "").strip()
 
+    # Gene - Dec, 17, 2026: Read Resend key from DB (keeping explicit empty clears) or env fallback
+    # Gene - Dec 18, 2026: Read Resend API key strictly from .env/environment (never SQLite app_settings)
+    resend_api_key = (settings.resend_api_key or "").strip()
+    resend_api_key_masked = f"...{resend_api_key[-4:]}" if len(resend_api_key) >= 4 else ("set" if resend_api_key else "")
+
     raw_provider = (kv.get("email_provider") or settings.myflo_email_provider or "").strip().lower()
     if raw_provider in VALID_EMAIL_PROVIDERS:
         provider = raw_provider
+    # else:
+    #     lower_host = host.lower()
+    #     if lower_host == "smtp.mandrillapp.com":
+    #         provider = "mandrill"
+    #     elif lower_host in ("smtp.mailchannels.net", "relay.mailchannels.net"):
+    #         provider = "mailchannels"
+    #     else:
+    #         provider = "smtp"
+    elif resend_api_key:
+        provider = "resend"
     else:
         lower_host = host.lower()
         if lower_host == "smtp.mandrillapp.com":
@@ -413,20 +509,55 @@ def get_smtp_config(conn: sqlite3.Connection) -> dict[str, Any]:
     use_ssl = _parse_bool(kv.get("smtp_use_ssl"), bool(settings.myflo_smtp_use_ssl))
     use_tls = False if use_ssl else _parse_bool(kv.get("smtp_use_tls"), bool(settings.myflo_smtp_use_tls))
 
-    from_email = (kv.get("smtp_from_email") or settings.myflo_smtp_from_email or "").strip()
+    # from_email = (kv.get("smtp_from_email") or settings.myflo_smtp_from_email or "").strip()
+    # if not from_email:
+    #     # if is_valid_email(username):
+    #     #     from_email = username
+    #     # elif is_valid_email(support_email):
+    #     #     from_email = support_email
+    #     if provider != "resend" and is_valid_email(username):
+    #         from_email = username
+    #     elif is_valid_email(support_email):
+    #         from_email = support_email
+    #
+    # from_name = (kv.get("smtp_from_name") or settings.myflo_smtp_from_name or site_name).strip() or site_name
+    # Gene - Dec, 17, 2026: Prefer per-provider sender address/name and avoid leaking @resend.dev to SMTP
+    provider_senders = {
+        p: {
+            "from_email": (kv.get(f"email_from_email_{p}") or "").strip(),
+            "from_name": (kv.get(f"email_from_name_{p}") or "").strip(),
+        }
+        for p in VALID_EMAIL_PROVIDERS
+    }
+    provider_from = provider_senders.get(provider, {}).get("from_email") or ""
+    shared_from = (kv.get("smtp_from_email") or settings.myflo_smtp_from_email or "").strip()
+    if provider != "resend" and shared_from.lower().endswith("@resend.dev"):
+        shared_from = ""
+    from_email = provider_from or shared_from
     if not from_email:
-        if is_valid_email(username):
+        if provider != "resend" and is_valid_email(username):
             from_email = username
         elif is_valid_email(support_email):
             from_email = support_email
 
-    from_name = (kv.get("smtp_from_name") or settings.myflo_smtp_from_name or site_name).strip() or site_name
+    from_name = (
+        provider_senders.get(provider, {}).get("from_name")
+        or kv.get("smtp_from_name")
+        or settings.myflo_smtp_from_name
+        or site_name
+    ).strip() or site_name
     mandrill_tags = sanitize_email_header_value(kv.get("mandrill_tags") or settings.myflo_mandrill_tags or "myflohelp", 200) or "myflohelp"
     mandrill_subaccount = sanitize_email_header_value(kv.get("mandrill_subaccount") or settings.myflo_mandrill_subaccount or "", 100)
     mandrill_track_opens = _parse_bool(kv.get("mandrill_track_opens"), bool(settings.myflo_mandrill_track_opens))
     mandrill_track_clicks = _parse_bool(kv.get("mandrill_track_clicks"), bool(settings.myflo_mandrill_track_clicks))
 
-    if provider == "mandrill":
+    # if provider == "mandrill":
+    #     configured = bool(host and from_email and is_valid_email(from_email) and password)
+    # else:
+    #     configured = bool(host and from_email and is_valid_email(from_email))
+    if provider == "resend":
+        configured = bool(resend_api_key and from_email and is_valid_email(from_email))
+    elif provider == "mandrill":
         configured = bool(host and from_email and is_valid_email(from_email) and password)
     elif provider == "gmail":
         configured = bool(host and is_valid_email(username) and password and from_email and is_valid_email(from_email))
@@ -441,6 +572,14 @@ def get_smtp_config(conn: sqlite3.Connection) -> dict[str, Any]:
         "public_base_url": public_base_url,
         "enabled": enabled,
         "provider": provider,
+        # Gene - Dec, 17, 2026: Expose provider display label and Resend sandbox flag
+        "provider_label": EMAIL_PROVIDER_LABELS.get(provider, "SMTP"),
+        "resend_sandbox": is_resend_sandbox_sender(provider, from_email),
+        "resend_api_key": resend_api_key,
+        "resend_api_key_set": bool(resend_api_key),
+        "resend_api_key_masked": resend_api_key_masked,
+        "delivery_host": "api.resend.com" if provider == "resend" else host,
+        "delivery_port": 443 if provider == "resend" else port,
         "host": host,
         "port": port,
         "username": username,
@@ -451,6 +590,8 @@ def get_smtp_config(conn: sqlite3.Connection) -> dict[str, Any]:
         "use_ssl": use_ssl,
         "from_email": from_email,
         "from_name": from_name,
+        # Gene - Dec, 17, 2026: Expose per-provider sender overrides for Studio Settings switching
+        "provider_senders": provider_senders,
         "configured": configured,
         "ready": ready,
         "mandrill_tags": mandrill_tags,
@@ -759,11 +900,21 @@ def build_test_email(
     return msg
 
 
-def render_email_template_preview(cfg: dict[str, Any], template: dict[str, Any]) -> dict[str, str]:
+# Gene - Dec, 17, 2026: Accept fallback request base_url for email template previews
+# def render_email_template_preview(cfg: dict[str, Any], template: dict[str, Any]) -> dict[str, str]:
+#     """Render live subject, HTML, and plain text previews for an email template using sample data."""
+#     category = str(template.get("category") or "document_share")
+#     sample = dict(EMAIL_TEMPLATE_SAMPLE_CONTEXT.get(category, EMAIL_TEMPLATE_SAMPLE_CONTEXT["document_share"]))
+#     base_url = (cfg.get("public_base_url") or "https://help.myflo.com.au").strip().rstrip("/")
+def render_email_template_preview(
+    cfg: dict[str, Any],
+    template: dict[str, Any],
+    base_url: str | None = None,
+) -> dict[str, str]:
     """Render live subject, HTML, and plain text previews for an email template using sample data."""
     category = str(template.get("category") or "document_share")
     sample = dict(EMAIL_TEMPLATE_SAMPLE_CONTEXT.get(category, EMAIL_TEMPLATE_SAMPLE_CONTEXT["document_share"]))
-    base_url = (cfg.get("public_base_url") or "https://help.myflo.com.au").strip().rstrip("/")
+    resolved_base = (cfg.get("public_base_url") or base_url or "https://help.myflo.com.au").strip().rstrip("/")
     sample["site_name"] = cfg.get("site_name") or "myFLO Help Center"
     sample["support_email"] = cfg.get("support_email") or "support@myflo.com.au"
 
@@ -774,8 +925,10 @@ def render_email_template_preview(cfg: dict[str, Any], template: dict[str, Any])
             full_name=sample["recipient_name"],
             login_id=sample["login_id"],
             sender_name=sample["sender_name"],
-            reset_url=f"{base_url}/reset-password?token=sample-preview-token",
-            login_url=f"{base_url}/login",
+            # reset_url=f"{base_url}/reset-password?token=sample-preview-token",
+            # login_url=f"{base_url}/login",
+            reset_url=f"{resolved_base}/reset-password?token=sample-preview-token",
+            login_url=f"{resolved_base}/login",
             template=template,
         )
     elif category == "test_email":
@@ -791,7 +944,8 @@ def render_email_template_preview(cfg: dict[str, Any], template: dict[str, Any])
             to_email="reader@myflo.com.au",
             article_title=sample["article_title"],
             article_summary=sample["article_summary"],
-            doc_url=f"{base_url}/docs/job-scheduler-date-range",
+            # doc_url=f"{base_url}/docs/job-scheduler-date-range",
+            doc_url=f"{resolved_base}/docs/job-scheduler-date-range",
             sender_name=sample["sender_name"],
             reply_to_email=sample["support_email"],
             subject=None,
@@ -857,3 +1011,132 @@ def send_smtp_messages(
             return {"sent_to": sent_to, "failed": failed}
     except (smtplib.SMTPException, OSError, ssl.SSLError, TimeoutError) as exc:
         raise EmailDeliveryError(_sanitize_error(exc, password)) from exc
+
+
+# Gene - Dec, 17, 2026: Resend REST API sender with batch support and secret redaction
+def _message_to_resend_payload(msg: EmailMessage) -> dict[str, Any]:
+    """Convert an EmailMessage into a Resend REST API JSON payload."""
+    html_part = msg.get_body(preferencelist=("html",))
+    plain_part = msg.get_body(preferencelist=("plain",))
+    payload: dict[str, Any] = {
+        "from": str(msg["From"] or "").strip(),
+        "to": [str(msg["To"] or "").strip()],
+        "subject": str(msg["Subject"] or "").strip(),
+    }
+    if html_part is not None:
+        payload["html"] = str(html_part.get_content() or "")
+    if plain_part is not None:
+        payload["text"] = str(plain_part.get_content() or "")
+    reply_to = str(msg["Reply-To"] or "").strip()
+    if reply_to:
+        payload["reply_to"] = reply_to
+    return payload
+
+
+def send_resend_messages(
+    cfg: dict[str, Any],
+    messages: list[EmailMessage],
+    template_category: str = "",
+) -> dict[str, Any]:
+    """Send one or more messages over HTTPS through the Resend API."""
+    if not cfg.get("enabled", True):
+        raise EmailDeliveryError("Email sending is currently disabled.")
+    api_key = (cfg.get("resend_api_key") or "").strip()
+    if not cfg.get("configured") or not api_key:
+        raise EmailDeliveryError("Resend API key or From Email is not configured.")
+    if not messages:
+        return {"sent_to": [], "failed": []}
+
+    payloads = [_message_to_resend_payload(m) for m in messages]
+    headers = {
+        "Authorization": f"Bearer {api_key}",
+        "Content-Type": "application/json",
+    }
+    try:
+        with httpx.Client(timeout=20.0) as client:
+            if len(payloads) == 1:
+                resp = client.post(RESEND_API_URL, headers=headers, json=payloads[0])
+            else:
+                resp = client.post(RESEND_BATCH_URL, headers=headers, json=payloads)
+        if resp.status_code >= 400:
+            detail = ""
+            try:
+                err_data = resp.json()
+                if isinstance(err_data, dict):
+                    detail = str(err_data.get("message") or err_data.get("name") or "").strip()
+            except Exception:
+                detail = ""
+            # Gene - Dec, 17, 2026: Keep longer Resend error messages intact (up to 450 chars) for sandbox details
+            # if not detail:
+            #     detail = (resp.text or "").strip()[:250] or f"HTTP {resp.status_code}"
+            # if api_key:
+            #     detail = detail.replace(api_key, "***")
+            # raise EmailDeliveryError(f"Resend error ({resp.status_code}): {detail}"[:300])
+            if not detail:
+                detail = (resp.text or "").strip()[:380] or f"HTTP {resp.status_code}"
+            if api_key:
+                detail = detail.replace(api_key, "***")
+            raise EmailDeliveryError(f"Resend error ({resp.status_code}): {detail}"[:450])
+        # return {"sent_to": [p["to"][0] for p in payloads], "failed": []}
+        # Gene - Dec, 17, 2026: Capture returned Resend message IDs for webhook delivery tracking
+        message_ids: dict[str, str] = {}
+        try:
+            ok_data = resp.json()
+        except Exception:
+            ok_data = None
+        if len(payloads) == 1 and isinstance(ok_data, dict) and ok_data.get("id"):
+            message_ids[payloads[0]["to"][0]] = str(ok_data["id"])[:120]
+        elif len(payloads) > 1 and isinstance(ok_data, dict) and isinstance(ok_data.get("data"), list):
+            for p, item in zip(payloads, ok_data["data"]):
+                if isinstance(item, dict) and item.get("id"):
+                    message_ids[p["to"][0]] = str(item["id"])[:120]
+        return {"sent_to": [p["to"][0] for p in payloads], "failed": [], "message_ids": message_ids}
+    except (httpx.HTTPError, OSError) as exc:
+        raise EmailDeliveryError(_sanitize_error(exc, api_key)) from exc
+
+
+# Gene - Dec, 17, 2026: Verify Svix HMAC-SHA256 signature headers on incoming Resend webhooks
+def verify_resend_webhook_signature(
+    raw_body: bytes,
+    svix_id: str,
+    svix_timestamp: str,
+    svix_signature: str,
+    secret: str,
+    tolerance_seconds: int = 300,
+) -> bool:
+    """Verify Resend/Svix webhook HMAC signature and timestamp window."""
+    if not raw_body or not svix_id or not svix_timestamp or not svix_signature or not secret:
+        return False
+    try:
+        ts = int(svix_timestamp.strip())
+    except ValueError:
+        return False
+    if abs(time.time() - ts) > tolerance_seconds:
+        return False
+    secret_raw = secret.strip()
+    if secret_raw.startswith("whsec_"):
+        secret_raw = secret_raw[6:]
+    try:
+        key = base64.b64decode(secret_raw)
+        body_text = raw_body.decode("utf-8")
+    except Exception:
+        return False
+    if not key:
+        return False
+    signed = f"{svix_id.strip()}.{svix_timestamp.strip()}.{body_text}".encode("utf-8")
+    expected = base64.b64encode(hmac.new(key, signed, hashlib.sha256).digest()).decode("ascii")
+    for token in svix_signature.split():
+        if token.startswith("v1,") and hmac.compare_digest(token[3:], expected):
+            return True
+    return False
+
+
+def send_email_messages(
+    cfg: dict[str, Any],
+    messages: list[EmailMessage],
+    template_category: str = "",
+) -> dict[str, Any]:
+    """Dispatch outgoing messages through Resend API or SMTP based on active provider."""
+    if cfg.get("provider") == "resend":
+        return send_resend_messages(cfg, messages, template_category=template_category)
+    return send_smtp_messages(cfg, messages, template_category=template_category)

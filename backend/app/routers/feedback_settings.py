@@ -296,9 +296,16 @@ def get_app_settings(user=Depends(require_permission("settings.manage")), conn=D
         "smtp_use_ssl": smtp["use_ssl"],
         "smtp_from_email": smtp["from_email"],
         "smtp_from_name": smtp["from_name"],
+        # Gene - Dec, 17, 2026: Expose per-provider sender map to Settings UI
+        "provider_senders": smtp["provider_senders"],
         "smtp_password_set": smtp["password_set"],
         "smtp_password_masked": smtp["password_masked"],
         "smtp_configured": smtp["configured"],
+        # Gene - Dec, 17, 2026: Expose masked Resend API key status, sandbox flag, and reset expiry hours
+        "resend_api_key_set": smtp["resend_api_key_set"],
+        "resend_api_key_masked": smtp["resend_api_key_masked"],
+        "resend_sandbox": smtp["resend_sandbox"],
+        "reset_expire_hours": smtp["reset_expire_hours"],
         "mandrill_tags": smtp["mandrill_tags"],
         "mandrill_subaccount": smtp["mandrill_subaccount"],
         "mandrill_track_opens": smtp["mandrill_track_opens"],
@@ -313,13 +320,15 @@ def update_app_settings(body: SettingsUpdateRequest, request: Request, user=Depe
     # Gene - Dec 18, 2026: Reject attempts to modify or store .env-only integration credentials in SQLite
     if (
         body.gemini_api_key is not None
+        or body.resend_api_key is not None
+        or body.clear_resend_api_key is not None
         or body.smtp_username is not None
         or body.smtp_password is not None
         or body.clear_smtp_password is not None
     ):
         raise HTTPException(
             status_code=400,
-            detail="Integration credentials (GEMINI_API_KEY, MYFLO_SMTP_USERNAME, MYFLO_SMTP_PASSWORD) are managed strictly in .env and cannot be edited or stored in SQLite.",
+            detail="Integration credentials (GEMINI_API_KEY, RESEND_API_KEY, MYFLO_SMTP_USERNAME, MYFLO_SMTP_PASSWORD) are managed strictly in .env and cannot be edited or stored in SQLite.",
         )
 
     updates = {
@@ -354,13 +363,26 @@ def update_app_settings(body: SettingsUpdateRequest, request: Request, user=Depe
         updates["smtp_use_tls"] = "true" if body.smtp_use_tls else "false"
     if body.smtp_use_ssl is not None:
         updates["smtp_use_ssl"] = "true" if body.smtp_use_ssl else "false"
+    # if body.smtp_from_email is not None:
+    #     from_email = body.smtp_from_email.strip()
+    #     if from_email and not is_valid_email(from_email):
+    #         raise HTTPException(status_code=400, detail="From Email must be a valid email address.")
+    #     updates["smtp_from_email"] = from_email
+    # if body.smtp_from_name is not None:
+    #     updates["smtp_from_name"] = body.smtp_from_name.strip()
+    # Gene - Dec, 17, 2026: Store sender email/name per provider without overwriting shared SMTP with @resend.dev
+    target_provider = body.email_provider or get_smtp_config(conn)["provider"]
     if body.smtp_from_email is not None:
         from_email = body.smtp_from_email.strip()
         if from_email and not is_valid_email(from_email):
             raise HTTPException(status_code=400, detail="From Email must be a valid email address.")
-        updates["smtp_from_email"] = from_email
+        updates[f"email_from_email_{target_provider}"] = from_email
+        if not (target_provider == "resend" and from_email.lower().endswith("@resend.dev")):
+            updates["smtp_from_email"] = from_email
     if body.smtp_from_name is not None:
-        updates["smtp_from_name"] = body.smtp_from_name.strip()
+        clean_from_name = body.smtp_from_name.strip()
+        updates[f"email_from_name_{target_provider}"] = clean_from_name
+        updates["smtp_from_name"] = clean_from_name
     if body.mandrill_tags is not None:
         updates["mandrill_tags"] = sanitize_email_header_value(body.mandrill_tags, 200)
     if body.mandrill_subaccount is not None:
@@ -422,6 +444,15 @@ def download_portable_backup(
         dst_conn = sqlite3.connect(bak_db)
         try:
             src_conn.backup(dst_conn)
+            # Gene - Dec, 17, 2026: Strip API keys, passwords, and active reset tokens from downloaded backup copies
+            # Gene - Dec 18, 2026: Scrub all ENV_ONLY_SECRET_KEYS from backup copies via parameterized placeholders
+            placeholders = ",".join("?" for _ in ENV_ONLY_SECRET_KEYS)
+            dst_conn.execute(
+                f"UPDATE app_settings SET value = '' WHERE key IN ({placeholders})",
+                ENV_ONLY_SECRET_KEYS,
+            )
+            dst_conn.execute("DELETE FROM password_reset_tokens")
+            dst_conn.commit()
         finally:
             dst_conn.close()
             src_conn.close()

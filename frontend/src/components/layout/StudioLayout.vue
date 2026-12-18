@@ -125,7 +125,9 @@ import {
   Settings,
   ShieldCheck,
   Sun,
-  UploadCloud
+  UploadCloud,
+  // Gene - Dec, 17, 2026: Icon for dedicated Studio Workflows menu item
+  Workflow
 } from 'lucide-vue-next'
 import { useAuthStore } from '@/stores/auth'
 import { useRuntimeStore } from '@/stores/runtime'
@@ -148,6 +150,8 @@ const navItems = computed(() => {
     { to: '/studio/import', label: 'Upload & Scan', icon: UploadCloud, menuKey: 'import' },
     { to: '/studio/triage', label: 'Import Triage', icon: Inbox, badge: studio.triageCount, menuKey: 'triage' },
     { to: '/studio/articles', label: 'All Articles', icon: FileText, menuKey: 'articles' },
+    // Gene - Dec, 17, 2026: Dedicated Studio Workflows navigation menu item
+    { to: '/studio/workflows', label: 'Workflows', icon: Workflow, menuKey: 'workflows' },
     { to: '/studio/templates', label: 'Templates', icon: LayoutTemplate, menuKey: 'templates' },
     { to: '/studio/media', label: 'Media Library', icon: Images, menuKey: 'media' },
     { to: '/studio/categories', label: 'Categories', icon: FolderTree, menuKey: 'categories' },
