@@ -110,31 +110,372 @@
         </div>
       </div>
 
-      <!-- Main Tabs -->
-      <div class="flex flex-wrap items-center gap-1.5 border-b border-[#E2EDE7] pb-2 dark:border-[#1E332B]">
-        <button
-          v-for="tab in [
-            { id: 'tables', label: 'Tables & Connections', icon: Table2 },
-            { id: 'links', label: 'All Links', icon: Link2 },
-            { id: 'programs', label: 'Programs', icon: FileCode2 }
-          ]"
-          :key="tab.id"
-          type="button"
-          @click="switchMainTab(tab.id)"
-          class="inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-semibold transition"
-          :class="mainTab === tab.id
-            ? 'bg-[#0A8F5C] text-white'
-            : 'text-[#4B6359] hover:bg-[#ECF7F1] hover:text-[#0A8F5C] dark:text-[#98B3A7] dark:hover:bg-[#172821]'"
-        >
-          <component :is="tab.icon" class="h-3.5 w-3.5" />
-          {{ tab.label }}
-        </button>
+      <!-- Main Tabs & View Mode Toggle -->
+      <div class="flex flex-wrap items-center justify-between gap-2 border-b border-[#E2EDE7] pb-2 dark:border-[#1E332B]">
+        <div class="flex flex-wrap items-center gap-1.5">
+          <button
+            v-for="tab in [
+              { id: 'tables', label: 'Tables & Connections', icon: Table2 },
+              { id: 'links', label: 'All Links', icon: Link2 },
+              { id: 'programs', label: 'Programs', icon: FileCode2 }
+            ]"
+            :key="tab.id"
+            type="button"
+            @click="switchMainTab(tab.id)"
+            class="inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-semibold transition"
+            :class="mainTab === tab.id
+              ? 'bg-[#0A8F5C] text-white'
+              : 'text-[#4B6359] hover:bg-[#ECF7F1] hover:text-[#0A8F5C] dark:text-[#98B3A7] dark:hover:bg-[#172821]'"
+          >
+            <component :is="tab.icon" class="h-3.5 w-3.5" />
+            {{ tab.label }}
+          </button>
+        </div>
+
+        <!-- Gene - Dec 19, 2026: Switch between Split List, Card Grid, and Full Map views -->
+        <div v-if="mainTab === 'tables'" class="flex items-center gap-1 rounded-xl border border-[#DCEAE2] bg-[#F6FAF8] p-1 text-xs dark:border-[#1E332B] dark:bg-[#0D1714]">
+          <button
+            v-for="vm in [
+              { id: 'split', label: 'Split List', icon: List },
+              { id: 'grid', label: 'Card Grid', icon: LayoutGrid },
+              { id: 'map', label: 'Full Map', icon: Network }
+            ]"
+            :key="vm.id"
+            type="button"
+            @click="setTableViewMode(vm.id)"
+            class="inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 font-semibold transition"
+            :class="tableViewMode === vm.id
+              ? 'bg-white text-[#077349] shadow-sm dark:bg-[#173026] dark:text-[#72CA9B]'
+              : 'text-[#4B6359] hover:text-[#0A8F5C] dark:text-[#98B3A7]'"
+          >
+            <component :is="vm.icon" class="h-3.5 w-3.5" />
+            {{ vm.label }}
+          </button>
+        </div>
       </div>
 
-      <!-- TAB 1: Tables & Connections (Master-Detail) -->
-      <div v-show="mainTab === 'tables'" class="grid grid-cols-1 gap-4 lg:grid-cols-12">
+      <!-- Breadcrumb Navigation Trail -->
+      <div
+        v-if="mainTab === 'tables' && navHistory.length > 0"
+        class="flex flex-wrap items-center gap-1.5 text-[11px]"
+      >
+        <button
+          v-if="navHistory.length > 1"
+          type="button"
+          @click="goBackTable"
+          class="inline-flex items-center gap-1 rounded-lg border border-[#DCEAE2] bg-white px-2.5 py-1 font-semibold text-[#4B6359] hover:bg-[#ECF7F1] hover:text-[#077349] dark:border-[#1E332B] dark:bg-[#121F1A] dark:text-[#98B3A7]"
+        >
+          <ArrowLeft class="h-3 w-3" />
+          Back
+        </button>
+        <span class="text-[#4B6359] dark:text-[#98B3A7] ml-1">Trail:</span>
+        <template v-for="(item, idx) in navHistory" :key="`${item.id}-${idx}`">
+          <span v-if="idx > 0" class="text-[#94A3B8]">&rsaquo;</span>
+          <button
+            type="button"
+            @click="selectTable(item.id, { fromTrail: true, openDrawer: tableViewMode === 'grid' })"
+            class="rounded-full px-2 py-0.5 font-mono transition"
+            :class="idx === navHistory.length - 1
+              ? 'bg-[#0A8F5C] text-white font-semibold'
+              : 'bg-[#ECF7F1] text-[#077349] hover:bg-[#D4EFE0] dark:bg-[#173026] dark:text-[#72CA9B]'"
+          >
+            {{ item.name }}
+          </button>
+        </template>
+      </div>
+
+      <!-- TAB 1A: Card Grid Horizontal Filter Bar & Cards -->
+      <div v-if="mainTab === 'tables' && tableViewMode === 'grid'" class="space-y-4">
+        <div class="rounded-2xl border border-[#E2EDE7] bg-white p-4 space-y-3 text-xs dark:border-[#1E332B] dark:bg-[#121F1A]">
+          <div class="flex flex-wrap items-center gap-2.5">
+            <input
+              v-model="tableFilters.q"
+              @input="debouncedLoadTables"
+              type="text"
+              placeholder="Search table, physical name, or column..."
+              class="w-full sm:w-72 rounded-lg border border-[#DCEAE2] bg-[#F6FAF8] px-3 py-2 focus:border-[#0A8F5C] focus:outline-none dark:border-[#1E332B] dark:bg-[#0B1411]"
+            />
+            <button
+              type="button"
+              @click="tableFilters.data_source = tableFilters.data_source === 'MyFlo' ? '' : 'MyFlo'; resetTablePageAndLoad()"
+              class="rounded-full px-3 py-1 text-[11px] font-semibold border transition"
+              :class="tableFilters.data_source === 'MyFlo'
+                ? 'border-[#0A8F5C] bg-[#ECF7F1] text-[#077349] dark:bg-[#173026] dark:text-[#72CA9B]'
+                : 'border-[#DCEAE2] text-[#4B6359] dark:border-[#1E332B] dark:text-[#98B3A7]'"
+            >
+              MyFlo DB only
+            </button>
+            <button
+              type="button"
+              @click="tableFilters.has_links = tableFilters.has_links === 'yes' ? 'all' : 'yes'; resetTablePageAndLoad()"
+              class="rounded-full px-3 py-1 text-[11px] font-semibold border transition"
+              :class="tableFilters.has_links === 'yes'
+                ? 'border-[#0A8F5C] bg-[#ECF7F1] text-[#077349] dark:bg-[#173026] dark:text-[#72CA9B]'
+                : 'border-[#DCEAE2] text-[#4B6359] dark:border-[#1E332B] dark:text-[#98B3A7]'"
+            >
+              Connected only
+            </button>
+            <button
+              type="button"
+              @click="tableFilters.pk_status = tableFilters.pk_status === 'missing_pk' ? 'all' : 'missing_pk'; resetTablePageAndLoad()"
+              class="rounded-full px-3 py-1 text-[11px] font-semibold border transition"
+              :class="tableFilters.pk_status === 'missing_pk'
+                ? 'border-amber-500 bg-amber-50 text-amber-800 dark:bg-amber-950/40 dark:text-amber-300'
+                : 'border-[#DCEAE2] text-[#4B6359] dark:border-[#1E332B] dark:text-[#98B3A7]'"
+            >
+              Missing PK
+            </button>
+            <span class="ml-auto text-[11px] text-[#4B6359] dark:text-[#98B3A7]">
+              {{ tablesTotal.toLocaleString() }} table{{ tablesTotal === 1 ? '' : 's' }}
+            </span>
+          </div>
+          <div class="grid grid-cols-2 gap-2 sm:grid-cols-4">
+            <select v-model="tableFilters.data_source" @change="resetTablePageAndLoad" class="rounded-lg border border-[#DCEAE2] bg-[#F6FAF8] px-2.5 py-1.5 text-[11px] dark:border-[#1E332B] dark:bg-[#0B1411]">
+              <option value="">All Sources</option>
+              <option v-for="ds in facets.data_sources" :key="ds.name" :value="ds.name">{{ ds.name }} ({{ ds.count }})</option>
+            </select>
+            <select v-model="tableFilters.folder" @change="resetTablePageAndLoad" class="rounded-lg border border-[#DCEAE2] bg-[#F6FAF8] px-2.5 py-1.5 text-[11px] dark:border-[#1E332B] dark:bg-[#0B1411]">
+              <option value="">All Folders</option>
+              <option v-for="f in facets.folders" :key="f.raw || '__root__'" :value="f.raw || '__root__'">{{ f.name }} ({{ f.count }})</option>
+            </select>
+            <select v-model="tableFilters.sync_status" @change="resetTablePageAndLoad" class="rounded-lg border border-[#DCEAE2] bg-[#F6FAF8] px-2.5 py-1.5 text-[11px] dark:border-[#1E332B] dark:bg-[#0B1411]">
+              <option value="all">XML &amp; SQL</option>
+              <option value="both">Matched (XML + SQL)</option>
+              <option value="xml_only">XML Only</option>
+              <option value="sql_only">SQL Only</option>
+            </select>
+            <select v-model="tableFilters.sort" @change="resetTablePageAndLoad" class="rounded-lg border border-[#DCEAE2] bg-[#F6FAF8] px-2.5 py-1.5 text-[11px] dark:border-[#1E332B] dark:bg-[#0B1411]">
+              <option value="connections">Most Connected</option>
+              <option value="programs">Most Used</option>
+              <option value="name">Name (A-Z)</option>
+              <option value="columns">Most Columns</option>
+              <option value="indexes">Most Indexes</option>
+              <option value="rows">Most Rows (SQL)</option>
+            </select>
+          </div>
+        </div>
+
+        <div v-if="loadingTables" class="rounded-2xl border border-[#E2EDE7] bg-white p-10 text-center text-xs text-[#4B6359] dark:border-[#1E332B] dark:bg-[#121F1A]">
+          Loading tables...
+        </div>
+        <div v-else-if="!tables.length" class="rounded-2xl border border-[#E2EDE7] bg-white p-10 text-center text-xs text-[#4B6359] dark:border-[#1E332B] dark:bg-[#121F1A]">
+          No tables match the current filter.
+        </div>
+        <div v-else class="grid grid-cols-1 gap-3.5 md:grid-cols-2 xl:grid-cols-3">
+          <div
+            v-for="t in tables"
+            :key="`card-${t.id}`"
+            @click="selectTable(t.id, { openDrawer: true })"
+            class="cursor-pointer rounded-2xl border bg-white p-4 space-y-3 transition hover:border-[#0A8F5C] hover:shadow-md dark:bg-[#121F1A]"
+            :class="selectedTableId === t.id && drawerOpen
+              ? 'border-[#0A8F5C] ring-2 ring-[#0A8F5C]/20'
+              : 'border-[#E2EDE7] dark:border-[#1E332B]'"
+          >
+            <div class="flex items-start justify-between gap-2">
+              <div class="min-w-0">
+                <h3 class="truncate font-mono text-sm font-extrabold text-[#10221B] dark:text-[#EDF5F0]">{{ t.name }}</h3>
+                <p class="truncate text-[10px] text-[#4B6359] dark:text-[#98B3A7]">
+                  {{ t.data_source || 'N/A' }}<span v-if="t.folder_name"> &bull; {{ t.folder_name }}</span>
+                  <span v-if="t.sql_row_count !== null"> &bull; ~{{ t.sql_row_count.toLocaleString() }} rows</span>
+                </p>
+              </div>
+              <span
+                class="shrink-0 rounded px-1.5 py-0.5 text-[10px] font-semibold"
+                :class="t.in_xml && t.in_sql
+                  ? 'bg-[#ECF7F1] text-[#077349] dark:bg-[#122920] dark:text-[#72CA9B]'
+                  : (t.in_sql ? 'bg-blue-50 text-blue-700 dark:bg-blue-950/50 dark:text-blue-300' : 'bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300')"
+              >
+                {{ t.in_xml && t.in_sql ? 'XML+SQL' : (t.in_sql ? 'SQL' : 'XML') }}
+              </span>
+            </div>
+
+            <div class="flex flex-wrap items-center gap-1.5 text-[10px]">
+              <span
+                v-if="t.pk_columns?.length"
+                class="rounded-full border border-[#C8E9D7] bg-[#ECF7F1] px-2 py-0.5 font-mono font-semibold text-[#077349] dark:border-[#1E332B] dark:bg-[#173026] dark:text-[#72CA9B]"
+              >
+                PK: {{ t.pk_columns.slice(0, 2).join(', ') }}<span v-if="t.pk_columns.length > 2">...</span>
+              </span>
+              <span
+                v-else
+                class="rounded-full border border-amber-200 bg-amber-50 px-2 py-0.5 font-semibold text-amber-800 dark:border-amber-900 dark:bg-amber-950/40 dark:text-amber-300"
+              >
+                No PK
+              </span>
+            </div>
+
+            <div class="grid grid-cols-4 gap-1.5 text-center text-[10px]">
+              <div class="rounded-lg bg-[#F6FAF8] py-1.5 dark:bg-[#0D1714]">
+                <div class="font-bold text-[#10221B] dark:text-[#EDF5F0]">{{ t.column_count }}</div>
+                <div class="text-[#4B6359] dark:text-[#98B3A7]">Cols</div>
+              </div>
+              <div class="rounded-lg bg-[#F6FAF8] py-1.5 dark:bg-[#0D1714]">
+                <div class="font-bold text-[#077349] dark:text-[#72CA9B]">{{ t.outgoing_link_count + t.incoming_link_count }}</div>
+                <div class="text-[#4B6359] dark:text-[#98B3A7]">Links</div>
+              </div>
+              <div class="rounded-lg bg-[#F6FAF8] py-1.5 dark:bg-[#0D1714]">
+                <div class="font-bold text-[#10221B] dark:text-[#EDF5F0]">{{ t.index_count }}</div>
+                <div class="text-[#4B6359] dark:text-[#98B3A7]">Idx</div>
+              </div>
+              <div class="rounded-lg bg-[#F6FAF8] py-1.5 dark:bg-[#0D1714]">
+                <div class="font-bold text-[#10221B] dark:text-[#EDF5F0]">{{ t.program_usage_count }}</div>
+                <div class="text-[#4B6359] dark:text-[#98B3A7]">Progs</div>
+              </div>
+            </div>
+
+            <div v-if="t.connected_tables?.length" class="space-y-1 pt-0.5">
+              <div class="text-[10px] font-semibold uppercase tracking-wide text-[#4B6359] dark:text-[#98B3A7]">Connected To</div>
+              <div class="flex flex-wrap gap-1">
+                <button
+                  v-for="peer in t.connected_tables"
+                  :key="`${t.id}-${peer.table_id}-${peer.direction}`"
+                  type="button"
+                  @click.stop="selectTable(peer.table_id, { openDrawer: true })"
+                  class="rounded-full px-2 py-0.5 font-mono text-[10px] border transition"
+                  :class="peer.direction === 'in'
+                    ? 'border-blue-200 bg-blue-50 text-blue-700 hover:bg-blue-100 dark:border-blue-900/60 dark:bg-blue-950/40 dark:text-blue-300'
+                    : 'border-[#C8E9D7] bg-[#ECF7F1] text-[#077349] hover:bg-[#D4EFE0] dark:border-[#1E332B] dark:bg-[#173026] dark:text-[#72CA9B]'"
+                >
+                  {{ peer.direction === 'in' ? '←' : (peer.direction === 'self' ? '↻' : '→') }} {{ peer.table_name }}
+                </button>
+              </div>
+            </div>
+            <div v-else class="text-[10px] text-[#94A3B8]">No inferred column links yet. Click to inspect schema.</div>
+          </div>
+        </div>
+
+        <div class="flex items-center justify-between rounded-2xl border border-[#E2EDE7] bg-white px-4 py-2.5 text-xs dark:border-[#1E332B] dark:bg-[#121F1A]">
+          <button
+            type="button"
+            :disabled="tablePage <= 1"
+            @click="tablePage -= 1; loadTables()"
+            class="myflo-btn-secondary !py-1 !px-3 !text-xs disabled:opacity-40"
+          >
+            Prev
+          </button>
+          <span class="text-[#4B6359] dark:text-[#98B3A7]">
+            Page {{ tablePage }} / {{ Math.max(1, Math.ceil(tablesTotal / 40)) }} ({{ tablesTotal.toLocaleString() }} tables)
+          </span>
+          <button
+            type="button"
+            :disabled="tablePage * 40 >= tablesTotal"
+            @click="tablePage += 1; loadTables()"
+            class="myflo-btn-secondary !py-1 !px-3 !text-xs disabled:opacity-40"
+          >
+            Next
+          </button>
+        </div>
+      </div>
+
+      <!-- TAB 1B: Full Map View -->
+      <div v-if="mainTab === 'tables' && tableViewMode === 'map'" class="space-y-4">
+        <div class="flex flex-wrap items-center gap-3 rounded-2xl border border-[#E2EDE7] bg-white p-4 text-xs dark:border-[#1E332B] dark:bg-[#121F1A]">
+          <input
+            v-model="tableFilters.q"
+            @input="debouncedLoadTables"
+            type="text"
+            placeholder="Filter tables in dropdown..."
+            class="w-full sm:w-56 rounded-lg border border-[#DCEAE2] bg-[#F6FAF8] px-3 py-2 focus:border-[#0A8F5C] focus:outline-none dark:border-[#1E332B] dark:bg-[#0B1411]"
+          />
+          <select
+            :value="selectedTableId || ''"
+            @change="selectTable(Number($event.target.value))"
+            class="min-w-[220px] rounded-lg border border-[#DCEAE2] bg-[#F6FAF8] px-3 py-2 font-mono font-semibold dark:border-[#1E332B] dark:bg-[#0B1411]"
+          >
+            <option v-for="t in tables" :key="`opt-${t.id}`" :value="t.id">
+              {{ t.name }} ({{ t.outgoing_link_count + t.incoming_link_count }} links)
+            </option>
+          </select>
+          <div v-if="tableDetail" class="flex flex-wrap items-center gap-2 ml-auto text-[11px]">
+            <span v-if="tableDetail.table.pk_columns?.length" class="rounded-full bg-[#ECF7F1] px-2.5 py-0.5 font-semibold text-[#077349] border border-[#C8E9D7] dark:bg-[#173026] dark:border-[#1E332B] dark:text-[#72CA9B]">
+              PK: {{ tableDetail.table.pk_columns.join(', ') }}
+            </span>
+            <span v-if="tableDetail.table.sql_row_count !== null" class="text-[#4B6359] dark:text-[#98B3A7]">
+              ~{{ tableDetail.table.sql_row_count.toLocaleString() }} rows
+            </span>
+            <button
+              type="button"
+              @click="tableViewMode = 'split'; detailTab = 'columns'"
+              class="myflo-btn-secondary !py-1 !px-2.5 !text-[11px]"
+            >
+              Inspect Table Details
+            </button>
+          </div>
+        </div>
+
+        <div class="rounded-2xl border border-[#E2EDE7] bg-white p-4 dark:border-[#1E332B] dark:bg-[#121F1A]">
+          <SchemaGraphCanvas
+            :graph="tableGraph"
+            :loading="loadingGraph"
+            :min-confidence="graphMinConfidence"
+            :expanded="true"
+            @update:min-confidence="graphMinConfidence = $event; loadTableGraph(selectedTableId)"
+            @select-table="selectTable"
+            @inspect-link="openLinkUsagesModal"
+          />
+        </div>
+
+        <div v-if="tableDetail" class="grid grid-cols-1 gap-4 lg:grid-cols-2">
+          <div class="rounded-2xl border border-[#E2EDE7] bg-white p-4 space-y-2.5 dark:border-[#1E332B] dark:bg-[#121F1A]">
+            <h3 class="text-xs font-bold uppercase tracking-wide text-[#077349] dark:text-[#72CA9B]">
+              Outgoing Connections ({{ tableDetail.outgoing_links.length }})
+            </h3>
+            <div v-if="!tableDetail.outgoing_links.length" class="text-xs text-[#4B6359]">No outgoing links.</div>
+            <div v-else class="grid grid-cols-1 gap-2 sm:grid-cols-2 max-h-[360px] overflow-y-auto">
+              <div
+                v-for="l in tableDetail.outgoing_links"
+                :key="`mo-${l.id}`"
+                class="rounded-xl border border-[#E2EDE7] bg-[#F8FCFA] p-2.5 text-xs space-y-1 dark:border-[#1E332B] dark:bg-[#0D1714]"
+              >
+                <div class="flex items-center justify-between gap-1">
+                  <button type="button" @click="selectTable(l.to_table_id)" class="truncate font-mono font-bold text-[#0A8F5C] hover:underline">
+                    &rarr; {{ l.to_table }}
+                  </button>
+                  <span :class="confBadgeClass(l.confidence)">{{ l.confidence }}</span>
+                </div>
+                <div class="font-mono text-[10px] text-[#4B6359] dark:text-[#98B3A7] truncate">
+                  {{ l.from_column }} &rarr; {{ l.to_column }}
+                </div>
+                <button type="button" @click="openLinkUsagesModal(l)" class="text-[10px] font-semibold text-[#0A8F5C] hover:underline">
+                  {{ l.program_count }} prog{{ l.program_count === 1 ? '' : 's' }} ({{ l.via_kinds.join(', ') || 'FK' }})
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <div class="rounded-2xl border border-[#E2EDE7] bg-white p-4 space-y-2.5 dark:border-[#1E332B] dark:bg-[#121F1A]">
+            <h3 class="text-xs font-bold uppercase tracking-wide text-blue-700 dark:text-blue-300">
+              Incoming Connections ({{ tableDetail.incoming_links.length }})
+            </h3>
+            <div v-if="!tableDetail.incoming_links.length" class="text-xs text-[#4B6359]">No incoming links.</div>
+            <div v-else class="grid grid-cols-1 gap-2 sm:grid-cols-2 max-h-[360px] overflow-y-auto">
+              <div
+                v-for="l in tableDetail.incoming_links"
+                :key="`mi-${l.id}`"
+                class="rounded-xl border border-[#E2EDE7] bg-[#F8FCFA] p-2.5 text-xs space-y-1 dark:border-[#1E332B] dark:bg-[#0D1714]"
+              >
+                <div class="flex items-center justify-between gap-1">
+                  <button type="button" @click="selectTable(l.from_table_id)" class="truncate font-mono font-bold text-blue-700 dark:text-blue-300 hover:underline">
+                    &larr; {{ l.from_table }}
+                  </button>
+                  <span :class="confBadgeClass(l.confidence)">{{ l.confidence }}</span>
+                </div>
+                <div class="font-mono text-[10px] text-[#4B6359] dark:text-[#98B3A7] truncate">
+                  {{ l.from_column }} &rarr; {{ l.to_column }}
+                </div>
+                <button type="button" @click="openLinkUsagesModal(l)" class="text-[10px] font-semibold text-[#0A8F5C] hover:underline">
+                  {{ l.program_count }} prog{{ l.program_count === 1 ? '' : 's' }} ({{ l.via_kinds.join(', ') || 'FK' }})
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- TAB 1C: Tables & Connections (Split List + Shared Slide-Over Drawer for Grid Mode) -->
+      <div v-show="mainTab === 'tables' && (tableViewMode === 'split' || (tableViewMode === 'grid' && drawerOpen))" class="grid grid-cols-1 gap-4 lg:grid-cols-12">
         <!-- Left Pane: Table List -->
-        <div class="lg:col-span-4 space-y-3">
+        <div v-show="tableViewMode === 'split'" class="lg:col-span-4 space-y-3">
           <div class="rounded-2xl border border-[#E2EDE7] bg-white p-3.5 space-y-2.5 text-xs dark:border-[#1E332B] dark:bg-[#121F1A]">
             <input
               v-model="tableFilters.q"
@@ -258,15 +599,25 @@
           </div>
         </div>
 
-        <!-- Right Pane: Table Inspector -->
-        <div class="lg:col-span-8">
+        <!-- Right Pane: Table Inspector (inline in Split List, slide-over drawer in Card Grid) -->
+        <div
+          :class="tableViewMode === 'grid'
+            ? 'fixed inset-0 z-40 flex justify-end bg-black/45 p-0 sm:p-4'
+            : 'lg:col-span-8'"
+          @click.self="tableViewMode === 'grid' && (drawerOpen = false)"
+        >
+          <div
+            :class="tableViewMode === 'grid'
+              ? 'w-full max-w-4xl h-full overflow-y-auto rounded-none sm:rounded-2xl shadow-2xl bg-white dark:bg-[#121F1A] border border-[#E2EDE7] dark:border-[#1E332B]'
+              : ''"
+          >
           <div v-if="loadingDetail" class="rounded-2xl border border-[#E2EDE7] bg-white p-10 text-center text-xs text-[#4B6359] dark:border-[#1E332B] dark:bg-[#121F1A]">
             Loading table schema and links...
           </div>
           <div v-else-if="!tableDetail" class="rounded-2xl border border-[#E2EDE7] bg-white p-10 text-center text-xs text-[#4B6359] dark:border-[#1E332B] dark:bg-[#121F1A]">
             Select a table on the left to inspect its connection map, columns, indexes, keys, and program usages.
           </div>
-          <div v-else class="rounded-2xl border border-[#E2EDE7] bg-white overflow-hidden dark:border-[#1E332B] dark:bg-[#121F1A]">
+          <div v-else class="rounded-2xl border border-[#E2EDE7] bg-white overflow-hidden dark:border-[#1E332B] dark:bg-[#121F1A]" :class="tableViewMode === 'grid' ? '!border-0' : ''">
             <!-- Table Header -->
             <div class="border-b border-[#E2EDE7] p-4 space-y-2 dark:border-[#1E332B]">
               <div class="flex flex-wrap items-start justify-between gap-2">
@@ -290,6 +641,15 @@
                   <span v-else class="rounded-full bg-amber-50 px-2.5 py-0.5 font-semibold text-amber-800 border border-amber-200 dark:bg-amber-950/40 dark:border-amber-900 dark:text-amber-300">
                     No Primary Key
                   </span>
+                  <button
+                    v-if="tableViewMode === 'grid'"
+                    type="button"
+                    @click="drawerOpen = false"
+                    class="rounded-lg p-1.5 text-[#4B6359] hover:bg-[#ECF7F1] dark:text-[#98B3A7]"
+                    title="Close drawer"
+                  >
+                    <X class="h-4 w-4" />
+                  </button>
                 </div>
               </div>
 
@@ -632,6 +992,7 @@
                 </div>
               </div>
             </div>
+          </div>
           </div>
         </div>
       </div>
@@ -976,10 +1337,14 @@
 // Gene - Dec 19, 2026: State and API wiring for the Studio Database Map view
 import { computed, onMounted, reactive, ref } from 'vue'
 import {
+  ArrowLeft,
   Database,
   Download,
   FileCode2,
+  LayoutGrid,
   Link2,
+  List,
+  Network,
   RefreshCw,
   ScanSearch,
   Table2,
@@ -1003,6 +1368,10 @@ const capabilities = reactive({ local_scan_enabled: false, rust_scanner_availabl
 
 const mainTab = ref('tables')
 const detailTab = ref('map')
+// Gene - Dec 19, 2026: Table view mode (split list, card grid, full map), slide-over drawer, and navigation trail
+const tableViewMode = ref('split')
+const drawerOpen = ref(false)
+const navHistory = ref([])
 
 // Tables master-detail
 const tableFilters = reactive({
@@ -1212,11 +1581,47 @@ async function loadTables() {
   }
 }
 
-async function selectTable(id) {
+function pushNavHistory(id, name) {
+  if (!id || !name) return
+  const existingIdx = navHistory.value.findIndex((item) => item.id === id)
+  if (existingIdx !== -1) {
+    navHistory.value = navHistory.value.slice(0, existingIdx + 1)
+    return
+  }
+  const next = [...navHistory.value, { id, name }]
+  navHistory.value = next.length > 8 ? next.slice(next.length - 8) : next
+}
+
+function setTableViewMode(mode) {
+  tableViewMode.value = mode
+  if (mode !== 'grid') {
+    drawerOpen.value = false
+  }
+  if (mode === 'map' && selectedTableId.value) {
+    loadTableGraph(selectedTableId.value)
+  }
+}
+
+function goBackTable() {
+  if (navHistory.value.length <= 1) return
+  navHistory.value = navHistory.value.slice(0, -1)
+  const prev = navHistory.value[navHistory.value.length - 1]
+  selectTable(prev.id, { fromTrail: true, openDrawer: tableViewMode.value === 'grid' })
+}
+
+async function selectTable(id, opts = {}) {
+  if (!id) return
   selectedTableId.value = id
   colSearch.value = ''
   connSearch.value = ''
+  if (opts.openDrawer && tableViewMode.value === 'grid') {
+    drawerOpen.value = true
+  }
   await Promise.all([loadTableDetail(id), loadTableGraph(id)])
+  const resolvedName = tableDetail.value?.table?.name
+  if (!opts.fromTrail && resolvedName) {
+    pushNavHistory(id, resolvedName)
+  }
 }
 
 async function loadTableDetail(id) {
@@ -1237,7 +1642,8 @@ async function loadTableDetail(id) {
 async function loadTableGraph(id) {
   loadingGraph.value = true
   try {
-    tableGraph.value = await apiRequest(`/api/v1/schema-map/tables/${id}/graph?min_confidence=${graphMinConfidence.value}&max_neighbors=14`)
+    const maxN = tableViewMode.value === 'map' ? 24 : 14
+    tableGraph.value = await apiRequest(`/api/v1/schema-map/tables/${id}/graph?min_confidence=${graphMinConfidence.value}&max_neighbors=${maxN}`)
   } catch {
     tableGraph.value = null
   } finally {

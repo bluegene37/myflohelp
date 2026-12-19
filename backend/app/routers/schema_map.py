@@ -190,6 +190,100 @@ def get_schema_summary(
     }
 
 
+def _fetch_top_peers_for_tables(
+    conn,
+    scan_id: int,
+    table_ids: list[int],
+    limit_per_table: int = 4,
+) -> dict[int, list[dict[str, Any]]]:
+    """Return top connected peer tables per table ID for Card Grid preview chips."""
+    # Gene - Dec 19, 2026: Preload top connected tables so cards show clickable previews
+    if not table_ids:
+        return {}
+    id_set = set(table_ids)
+    agg: dict[tuple[int, int, str], dict[str, Any]] = {}
+    for start in range(0, len(table_ids), 200):
+        chunk = table_ids[start : start + 200]
+        ph = ",".join("?" for _ in chunk)
+        rows = conn.execute(
+            f"""
+            SELECT l.from_table_id, ft.name AS from_name,
+                   l.to_table_id, tt.name AS to_name,
+                   l.link_origin, l.confidence, l.program_count
+            FROM schema_links l
+            JOIN schema_tables ft ON ft.id = l.from_table_id
+            JOIN schema_tables tt ON tt.id = l.to_table_id
+            WHERE l.scan_id = ?
+              AND (l.from_table_id IN ({ph}) OR l.to_table_id IN ({ph}))
+            """,
+            [scan_id, *chunk, *chunk],
+        ).fetchall()
+        for r in rows:
+            fid, tid = int(r["from_table_id"]), int(r["to_table_id"])
+            conf = r["confidence"] or "low"
+            is_fk = r["link_origin"] in ("sql_fk", "both")
+            rank = (4 if is_fk else _CONF_RANK.get(conf, 1))
+            progs = int(r["program_count"] or 0)
+            if fid == tid:
+                if fid in id_set:
+                    _bump_peer(agg, fid, fid, r["from_name"], "self", rank, conf, progs)
+                continue
+            if fid in id_set:
+                _bump_peer(agg, fid, tid, r["to_name"], "out", rank, conf, progs)
+            if tid in id_set:
+                _bump_peer(agg, tid, fid, r["from_name"], "in", rank, conf, progs)
+
+    grouped: dict[int, list[dict[str, Any]]] = {}
+    for (owner_id, _peer_id, _direction), info in agg.items():
+        grouped.setdefault(owner_id, []).append(info)
+
+    result: dict[int, list[dict[str, Any]]] = {}
+    for owner_id, items in grouped.items():
+        items.sort(key=lambda x: (-x["_rank"], -x["_progs"], -x["link_count"], x["table_name"].lower()))
+        result[owner_id] = [
+            {
+                "table_id": it["table_id"],
+                "table_name": it["table_name"],
+                "direction": it["direction"],
+                "link_count": it["link_count"],
+                "confidence": it["confidence"],
+            }
+            for it in items[:limit_per_table]
+        ]
+    return result
+
+
+def _bump_peer(
+    agg: dict[tuple[int, int, str], dict[str, Any]],
+    owner_id: int,
+    peer_id: int,
+    peer_name: str,
+    direction: str,
+    rank: int,
+    conf: str,
+    progs: int,
+) -> None:
+    key = (owner_id, peer_id, direction)
+    entry = agg.get(key)
+    if entry is None:
+        agg[key] = {
+            "table_id": peer_id,
+            "table_name": peer_name,
+            "direction": direction,
+            "link_count": 1,
+            "confidence": conf,
+            "_rank": rank,
+            "_progs": progs,
+        }
+    else:
+        entry["link_count"] += 1
+        if rank > entry["_rank"]:
+            entry["_rank"] = rank
+            entry["confidence"] = conf
+        if progs > entry["_progs"]:
+            entry["_progs"] = progs
+
+
 @router.get("/tables")
 def list_schema_tables(
     q: str = Query(default="", max_length=150),
@@ -273,8 +367,15 @@ def list_schema_tables(
         """,
         [*params, page_size, offset],
     ).fetchall()
+    # Gene - Dec 19, 2026: Attach top connected peer tables for clickable Card Grid previews
+    peers_map = _fetch_top_peers_for_tables(conn, scan_id, [int(r["id"]) for r in rows])
+    items = []
+    for r in rows:
+        item = _serialize_table_row(r)
+        item["connected_tables"] = peers_map.get(int(r["id"]), [])
+        items.append(item)
     return {
-        "items": [_serialize_table_row(r) for r in rows],
+        "items": items,
         "total": total,
         "page": page,
         "page_size": page_size,
@@ -496,7 +597,7 @@ def get_schema_table_detail(
 def get_table_graph(
     table_id: int,
     min_confidence: str = Query(default="medium", pattern="^(high|medium|low)$"),
-    max_neighbors: int = Query(default=14, ge=4, le=40),
+    max_neighbors: int = Query(default=14, ge=4, le=60),
     user=Depends(require_menu("schema_map")),
     conn=Depends(get_db),
 ):

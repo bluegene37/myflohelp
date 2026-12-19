@@ -354,6 +354,11 @@ def test_schema_map_import_sql_merge_and_query_endpoints(isolated_env):
     assert tbls["total"] == 1
     djobs_id = tbls["items"][0]["id"]
     assert tbls["items"][0]["in_sql"] is True
+    # Gene - Dec 19, 2026: Verify connected_tables preview pills are attached on /tables
+    peers = tbls["items"][0]["connected_tables"]
+    assert len(peers) == 1
+    assert peers[0]["table_name"] == "mCustomers"
+    assert peers[0]["direction"] == "out"
 
     detail = client.get(f"/api/v1/schema-map/tables/{djobs_id}").json()
     idx_sources = {i["name"]: i["source"] for i in detail["indexes"]}

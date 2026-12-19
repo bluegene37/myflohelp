@@ -51,7 +51,10 @@
     </div>
 
     <!-- SVG Canvas -->
-    <div class="relative overflow-auto rounded-xl border border-[#DCEAE2] bg-[#F8FCFA] dark:border-[#1E332B] dark:bg-[#0D1714]" style="min-height: 360px; max-height: 540px;">
+    <div
+      class="relative overflow-auto rounded-xl border border-[#DCEAE2] bg-[#F8FCFA] dark:border-[#1E332B] dark:bg-[#0D1714]"
+      :style="expanded ? 'min-height: 460px; max-height: 680px;' : 'min-height: 360px; max-height: 540px;'"
+    >
       <div v-if="loading" class="flex h-80 items-center justify-center text-xs text-[#4B6359] dark:text-[#98B3A7]">
         Building connection map...
       </div>
@@ -219,6 +222,30 @@
     <div v-if="graph && graph.total_matching_edges > (graph.edges || []).length" class="text-[11px] text-[#4B6359] dark:text-[#98B3A7]">
       Showing top {{ graph.nodes.length - 1 }} connected tables ({{ graph.edges.length }} of {{ graph.total_matching_edges }} matching edges). See the Connections tab for the complete list.
     </div>
+
+    <!-- Gene - Dec 19, 2026: Clickable connected-tables strip for one-click jumping on dense graphs -->
+    <div v-if="neighborNodes.incoming.length || neighborNodes.outgoing.length" class="flex flex-wrap items-center gap-1.5 pt-1 text-[11px]">
+      <span v-if="neighborNodes.incoming.length" class="font-semibold text-blue-700 dark:text-blue-300 mr-0.5">Incoming:</span>
+      <button
+        v-for="n in neighborNodes.incoming"
+        :key="`chip-in-${n.id}`"
+        type="button"
+        @click="$emit('select-table', n.id)"
+        class="rounded-full border border-blue-200 bg-blue-50 px-2.5 py-0.5 font-mono text-[10px] font-semibold text-blue-700 transition hover:bg-blue-100 dark:border-blue-900/60 dark:bg-blue-950/40 dark:text-blue-300"
+      >
+        &larr; {{ n.name }}
+      </button>
+      <span v-if="neighborNodes.outgoing.length" class="font-semibold text-[#077349] dark:text-[#72CA9B] ml-2 mr-0.5">Outgoing:</span>
+      <button
+        v-for="n in neighborNodes.outgoing"
+        :key="`chip-out-${n.id}`"
+        type="button"
+        @click="$emit('select-table', n.id)"
+        class="rounded-full border border-[#C8E9D7] bg-[#ECF7F1] px-2.5 py-0.5 font-mono text-[10px] font-semibold text-[#077349] transition hover:bg-[#D4EFE0] dark:border-[#1E332B] dark:bg-[#173026] dark:text-[#72CA9B]"
+      >
+        &rarr; {{ n.name }}
+      </button>
+    </div>
   </div>
 </template>
 
@@ -229,7 +256,9 @@ import { computed, ref, watch } from 'vue'
 const props = defineProps({
   graph: { type: Object, default: null },
   loading: { type: Boolean, default: false },
-  minConfidence: { type: String, default: 'medium' }
+  minConfidence: { type: String, default: 'medium' },
+  // Gene - Dec 19, 2026: Larger layout dimensions for Full Map view mode
+  expanded: { type: Boolean, default: false }
 })
 
 defineEmits(['update:minConfidence', 'select-table', 'inspect-link'])
@@ -256,6 +285,16 @@ const activeEdgeId = computed(() => hoveredEdgeId.value ?? selectedEdgeId.value)
 const selectedEdge = computed(() =>
   (props.graph?.edges || []).find((e) => e.id === selectedEdgeId.value) || null
 )
+
+const neighborNodes = computed(() => {
+  const g = props.graph
+  if (!g?.nodes?.length) return { incoming: [], outgoing: [] }
+  const others = g.nodes.filter((n) => n.id !== g.center_table_id)
+  return {
+    incoming: others.filter((n) => n.role === 'incoming'),
+    outgoing: others.filter((n) => n.role === 'outgoing' || n.role === 'both')
+  }
+})
 
 function truncate(s, n) {
   const str = String(s || '')
@@ -295,7 +334,7 @@ const layout = computed(() => {
   if (!g || !g.nodes?.length) {
     return { width: 920, height: 380, nodes: [], edges: [] }
   }
-  const nodeW = 200
+  const nodeW = props.expanded ? 220 : 200
   const nodeH = 54
   const gapY = 22
   const centerNode = g.nodes.find((n) => n.role === 'center') || g.nodes[0]
@@ -303,8 +342,8 @@ const layout = computed(() => {
   const outgoing = g.nodes.filter((n) => n.id !== centerNode.id && (n.role === 'outgoing' || n.role === 'both'))
 
   const maxSide = Math.max(incoming.length, outgoing.length, 1)
-  const height = Math.max(380, maxSide * (nodeH + gapY) + 110)
-  const width = 940
+  const height = Math.max(props.expanded ? 460 : 380, maxSide * (nodeH + gapY) + 110)
+  const width = props.expanded ? 1140 : 940
 
   const posMap = {}
   const placed = []
