@@ -423,6 +423,8 @@ CREATE TABLE IF NOT EXISTS schema_scans (
     programs_skipped_unused INTEGER NOT NULL DEFAULT 0,
     subtasks_skipped_unused INTEGER NOT NULL DEFAULT 0,
     program_calls_count INTEGER NOT NULL DEFAULT 0,
+    -- Gene - Dec, 19, 2026: count tasks carrying SQL or non-logic data sources
+    sql_tasks_count INTEGER NOT NULL DEFAULT 0,
     duration_ms INTEGER NOT NULL DEFAULT 0,
     warnings_json TEXT NOT NULL DEFAULT '[]',
     scanned_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
@@ -581,7 +583,9 @@ CREATE TABLE IF NOT EXISTS schema_programs (
     table_count INTEGER NOT NULL DEFAULT 0,
     link_count INTEGER NOT NULL DEFAULT 0,
     outgoing_call_count INTEGER NOT NULL DEFAULT 0,
-    incoming_call_count INTEGER NOT NULL DEFAULT 0
+    incoming_call_count INTEGER NOT NULL DEFAULT 0,
+    -- Gene - Dec, 19, 2026: cached SQL task count per program
+    sql_task_count INTEGER NOT NULL DEFAULT 0
 );
 
 CREATE INDEX IF NOT EXISTS idx_schema_programs_scan ON schema_programs(scan_id, program_id);
@@ -602,11 +606,38 @@ CREATE TABLE IF NOT EXISTS schema_program_calls (
     task_path TEXT NOT NULL DEFAULT '',
     call_kind TEXT NOT NULL DEFAULT 'call_prog',
     arg_count INTEGER NOT NULL DEFAULT 0,
+    -- Gene - Dec, 19, 2026: JSON array of caller arg-to-param bindings
+    arg_bindings_json TEXT NOT NULL DEFAULT '[]',
     is_unused INTEGER NOT NULL DEFAULT 0
 );
 
 CREATE INDEX IF NOT EXISTS idx_schema_prog_calls_from ON schema_program_calls(scan_id, from_program_id);
 CREATE INDEX IF NOT EXISTS idx_schema_prog_calls_to ON schema_program_calls(scan_id, to_program_id);
+
+-- Gene - Dec, 19, 2026: per-program and per-subtask T-SQL conversion rows
+CREATE TABLE IF NOT EXISTS schema_program_tasks (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    scan_id INTEGER NOT NULL REFERENCES schema_scans(id) ON DELETE CASCADE,
+    program_id INTEGER NOT NULL,
+    task_isn INTEGER NOT NULL DEFAULT 0,
+    level INTEGER NOT NULL DEFAULT 0,
+    sort_order INTEGER NOT NULL DEFAULT 0,
+    hierarchy_path TEXT NOT NULL DEFAULT '',
+    task_path TEXT NOT NULL DEFAULT '',
+    description TEXT NOT NULL DEFAULT '',
+    main_table TEXT NOT NULL DEFAULT '',
+    data_source TEXT NOT NULL DEFAULT '',
+    initial_mode TEXT NOT NULL DEFAULT '',
+    task_kind TEXT NOT NULL DEFAULT 'logic_only',
+    has_data_source INTEGER NOT NULL DEFAULT 0,
+    is_direct_sql INTEGER NOT NULL DEFAULT 0,
+    is_unused INTEGER NOT NULL DEFAULT 0,
+    sql_text TEXT NOT NULL DEFAULT '',
+    params_json TEXT NOT NULL DEFAULT '[]',
+    direct_sql_args_json TEXT NOT NULL DEFAULT '[]'
+);
+
+CREATE INDEX IF NOT EXISTS idx_schema_prog_tasks_prog ON schema_program_tasks(scan_id, program_id, sort_order);
 
 CREATE TABLE IF NOT EXISTS schema_scan_folders (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -679,6 +710,14 @@ def init_schema(conn: sqlite3.Connection) -> None:
         conn.execute("ALTER TABLE schema_programs ADD COLUMN outgoing_call_count INTEGER NOT NULL DEFAULT 0")
     if "incoming_call_count" not in prog_cols:
         conn.execute("ALTER TABLE schema_programs ADD COLUMN incoming_call_count INTEGER NOT NULL DEFAULT 0")
+    # Gene - Dec, 19, 2026: add SQL conversion columns on existing DBs
+    if "sql_tasks_count" not in scan_cols:
+        conn.execute("ALTER TABLE schema_scans ADD COLUMN sql_tasks_count INTEGER NOT NULL DEFAULT 0")
+    if "sql_task_count" not in prog_cols:
+        conn.execute("ALTER TABLE schema_programs ADD COLUMN sql_task_count INTEGER NOT NULL DEFAULT 0")
+    call_cols = {r["name"] for r in conn.execute("PRAGMA table_info(schema_program_calls)").fetchall()}
+    if "arg_bindings_json" not in call_cols:
+        conn.execute("ALTER TABLE schema_program_calls ADD COLUMN arg_bindings_json TEXT NOT NULL DEFAULT '[]'")
     if added_table_count:
         conn.execute(
             """

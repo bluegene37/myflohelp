@@ -577,3 +577,346 @@ def test_schema_map_saved_folders_browse_and_allowlist(isolated_env, monkeypatch
     assert len(remaining) == 1
     assert remaining[0]["id"] == f2["id"]
     assert remaining[0]["is_default"] is True
+
+
+# Gene - Dec, 19, 2026: verify program SQL endpoints, caller bindings, export round-trip, and old snapshot compat
+def test_schema_map_program_sql_and_caller_bindings(isolated_env):
+    client, _ = isolated_env
+    _login_super_admin(client)
+
+    snap = _sample_snapshot()
+    snap["program_calls"][0]["arg_bindings"] = [
+        {
+            "arg_index": 1,
+            "param_name": "p_JobID",
+            "param_type": "DECIMAL(10,0)",
+            "caller_expr": "[dJobs].[jobID]",
+            "source_table": "dJobs",
+            "source_column": "jobID",
+        }
+    ]
+    snap["program_tasks"] = [
+        {
+            "program_id": 3380,
+            "task_isn": 1,
+            "level": 0,
+            "sort_order": 0,
+            "hierarchy_path": "",
+            "task_path": "InvoiceReports",
+            "description": "InvoiceReports",
+            "main_table": "dJobs",
+            "data_source": "MyFlo",
+            "initial_mode": "E",
+            "task_kind": "select",
+            "has_data_source": True,
+            "is_direct_sql": False,
+            "is_unused": False,
+            "sql_text": "SELECT [dJobs].[jobID] FROM [dJobs] WHERE [dJobs].[jobID] = @p_JobID;",
+            "params": [
+                {
+                    "name": "p_JobID",
+                    "sql_type": "DECIMAL(10,0)",
+                    "is_parameter": True,
+                    "source_note": "",
+                    "ordinal": 1,
+                }
+            ],
+            "direct_sql_args": [],
+        },
+        {
+            "program_id": 3380,
+            "task_isn": 2,
+            "level": 1,
+            "sort_order": 1,
+            "hierarchy_path": "1",
+            "task_path": "InvoiceReports > Print Header",
+            "description": "Print Header",
+            "main_table": "mCustomers",
+            "data_source": "MyFlo",
+            "initial_mode": "E",
+            "task_kind": "direct_sql",
+            "has_data_source": True,
+            "is_direct_sql": True,
+            "is_unused": False,
+            "sql_text": "SELECT cusName FROM mCustomers WHERE cusID = :1",
+            "params": [
+                {
+                    "name": "parent_custID",
+                    "sql_type": "DECIMAL(8,0)",
+                    "is_parameter": False,
+                    "source_note": "from enclosing task",
+                    "ordinal": 0,
+                }
+            ],
+            "direct_sql_args": [{"index": 1, "expression": "@parent_custID"}],
+        },
+    ]
+
+    raw = json.dumps(snap).encode("utf-8")
+    imp = client.post(
+        "/api/v1/schema-map/import-json",
+        files={"file": ("sql_snap.json", io.BytesIO(raw), "application/json")},
+    )
+    assert imp.status_code == 200, imp.text
+
+    # Filter programs by has_sql=yes
+    has_sql_yes = client.get("/api/v1/schema-map/programs", params={"has_sql": "yes"}).json()
+    assert has_sql_yes["total"] == 1
+    assert has_sql_yes["items"][0]["program_id"] == 3380
+    assert has_sql_yes["items"][0]["sql_task_count"] == 2
+
+    has_sql_no = client.get("/api/v1/schema-map/programs", params={"has_sql": "no"}).json()
+    assert has_sql_no["total"] == 1
+    assert has_sql_no["items"][0]["program_id"] == 100
+
+    # Detail includes sql_summary and caller/callee arg_bindings
+    detail = client.get("/api/v1/schema-map/programs/3380").json()
+    assert detail["program"]["sql_task_count"] == 2
+    assert detail["sql_summary"] == {"total_tasks": 2, "sql_tasks": 2, "direct_sql_tasks": 1}
+    assert detail["incoming_calls"][0]["arg_bindings"][0]["param_name"] == "p_JobID"
+
+    # Dedicated SQL endpoint returns tasks, callers, and callees
+    sql_resp = client.get("/api/v1/schema-map/programs/3380/sql")
+    assert sql_resp.status_code == 200, sql_resp.text
+    sql_data = sql_resp.json()
+    assert len(sql_data["tasks"]) == 2
+    assert sql_data["tasks"][0]["task_kind"] == "select"
+    assert sql_data["tasks"][1]["is_direct_sql"] is True
+    assert sql_data["tasks"][1]["direct_sql_args"][0]["expression"] == "@parent_custID"
+    assert len(sql_data["callers"]) == 1
+    assert sql_data["callers"][0]["program_id"] == 100
+    assert sql_data["callers"][0]["arg_bindings"][0]["caller_expr"] == "[dJobs].[jobID]"
+
+    caller_sql = client.get("/api/v1/schema-map/programs/100/sql").json()
+    assert len(caller_sql["callees"]) == 1
+    assert caller_sql["callees"][0]["program_id"] == 3380
+    assert caller_sql["callees"][0]["sql_task_count"] == 2
+    assert caller_sql["callees"][0]["arg_bindings"][0]["param_name"] == "p_JobID"
+
+    # Export JSON round-trip preserves program_tasks and arg_bindings
+    exported = client.get("/api/v1/schema-map/export-json")
+    assert exported.status_code == 200
+    exp_json = exported.json()
+    assert exp_json["stats"]["sql_tasks_total"] == 2
+    assert len(exp_json["program_tasks"]) == 2
+    assert exp_json["program_calls"][0]["arg_bindings"][0]["param_name"] == "p_JobID"
+
+    # Older snapshots without program_tasks or arg_bindings still import ok
+    old_snap = _sample_snapshot()
+    old_imp = client.post(
+        "/api/v1/schema-map/import-json",
+        files={"file": ("old_snap.json", io.BytesIO(json.dumps(old_snap).encode("utf-8")), "application/json")},
+    )
+    assert old_imp.status_code == 200, old_imp.text
+    old_sql = client.get("/api/v1/schema-map/programs/3380/sql").json()
+    assert old_sql["tasks"] == []
+    assert old_sql["callers"][0]["arg_bindings"] == []
+
+
+# Gene - Dec, 19, 2026: ensure init_schema adds SQL columns and table on legacy SQLite DBs
+def test_schema_map_legacy_db_sql_migration(tmp_path):
+    from app.database import init_schema
+
+    db_path = tmp_path / "legacy.db"
+    conn = sqlite3.connect(str(db_path))
+    conn.row_factory = sqlite3.Row
+    conn.executescript(
+        """
+        CREATE TABLE schema_scans (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            source_dir TEXT NOT NULL DEFAULT '',
+            program_calls_count INTEGER NOT NULL DEFAULT 0
+        );
+        CREATE TABLE schema_programs (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            scan_id INTEGER NOT NULL,
+            program_id INTEGER NOT NULL,
+            name TEXT NOT NULL
+        );
+        CREATE TABLE schema_program_calls (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            scan_id INTEGER NOT NULL,
+            from_program_id INTEGER NOT NULL,
+            to_program_id INTEGER NOT NULL
+        );
+        """
+    )
+    init_schema(conn)
+    scan_cols = {r["name"] for r in conn.execute("PRAGMA table_info(schema_scans)").fetchall()}
+    prog_cols = {r["name"] for r in conn.execute("PRAGMA table_info(schema_programs)").fetchall()}
+    call_cols = {r["name"] for r in conn.execute("PRAGMA table_info(schema_program_calls)").fetchall()}
+    tables = {r["name"] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()}
+    conn.close()
+
+    assert "sql_tasks_count" in scan_cols
+    assert "sql_task_count" in prog_cols
+    assert "arg_bindings_json" in call_cols
+    assert "schema_program_tasks" in tables
+
+
+# Gene - Dec, 19, 2026: end-to-end Rust binary scan -> SQLite ingest check for SQL and caller bindings
+def test_rust_scanner_end_to_end_sql_and_bindings(isolated_env, tmp_path):
+    import pytest
+    from app.config import get_settings
+    from app.database import db_session
+    from app.services.schema_scanner import ingest_scanner_payload, run_rust_scanner
+
+    if not get_settings().schema_scanner_path.is_file():
+        pytest.skip("Rust scanner release binary not built")
+
+    src = tmp_path / "mini_unipaas"
+    src.mkdir()
+
+    (src / "Models.xml").write_text(
+        """<Application><ModelsRepository><Models>
+          <Model id="1" name="JobIdModel">
+            <PropertyList model="FIELD"><Model attr_obj="FIELD_NUMERIC"/><_Whole val="10"/></PropertyList>
+          </Model>
+        </Models></ModelsRepository></Application>""",
+        encoding="utf-8",
+    )
+    (src / "DataSources.xml").write_text(
+        """<Application><DataSourceRepository><DataObjects>
+          <DataObject id="7" name="dJobs" PhysicalName="dJobs" data_source="MyFlo">
+            <Columns>
+              <Column id="1" name="jobID"><PropertyList model="FIELD"><Model comp="-1" obj="1"/><DbColumnName val="jobID"/></PropertyList></Column>
+              <Column id="4" name="jobCompany"><PropertyList model="FIELD"><Model attr_obj="FIELD_NUMERIC"/><_Whole val="6"/><DbColumnName val="jobCompany"/></PropertyList></Column>
+              <Column id="9" name="jobStatus"><PropertyList model="FIELD"><Model attr_obj="FIELD_ALPHA"/><Picture valUnicode="20"/><DbColumnName val="jobStatus"/></PropertyList></Column>
+            </Columns>
+            <Indexes>
+              <Index id="1" name="jobsPk"><Mode val="S"/><Primary val="Y"/><Segments><Segment><Column val="1"/><Order val="A"/></Segment></Segments></Index>
+            </Indexes>
+          </DataObject>
+          <DataObject id="9" name="dCustomers" PhysicalName="dCustomers" data_source="MyFlo">
+            <Columns>
+              <Column id="1" name="custID"><PropertyList model="FIELD"><Model attr_obj="FIELD_NUMERIC"/><_Whole val="10"/><DbColumnName val="custID"/></PropertyList></Column>
+              <Column id="2" name="custCode"><PropertyList model="FIELD"><Model attr_obj="FIELD_ALPHA"/><Picture valUnicode="20"/><DbColumnName val="custCode"/></PropertyList></Column>
+              <Column id="3" name="custName"><PropertyList model="FIELD"><Model attr_obj="FIELD_ALPHA"/><Picture valUnicode="50"/><DbColumnName val="custName"/></PropertyList></Column>
+            </Columns>
+            <Indexes>
+              <Index id="1" name="custPk"><Mode val="S"/><Primary val="Y"/><Segments><Segment><Column val="1"/><Order val="A"/></Segment></Segments></Index>
+              <Index id="2" name="custByCode"><Mode val="N"/><Segments><Segment><Column val="2"/><Order val="D"/></Segment></Segments></Index>
+            </Indexes>
+          </DataObject>
+        </DataObjects></DataSourceRepository></Application>""",
+        encoding="utf-8",
+    )
+    (src / "ProgramHeaders.xml").write_text(
+        """<Application><ProgramsRepositoryHeaders>
+          <Header id="1" Description="Main Program"><TaskType val="O"/></Header>
+          <Header id="10" Description="Job Caller"><TaskType val="B"/></Header>
+          <Header id="20" Description="Job Lookup"><TaskType val="B"/></Header>
+        </ProgramsRepositoryHeaders></Application>""",
+        encoding="utf-8",
+    )
+    (src / "Progs.xml").write_text(
+        """<Application><ProgramsRepositoryOutLine>
+          <Program id="1"/>
+          <Program id="10"/>
+          <Program id="20"/>
+        </ProgramsRepositoryOutLine></Application>""",
+        encoding="utf-8",
+    )
+    (src / "Prg_1.xml").write_text(
+        """<Application><ProgramsRepository><Programs>
+          <Task MainProgram="Y">
+            <Header Description="Main Program" ISN_2="1"/>
+            <Resource><Columns>
+              <Column id="1" name="g_Company"><PropertyList model="FIELD"><Model attr_obj="FIELD_NUMERIC"/><_Whole val="6"/></PropertyList></Column>
+            </Columns></Resource>
+            <TaskLogic><LogicUnit><Level val="R"/><Type val="M"/><LogicLines>
+              <LogicLine><DATAVIEW_SRC Type="M"/></LogicLine>
+              <LogicLine><Select FieldID="1"><Column val="1"/><Type val="V"/></Select></LogicLine>
+            </LogicLines></LogicUnit></TaskLogic>
+          </Task>
+        </Programs></ProgramsRepository></Application>""",
+        encoding="utf-8",
+    )
+    (src / "Prg_10.xml").write_text(
+        """<Application><ProgramsRepository><Programs>
+          <Task>
+            <Header Description="Job Caller" id="10" ISN_2="1"/>
+            <Information><DB comp="-1" obj="7"/><InitialMode val="E"/></Information>
+            <TaskLogic>
+              <LogicUnit><Level val="R"/><Type val="M"/><LogicLines>
+                <LogicLine><DATAVIEW_SRC Type="M"/></LogicLine>
+                <LogicLine><Select FieldID="1"><Column val="1"/><Type val="R"/></Select></LogicLine>
+              </LogicLines></LogicUnit>
+              <LogicUnit><Level val="R"/><Type val="S"/><LogicLines>
+                <LogicLine>
+                  <CallTask>
+                    <OperationType val="P"/>
+                    <TaskID comp="-1" obj="20"/>
+                    <Arguments><Argument><Variable val="1"/></Argument></Arguments>
+                    <Condition val="Y"/>
+                  </CallTask>
+                </LogicLine>
+              </LogicLines></LogicUnit>
+            </TaskLogic>
+          </Task>
+        </Programs></ProgramsRepository></Application>""",
+        encoding="utf-8",
+    )
+    (src / "Prg_20.xml").write_text(
+        """<Application><ProgramsRepository><Programs>
+          <Task>
+            <Header Description="Job Lookup" id="20" ISN_2="1"/>
+            <Information><DB comp="-1" obj="7"/><InitialMode val="E"/></Information>
+            <Resource><Columns>
+              <Column id="1" name="p_JobID"><PropertyList model="FIELD"><Model comp="-1" obj="1"/></PropertyList></Column>
+            </Columns></Resource>
+            <TaskLogic><LogicUnit><Level val="R"/><Type val="M"/><LogicLines>
+              <LogicLine><DATAVIEW_SRC Type="M"/></LogicLine>
+              <LogicLine><Select FieldID="1"><Column val="1"/><Type val="V"/><IsParameter val="Y"/></Select></LogicLine>
+              <LogicLine><Select FieldID="2"><Column val="1"/><Type val="R"/><Locate MIN="1" MAX="1"/></Select></LogicLine>
+              <LogicLine><Select FieldID="3"><Column val="4"/><Type val="R"/><Range MIN="2" MAX="2"/></Select></LogicLine>
+              <LogicLine><Select FieldID="4"><Column val="9"/><Type val="R"/></Select></LogicLine>
+              <LogicLine><LNK Mode="R" Key="2"><DB comp="-1" obj="9"/></LNK></LogicLine>
+              <LogicLine><Select FieldID="5"><Column val="2"/><Type val="R"/><Locate MIN="3" MAX="3"/></Select></LogicLine>
+              <LogicLine><Select FieldID="6"><Column val="3"/><Type val="R"/></Select></LogicLine>
+              <LogicLine><END_LINK/></LogicLine>
+            </LogicLines></LogicUnit></TaskLogic>
+            <Expressions>
+              <Expression id="1"><ExpSyntax val="{0,1}"/></Expression>
+              <Expression id="2"><ExpSyntax val="{32768,1}"/></Expression>
+              <Expression id="3"><ExpSyntax val="Trim({0,4})"/></Expression>
+            </Expressions>
+            <Task>
+              <Header Description="Child Direct SQL" ISN_2="2"><SQL val="Y"/></Header>
+              <SQL_FORM DB="MyFlo" RESTAB="MyFlo">
+                <SQL_STMT_U val="SELECT custID FROM dCustomers WHERE custID = :1"/>
+                <INARG><Arguments><Argument><id val="1"/><Exp val="1"/></Argument></Arguments></INARG>
+              </SQL_FORM>
+              <Expressions><Expression id="1"><ExpSyntax val="{1,2}"/></Expression></Expressions>
+            </Task>
+            <Task>
+              <Header Description="OldBackupNU" ISN_2="3"/>
+              <Information><DB comp="-1" obj="9"/></Information>
+            </Task>
+          </Task>
+        </Programs></ProgramsRepository></Application>""",
+        encoding="utf-8",
+    )
+
+    payload = run_rust_scanner(str(src))
+    client, _ = isolated_env
+    _login_super_admin(client)
+
+    with db_session() as conn:
+        ingest_scanner_payload(conn, payload)
+
+    sql_data = client.get("/api/v1/schema-map/programs/20/sql").json()
+    assert len(sql_data["tasks"]) == 2  # NU backup subtask skipped
+    root_task = sql_data["tasks"][0]
+    child_task = sql_data["tasks"][1]
+    assert "OUTER APPLY" in root_task["sql_text"]
+    assert "@g_Company" in root_task["sql_text"]
+    assert child_task["is_direct_sql"] is True
+    assert "SELECT custID FROM dCustomers" in child_task["sql_text"]
+    assert len(sql_data["callers"]) == 1
+    assert sql_data["callers"][0]["program_id"] == 10
+    binding = sql_data["callers"][0]["arg_bindings"][0]
+    assert binding["param_name"] == "p_JobID"
+    assert binding["caller_expr"] == "[dJobs].[jobID]"
+    assert binding["source_table"] == "dJobs"
+    assert binding["source_column"] == "jobID"

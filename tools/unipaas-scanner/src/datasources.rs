@@ -1,5 +1,7 @@
 // Gene - Dec 19, 2026: Parser for uniPaaS DataSources.xml tables, columns, indexes, and foreign keys
-use crate::models::ModelDef;
+// use crate::models::ModelDef;
+// Gene - Dec, 19, 2026: compute SQL types via models::resolve_field_sql_type and track component schemas
+use crate::models::{resolve_field_sql_type, ModelDef};
 use crate::output::{OutColumn, OutForeignKey, OutIndex, OutIndexColumn, OutTable};
 use quick_xml::events::{BytesStart, Event};
 use quick_xml::Reader;
@@ -7,6 +9,41 @@ use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::Path;
 
+const NON_SQL_SOURCES: &[&str] = &[
+    "memory",
+    "memory tables",
+    "default xml database",
+    "sqlite database",
+    "email",
+    "google",
+];
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum TableKey {
+    Local(i64),
+    External(i64, i64),
+}
+
+impl TableKey {
+    pub fn from_comp_obj(comp: &str, obj: i64) -> Option<Self> {
+        if obj <= 0 {
+            return None;
+        }
+        let c = comp.trim();
+        if c.is_empty() || c == "-1" {
+            Some(TableKey::Local(obj))
+        } else {
+            let cid = c.parse::<i64>().ok()?;
+            Some(TableKey::External(cid, obj))
+        }
+    }
+
+    pub fn is_external(&self) -> bool {
+        matches!(self, TableKey::External(_, _))
+    }
+}
+
+#[derive(Default)]
 pub struct DataSourcesCatalog {
     pub tables: Vec<OutTable>,
     pub table_by_id: HashMap<i64, usize>,
@@ -14,6 +51,146 @@ pub struct DataSourcesCatalog {
     pub pk_cols_by_table: HashMap<i64, HashSet<i64>>,
     pub table_id_by_lower_name: HashMap<String, i64>,
     pub unnamed_placeholders_skipped: usize,
+    // Gene - Dec, 19, 2026: SQL types and Comps.xml external table catalogs
+    pub col_sql_type: HashMap<(i64, i64), String>,
+    pub external_tables: HashMap<(i64, i64), OutTable>,
+    pub external_col_by_isn: HashMap<(i64, i64, i64), usize>,
+    pub external_col_sql_type: HashMap<(i64, i64, i64), String>,
+    pub component_table_names: HashMap<(i64, i64), String>,
+}
+
+impl DataSourcesCatalog {
+    pub fn get_table(&self, key: &TableKey) -> Option<&OutTable> {
+        match key {
+            TableKey::Local(id) => self.table_by_id.get(id).map(|&i| &self.tables[i]),
+            TableKey::External(comp, item) => self.external_tables.get(&(*comp, *item)),
+        }
+    }
+
+    pub fn has_table_schema(&self, key: &TableKey) -> bool {
+        self.get_table(key).is_some()
+    }
+
+    pub fn get_table_name(&self, key: &TableKey) -> String {
+        if let Some(t) = self.get_table(key) {
+            if !t.physical_name.is_empty() {
+                return t.physical_name.clone();
+            }
+            return t.name.clone();
+        }
+        match key {
+            TableKey::Local(id) => format!("Table_{id}"),
+            TableKey::External(comp, item) => self
+                .component_table_names
+                .get(&(*comp, *item))
+                .cloned()
+                .unwrap_or_else(|| format!("Component{comp}_Table{item}")),
+        }
+    }
+
+    pub fn get_data_source(&self, key: &TableKey) -> String {
+        self.get_table(key)
+            .map(|t| t.data_source.clone())
+            .unwrap_or_default()
+    }
+
+    pub fn is_sql_table(&self, key: &TableKey) -> bool {
+        let Some(t) = self.get_table(key) else {
+            return true;
+        };
+        let ds_low = t.data_source.trim().to_ascii_lowercase();
+        if ds_low.is_empty() {
+            return true;
+        }
+        !NON_SQL_SOURCES.contains(&ds_low.as_str())
+    }
+
+    pub fn get_column_db_name(&self, key: &TableKey, col_isn: i64) -> String {
+        let Some(t) = self.get_table(key) else {
+            return format!("Col_{col_isn}");
+        };
+        let idx = match key {
+            TableKey::Local(tid) => self.col_by_isn.get(&(*tid, col_isn)).copied(),
+            TableKey::External(c, item) => self.external_col_by_isn.get(&(*c, *item, col_isn)).copied(),
+        };
+        if let Some(i) = idx {
+            let col = &t.columns[i];
+            if !col.db_column_name.is_empty() {
+                return col.db_column_name.clone();
+            }
+            return col.name.clone();
+        }
+        format!("Col_{col_isn}")
+    }
+
+    pub fn get_column_alias(&self, key: &TableKey, col_isn: i64) -> String {
+        let Some(t) = self.get_table(key) else {
+            return format!("Col_{col_isn}");
+        };
+        let idx = match key {
+            TableKey::Local(tid) => self.col_by_isn.get(&(*tid, col_isn)).copied(),
+            TableKey::External(c, item) => self.external_col_by_isn.get(&(*c, *item, col_isn)).copied(),
+        };
+        if let Some(i) = idx {
+            let col = &t.columns[i];
+            if !col.name.is_empty() {
+                return col.name.clone();
+            }
+            return col.db_column_name.clone();
+        }
+        format!("Col_{col_isn}")
+    }
+
+    pub fn get_column_sql_type(&self, key: &TableKey, col_isn: i64) -> String {
+        let found = match key {
+            TableKey::Local(tid) => self.col_sql_type.get(&(*tid, col_isn)),
+            TableKey::External(c, item) => self.external_col_sql_type.get(&(*c, *item, col_isn)),
+        };
+        found
+            .cloned()
+            .unwrap_or_else(|| "NVARCHAR(255)".to_string())
+    }
+
+    pub fn find_index(&self, key: &TableKey, index_id: &str) -> Option<&OutIndex> {
+        let trimmed = index_id.trim();
+        if trimmed.is_empty() || trimmed == "0" {
+            return None;
+        }
+        let table = self.get_table(key)?;
+        let parsed = trimmed.parse::<i64>().ok();
+        if let Some(id_num) = parsed {
+            if let Some(idx) = table.indexes.iter().find(|i| i.xml_index_id == id_num) {
+                return Some(idx);
+            }
+            if id_num >= 1 && (id_num as usize) <= table.indexes.len() {
+                return Some(&table.indexes[(id_num - 1) as usize]);
+            }
+        }
+        None
+    }
+
+    pub fn is_unique_index(&self, key: &TableKey, index_id: &str) -> bool {
+        self.find_index(key, index_id)
+            .map(|i| i.is_unique || i.is_primary)
+            .unwrap_or(false)
+    }
+
+    pub fn get_index_order(&self, key: &TableKey, index_id: &str) -> Vec<(String, bool)> {
+        let Some(idx) = self.find_index(key, index_id) else {
+            return Vec::new();
+        };
+        idx.columns
+            .iter()
+            .map(|c| {
+                let name = if !c.db_column_name.is_empty() {
+                    c.db_column_name.clone()
+                } else {
+                    c.name.clone()
+                };
+                (name, c.order.eq_ignore_ascii_case("DESC"))
+            })
+            .collect()
+    }
 }
 
 #[derive(Default)]
@@ -31,6 +208,9 @@ struct TempCol {
     db_column_name: String,
     model_attr: String,
     model_ref_id: Option<i64>,
+    // Gene - Dec, 19, 2026: capture model component and _Whole digits for SQL typing
+    model_comp: String,
+    whole: Option<i64>,
     phys_attr: String,
     picture: String,
     size_len: Option<i64>,
@@ -300,6 +480,7 @@ pub fn parse_datasources_str(
     let mut col_by_isn = HashMap::new();
     let mut pk_cols_by_table: HashMap<i64, HashSet<i64>> = HashMap::new();
     let mut table_id_by_lower_name = HashMap::new();
+    let mut col_sql_type: HashMap<(i64, i64), String> = HashMap::new();
     let mut unnamed_placeholders_skipped = 0usize;
 
     for t in temp_tables {
@@ -346,6 +527,23 @@ pub fn parse_datasources_str(
             };
             let col_idx = out_cols.len();
             col_by_isn.insert((t.xml_id, c.xml_col_id), col_idx);
+            // Gene - Dec, 19, 2026: resolve SQL Server column type using transitive Models.xml inheritance
+            let attr_for_sql = if !c.model_attr.is_empty() {
+                c.model_attr.as_str()
+            } else {
+                c.phys_attr.as_str()
+            };
+            let sql_t = resolve_field_sql_type(
+                models,
+                attr_for_sql,
+                &c.picture,
+                c.whole.unwrap_or(0),
+                c.decimals.unwrap_or(0),
+                c.size_len.unwrap_or(0),
+                c.model_ref_id,
+                &c.model_comp,
+            );
+            col_sql_type.insert((t.xml_id, c.xml_col_id), sql_t);
             out_cols.push(OutColumn {
                 xml_col_id: c.xml_col_id,
                 ordinal: c.ordinal,
@@ -446,6 +644,11 @@ pub fn parse_datasources_str(
         pk_cols_by_table,
         table_id_by_lower_name,
         unnamed_placeholders_skipped,
+        col_sql_type,
+        external_tables: HashMap::new(),
+        external_col_by_isn: HashMap::new(),
+        external_col_sql_type: HashMap::new(),
+        component_table_names: HashMap::new(),
     })
 }
 
@@ -525,6 +728,12 @@ fn apply_scalar_tag(
                     if let Some(o) = attr_val(e, b"obj") {
                         col.model_ref_id = o.parse().ok();
                     }
+                    if let Some(c) = attr_val(e, b"comp") {
+                        col.model_comp = c;
+                    }
+                }
+                b"_Whole" => {
+                    col.whole = attr_val(e, b"val").and_then(|s| s.parse().ok());
                 }
                 b"Picture" => {
                     if let Some(p) = attr_val(e, b"valUnicode").or_else(|| attr_val(e, b"val")) {

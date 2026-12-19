@@ -1152,6 +1152,17 @@ def _fetch_program_previews(
     return out_tables, out_calls
 
 
+# Gene - Dec, 19, 2026: parse JSON list columns without crashing on empty or bad text
+def _safe_json_list(raw: str | None) -> list[Any]:
+    if not raw:
+        return []
+    try:
+        parsed = json.loads(raw)
+        return parsed if isinstance(parsed, list) else []
+    except (json.JSONDecodeError, TypeError):
+        return []
+
+
 @router.get("/programs")
 def list_schema_programs(
     q: str = Query(default="", max_length=150),
@@ -1159,6 +1170,8 @@ def list_schema_programs(
     task_type: str = Query(default="all"),
     has_tables: str = Query(default="all"),
     has_calls: str = Query(default="all"),
+    # Gene - Dec, 19, 2026: filter programs by whether they have converted SQL tasks
+    has_sql: str = Query(default="all"),
     write_only: str = Query(default="all"),
     sort: str = Query(default="tables"),
     page: int = Query(default=1, ge=1),
@@ -1206,6 +1219,12 @@ def list_schema_programs(
     elif has_calls == "no":
         where.append("(p.outgoing_call_count + p.incoming_call_count) = 0")
 
+    # Gene - Dec, 19, 2026: apply has_sql filter
+    if has_sql == "yes":
+        where.append("p.sql_task_count > 0")
+    elif has_sql == "no":
+        where.append("p.sql_task_count = 0")
+
     if write_only == "yes":
         where.append(
             "EXISTS (SELECT 1 FROM schema_table_usages u WHERE u.scan_id = p.scan_id AND u.program_id = p.program_id AND u.access_mode = 'W')"
@@ -1249,6 +1268,8 @@ def list_schema_programs(
                 "link_count": r["link_count"],
                 "outgoing_call_count": r["outgoing_call_count"],
                 "incoming_call_count": r["incoming_call_count"],
+                # Gene - Dec, 19, 2026: expose SQL task count on program rows
+                "sql_task_count": r["sql_task_count"],
                 "connected_tables": tables_map.get(int(r["program_id"]), []),
                 "connected_programs": calls_map.get(int(r["program_id"]), []),
             }
@@ -1354,6 +1375,18 @@ def get_schema_program_detail(
         """,
         (scan_id, program_id),
     ).fetchall()
+    # Gene - Dec, 19, 2026: quick SQL counts for the detail tab badge
+    sql_stats = conn.execute(
+        """
+        SELECT
+            COUNT(*) AS total_tasks,
+            SUM(CASE WHEN has_data_source = 1 THEN 1 ELSE 0 END) AS sql_tasks,
+            SUM(CASE WHEN is_direct_sql = 1 THEN 1 ELSE 0 END) AS direct_sql_tasks
+        FROM schema_program_tasks
+        WHERE scan_id = ? AND program_id = ?
+        """,
+        (scan_id, program_id),
+    ).fetchone()
 
     return {
         "program": {
@@ -1370,6 +1403,12 @@ def get_schema_program_detail(
             "link_count": prow["link_count"],
             "outgoing_call_count": prow["outgoing_call_count"],
             "incoming_call_count": prow["incoming_call_count"],
+            "sql_task_count": prow["sql_task_count"],
+        },
+        "sql_summary": {
+            "total_tasks": int((sql_stats["total_tasks"] if sql_stats else 0) or 0),
+            "sql_tasks": int((sql_stats["sql_tasks"] if sql_stats else 0) or 0),
+            "direct_sql_tasks": int((sql_stats["direct_sql_tasks"] if sql_stats else 0) or 0),
         },
         "table_summary": table_summary,
         "tables": [
@@ -1404,6 +1443,31 @@ def get_schema_program_detail(
             }
             for r in link_rows
         ],
+        # "outgoing_calls": [
+        #     {
+        #         "program_id": r["to_program_id"],
+        #         "program_name": r["to_program_name"],
+        #         "program_file": r["to_program_file"],
+        #         "program_folder": r["to_program_folder"],
+        #         "task_path": r["task_path"],
+        #         "call_kind": r["call_kind"],
+        #         "arg_count": r["arg_count"],
+        #     }
+        #     for r in out_call_rows
+        # ],
+        # "incoming_calls": [
+        #     {
+        #         "program_id": r["from_program_id"],
+        #         "program_name": r["from_program_name"],
+        #         "program_file": r["from_program_file"],
+        #         "program_folder": r["from_program_folder"],
+        #         "task_path": r["task_path"],
+        #         "call_kind": r["call_kind"],
+        #         "arg_count": r["arg_count"],
+        #     }
+        #     for r in in_call_rows
+        # ],
+        # Gene - Dec, 19, 2026: attach arg_bindings to outgoing and incoming calls
         "outgoing_calls": [
             {
                 "program_id": r["to_program_id"],
@@ -1413,6 +1477,7 @@ def get_schema_program_detail(
                 "task_path": r["task_path"],
                 "call_kind": r["call_kind"],
                 "arg_count": r["arg_count"],
+                "arg_bindings": _safe_json_list(r["arg_bindings_json"]),
             }
             for r in out_call_rows
         ],
@@ -1425,8 +1490,126 @@ def get_schema_program_detail(
                 "task_path": r["task_path"],
                 "call_kind": r["call_kind"],
                 "arg_count": r["arg_count"],
+                "arg_bindings": _safe_json_list(r["arg_bindings_json"]),
             }
             for r in in_call_rows
+        ],
+    }
+
+
+# Gene - Dec, 19, 2026: task-tree SQL output plus caller and callee arg bindings
+@router.get("/programs/{program_id}/sql")
+def get_program_sql(
+    program_id: int,
+    user=Depends(require_menu("schema_map")),
+    conn=Depends(get_db),
+):
+    scan = _get_latest_scan(conn)
+    if not scan:
+        raise HTTPException(status_code=404, detail="No schema scan available yet")
+    scan_id = scan["id"]
+
+    prow = conn.execute(
+        "SELECT * FROM schema_programs WHERE scan_id = ? AND program_id = ?",
+        (scan_id, program_id),
+    ).fetchone()
+    if not prow:
+        raise HTTPException(status_code=404, detail="Program not found")
+
+    task_rows = conn.execute(
+        """
+        SELECT * FROM schema_program_tasks
+        WHERE scan_id = ? AND program_id = ?
+        ORDER BY sort_order ASC, id ASC
+        """,
+        (scan_id, program_id),
+    ).fetchall()
+
+    caller_rows = conn.execute(
+        """
+        SELECT c.*, COALESCE(p.sql_task_count, 0) AS other_sql_task_count
+        FROM schema_program_calls c
+        LEFT JOIN schema_programs p
+            ON p.scan_id = c.scan_id AND p.program_id = c.from_program_id
+        WHERE c.scan_id = ? AND c.to_program_id = ?
+        ORDER BY c.from_program_name ASC, c.task_path ASC, c.call_kind ASC
+        """,
+        (scan_id, program_id),
+    ).fetchall()
+
+    callee_rows = conn.execute(
+        """
+        SELECT c.*, COALESCE(p.sql_task_count, 0) AS other_sql_task_count
+        FROM schema_program_calls c
+        LEFT JOIN schema_programs p
+            ON p.scan_id = c.scan_id AND p.program_id = c.to_program_id
+        WHERE c.scan_id = ? AND c.from_program_id = ?
+        ORDER BY c.to_program_name ASC, c.task_path ASC, c.call_kind ASC
+        """,
+        (scan_id, program_id),
+    ).fetchall()
+
+    return {
+        "program": {
+            "program_id": prow["program_id"],
+            "name": prow["name"],
+            "public_name": prow["public_name"],
+            "folder_name": prow["folder_name"],
+            "filename": prow["filename"],
+            "task_type": prow["task_type"],
+            "last_modified": prow["last_modified"],
+            "is_unused": bool(prow["is_unused"]),
+            "is_orphan": bool(prow["is_orphan"]),
+            "sql_task_count": prow["sql_task_count"],
+        },
+        "tasks": [
+            {
+                "task_isn": t["task_isn"],
+                "level": t["level"],
+                "sort_order": t["sort_order"],
+                "hierarchy_path": t["hierarchy_path"],
+                "task_path": t["task_path"],
+                "description": t["description"],
+                "main_table": t["main_table"],
+                "data_source": t["data_source"],
+                "initial_mode": t["initial_mode"],
+                "task_kind": t["task_kind"],
+                "has_data_source": bool(t["has_data_source"]),
+                "is_direct_sql": bool(t["is_direct_sql"]),
+                "is_unused": bool(t["is_unused"]),
+                "sql_text": t["sql_text"],
+                "params": _safe_json_list(t["params_json"]),
+                "direct_sql_args": _safe_json_list(t["direct_sql_args_json"]),
+            }
+            for t in task_rows
+        ],
+        "callers": [
+            {
+                "program_id": r["from_program_id"],
+                "program_name": r["from_program_name"],
+                "program_file": r["from_program_file"],
+                "program_folder": r["from_program_folder"],
+                "task_path": r["task_path"],
+                "call_kind": r["call_kind"],
+                "arg_count": r["arg_count"],
+                "sql_task_count": r["other_sql_task_count"],
+                "arg_bindings": _safe_json_list(r["arg_bindings_json"]),
+            }
+            for r in caller_rows
+        ],
+        "callees": [
+            {
+                "program_id": r["to_program_id"],
+                "program_name": r["to_program_name"],
+                "program_file": r["to_program_file"],
+                "program_folder": r["to_program_folder"],
+                "task_path": r["task_path"],
+                "call_kind": r["call_kind"],
+                "arg_count": r["arg_count"],
+                "sql_task_count": r["other_sql_task_count"],
+                "arg_bindings": _safe_json_list(r["arg_bindings_json"]),
+            }
+            for r in callee_rows
         ],
     }
 
