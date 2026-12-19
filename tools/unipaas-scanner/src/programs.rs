@@ -1,0 +1,1640 @@
+// Gene - Dec 19, 2026: Parallel parser for uniPaaS Progs.xml, ProgramHeaders.xml, and Prg_*.xml
+use crate::datasources::DataSourcesCatalog;
+use crate::output::{OutLink, OutLinkUsage, OutProgram, OutTableUsage};
+use crate::unused::is_unused_name;
+use quick_xml::events::{BytesStart, Event};
+use quick_xml::Reader;
+use rayon::prelude::*;
+use regex::Regex;
+use std::collections::{BTreeSet, HashMap, HashSet};
+use std::fs;
+use std::path::Path;
+use std::sync::OnceLock;
+
+fn field_ref_re() -> &'static Regex {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| Regex::new(r"\{(\d+)\s*,\s*(\d+)\}").unwrap())
+}
+
+fn direct_sql_table_re() -> &'static Regex {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| {
+        Regex::new(r"(?i)\b(?:FROM|JOIN|UPDATE|INTO)\s+(?:\[?[a-zA-Z_][a-zA-Z0-9_]*\]?\.)?\[?([a-zA-Z_][a-zA-Z0-9_]*)\]?").unwrap()
+    })
+}
+
+fn single_field_ref(expr: &str) -> Option<(usize, i64)> {
+    let trimmed = expr.trim();
+    let caps = field_ref_re().captures(trimmed)?;
+    let full = caps.get(0)?;
+    if full.start() == 0 && full.end() == trimmed.len() {
+        let depth: usize = caps[1].parse().ok()?;
+        let fid: i64 = caps[2].parse().ok()?;
+        return Some((depth, fid));
+    }
+    None
+}
+
+fn attr_val(e: &BytesStart<'_>, key: &[u8]) -> Option<String> {
+    for a in e.attributes().flatten() {
+        if a.key.as_ref() == key {
+            return a.unescape_value().ok().map(|v| v.into_owned());
+        }
+    }
+    None
+}
+
+fn truncate_snippet(s: &str, max_chars: usize) -> String {
+    let compact: String = s.split_whitespace().collect::<Vec<_>>().join(" ");
+    let mut chars = compact.chars();
+    let collected: String = chars.by_ref().take(max_chars).collect();
+    if chars.next().is_some() {
+        format!("{collected}...")
+    } else {
+        collected
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct ProgramMeta {
+    pub program_id: i64,
+    pub name: String,
+    pub public_name: String,
+    pub folder_name: String,
+    pub filename: String,
+    pub task_type: String,
+    pub last_modified: String,
+    pub is_unused: bool,
+    pub is_orphan: bool,
+}
+
+#[derive(Default)]
+struct FolderDef {
+    name: String,
+    starts_at: usize,
+    count: usize,
+}
+
+pub fn load_program_catalog(source_dir: &Path, include_orphans: bool) -> (Vec<ProgramMeta>, usize, Vec<String>) {
+    let mut warnings = Vec::new();
+    let mut header_map: HashMap<i64, (String, String, String, String)> = HashMap::new();
+
+    // Parse ProgramHeaders.xml
+    let hdr_path = source_dir.join("ProgramHeaders.xml");
+    if let Ok(bytes) = fs::read(&hdr_path) {
+        let text = String::from_utf8_lossy(&bytes);
+        let mut reader = Reader::from_str(&text);
+        reader.config_mut().trim_text(true);
+        let mut buf = Vec::new();
+        let mut cur_id: Option<i64> = None;
+        let mut cur_desc = String::new();
+        let mut cur_public = String::new();
+        let mut cur_type = String::new();
+        let mut cur_mod = String::new();
+        let mut in_prog_header = false;
+
+        loop {
+            match reader.read_event_into(&mut buf) {
+                Ok(Event::Start(ref e)) => match e.name().as_ref() {
+                    b"Header" if cur_id.is_none() => {
+                        if let Some(id_str) = attr_val(e, b"id") {
+                            if let Ok(pid) = id_str.parse::<i64>() {
+                                cur_id = Some(pid);
+                                cur_desc = attr_val(e, b"Description").unwrap_or_default();
+                                cur_public.clear();
+                                cur_type.clear();
+                                cur_mod.clear();
+                                in_prog_header = true;
+                            }
+                        }
+                    }
+                    b"Public" if in_prog_header => {
+                        cur_public = attr_val(e, b"val").unwrap_or_default();
+                    }
+                    b"TaskType" if in_prog_header => {
+                        cur_type = attr_val(e, b"val").unwrap_or_default();
+                    }
+                    b"LastModified" if in_prog_header => {
+                        let d = attr_val(e, b"date").unwrap_or_default();
+                        let t = attr_val(e, b"time").unwrap_or_default();
+                        cur_mod = if t.is_empty() { d } else { format!("{d} {t}") };
+                    }
+                    _ => {}
+                },
+                Ok(Event::Empty(ref e)) if in_prog_header => match e.name().as_ref() {
+                    b"Public" => {
+                        cur_public = attr_val(e, b"val").unwrap_or_default();
+                    }
+                    b"TaskType" => {
+                        cur_type = attr_val(e, b"val").unwrap_or_default();
+                    }
+                    b"LastModified" => {
+                        let d = attr_val(e, b"date").unwrap_or_default();
+                        let t = attr_val(e, b"time").unwrap_or_default();
+                        cur_mod = if t.is_empty() { d } else { format!("{d} {t}") };
+                    }
+                    _ => {}
+                },
+                Ok(Event::End(ref e)) if e.name().as_ref() == b"Header" && in_prog_header => {
+                    if let Some(pid) = cur_id.take() {
+                        header_map.insert(pid, (cur_desc.clone(), cur_public.clone(), cur_type.clone(), cur_mod.clone()));
+                    }
+                    in_prog_header = false;
+                }
+                Ok(Event::Eof) => break,
+                Err(e) => {
+                    warnings.push(format!("ProgramHeaders.xml parse error: {e}"));
+                    break;
+                }
+                _ => {}
+            }
+            buf.clear();
+        }
+    } else {
+        warnings.push("ProgramHeaders.xml not found".to_string());
+    }
+
+    // Parse Progs.xml
+    let mut folders: Vec<FolderDef> = Vec::new();
+    let mut listed_ids: Vec<i64> = Vec::new();
+    let progs_path = source_dir.join("Progs.xml");
+    if let Ok(bytes) = fs::read(&progs_path) {
+        let text = String::from_utf8_lossy(&bytes);
+        let mut reader = Reader::from_str(&text);
+        reader.config_mut().trim_text(true);
+        let mut buf = Vec::new();
+        let mut cur_folder: Option<FolderDef> = None;
+        let mut in_outline = false;
+
+        loop {
+            match reader.read_event_into(&mut buf) {
+                Ok(Event::Start(ref e)) => match e.name().as_ref() {
+                    b"Folder" => cur_folder = Some(FolderDef::default()),
+                    b"ProgramsRepositoryOutLine" => in_outline = true,
+                    b"Name" if cur_folder.is_some() => {
+                        if let Some(ref mut f) = cur_folder {
+                            f.name = attr_val(e, b"val").unwrap_or_default();
+                        }
+                    }
+                    b"StartsAt" if cur_folder.is_some() => {
+                        if let Some(ref mut f) = cur_folder {
+                            f.starts_at = attr_val(e, b"val").and_then(|s| s.parse().ok()).unwrap_or(0);
+                        }
+                    }
+                    b"NumberOfEntries" if cur_folder.is_some() => {
+                        if let Some(ref mut f) = cur_folder {
+                            f.count = attr_val(e, b"val").and_then(|s| s.parse().ok()).unwrap_or(0);
+                        }
+                    }
+                    _ => {}
+                },
+                Ok(Event::Empty(ref e)) => match e.name().as_ref() {
+                    b"Name" if cur_folder.is_some() => {
+                        if let Some(ref mut f) = cur_folder {
+                            f.name = attr_val(e, b"val").unwrap_or_default();
+                        }
+                    }
+                    b"StartsAt" if cur_folder.is_some() => {
+                        if let Some(ref mut f) = cur_folder {
+                            f.starts_at = attr_val(e, b"val").and_then(|s| s.parse().ok()).unwrap_or(0);
+                        }
+                    }
+                    b"NumberOfEntries" if cur_folder.is_some() => {
+                        if let Some(ref mut f) = cur_folder {
+                            f.count = attr_val(e, b"val").and_then(|s| s.parse().ok()).unwrap_or(0);
+                        }
+                    }
+                    b"Program" if in_outline => {
+                        if let Some(id_str) = attr_val(e, b"id") {
+                            if let Ok(pid) = id_str.parse::<i64>() {
+                                listed_ids.push(pid);
+                            }
+                        }
+                    }
+                    _ => {}
+                },
+                Ok(Event::End(ref e)) => match e.name().as_ref() {
+                    b"Folder" => {
+                        if let Some(f) = cur_folder.take() {
+                            if !f.name.is_empty() && f.starts_at > 0 && f.count > 0 {
+                                folders.push(f);
+                            }
+                        }
+                    }
+                    b"ProgramsRepositoryOutLine" => in_outline = false,
+                    _ => {}
+                },
+                Ok(Event::Eof) => break,
+                Err(e) => {
+                    warnings.push(format!("Progs.xml parse error: {e}"));
+                    break;
+                }
+                _ => {}
+            }
+            buf.clear();
+        }
+    } else {
+        warnings.push("Progs.xml not found".to_string());
+    }
+
+    let mut folder_by_pos: HashMap<usize, String> = HashMap::new();
+    for f in folders {
+        for pos in f.starts_at..(f.starts_at + f.count) {
+            folder_by_pos.insert(pos, f.name.clone());
+        }
+    }
+
+    let mut seen_ids = HashSet::new();
+    let mut programs = Vec::new();
+    for (idx, pid) in listed_ids.iter().enumerate() {
+        if !seen_ids.insert(*pid) {
+            continue;
+        }
+        let folder_name = folder_by_pos.get(&(idx + 1)).cloned().unwrap_or_default();
+        let (name, public_name, task_type, last_modified) = header_map
+            .get(pid)
+            .cloned()
+            .unwrap_or_else(|| (String::new(), String::new(), String::new(), String::new()));
+        let display_name = if name.is_empty() {
+            format!("Program {pid}")
+        } else {
+            name.clone()
+        };
+        let is_unused = is_unused_name(&name);
+        programs.push(ProgramMeta {
+            program_id: *pid,
+            name: display_name,
+            public_name,
+            folder_name,
+            filename: format!("Prg_{pid}.xml"),
+            task_type,
+            last_modified,
+            is_unused,
+            is_orphan: false,
+        });
+    }
+
+    let listed_count = programs.len();
+
+    if include_orphans {
+        if let Ok(entries) = fs::read_dir(source_dir) {
+            let mut orphan_ids: Vec<i64> = Vec::new();
+            for entry in entries.flatten() {
+                let fname = entry.file_name().to_string_lossy().to_string();
+                if let Some(rest) = fname.strip_prefix("Prg_").and_then(|s| s.strip_suffix(".xml")) {
+                    if let Ok(pid) = rest.parse::<i64>() {
+                        if seen_ids.insert(pid) {
+                            orphan_ids.push(pid);
+                        }
+                    }
+                }
+            }
+            orphan_ids.sort_unstable();
+            for pid in orphan_ids {
+                let (name, public_name, task_type, last_modified) = header_map
+                    .get(&pid)
+                    .cloned()
+                    .unwrap_or_else(|| (String::new(), String::new(), String::new(), String::new()));
+                let display_name = if name.is_empty() {
+                    format!("Orphan Program {pid}")
+                } else {
+                    name.clone()
+                };
+                programs.push(ProgramMeta {
+                    program_id: pid,
+                    name: display_name,
+                    public_name,
+                    folder_name: "(Orphan)".to_string(),
+                    filename: format!("Prg_{pid}.xml"),
+                    task_type,
+                    last_modified,
+                    is_unused: is_unused_name(&name),
+                    is_orphan: true,
+                });
+            }
+        }
+    }
+
+    (programs, listed_count, warnings)
+}
+
+#[derive(Default, Clone)]
+struct RawDbDecl {
+    table_id: i64,
+    access: String,
+}
+
+#[derive(Default, Clone)]
+struct RawLink {
+    table_id: i64,
+    mode: String,
+    disabled: bool,
+}
+
+#[derive(Default, Clone)]
+struct RawSelect {
+    field_id: i64,
+    col_val: i64,
+    sel_type: String,
+    is_parameter: bool,
+    table_id: Option<i64>,
+    link_mode: String,
+    in_link: bool,
+    locate_min: Option<usize>,
+    locate_max: Option<usize>,
+    range_min: Option<usize>,
+    range_max: Option<usize>,
+    ass_exp: Option<usize>,
+}
+
+#[derive(Default, Clone)]
+struct RawUpdate {
+    field_id: i64,
+    with_exp: usize,
+}
+
+#[derive(Default, Clone)]
+struct RawCallArg {
+    variable_fid: Option<i64>,
+    exp_pos: Option<usize>,
+}
+
+#[derive(Default, Clone)]
+struct RawSubtaskCall {
+    target_isn2: i64,
+    args: Vec<RawCallArg>,
+}
+
+#[derive(Default)]
+struct RawTask {
+    isn2: i64,
+    name: String,
+    task_type: String,
+    main_table_id: Option<i64>,
+    initial_mode: String,
+    db_decls: Vec<RawDbDecl>,
+    sql_stmts: Vec<String>,
+    selects: Vec<RawSelect>,
+    links: Vec<RawLink>,
+    updates: Vec<RawUpdate>,
+    subtask_calls: Vec<RawSubtaskCall>,
+    expressions: Vec<String>,
+    subtasks: Vec<RawTask>,
+}
+
+struct PendingLinkUsage {
+    from_table_id: i64,
+    from_col_id: i64,
+    to_table_id: i64,
+    to_col_id: i64,
+    via: String,
+    link_mode: String,
+    match_kind: String,
+    resolution: String,
+    expression_snippet: String,
+    task_path: String,
+    is_unused: bool,
+}
+
+struct PendingTableUsage {
+    table_id: i64,
+    task_path: String,
+    usage_kind: String,
+    access_mode: String,
+    initial_mode: String,
+    is_unused: bool,
+}
+
+#[derive(Default)]
+struct FileScanResult {
+    links: Vec<PendingLinkUsage>,
+    table_usages: Vec<PendingTableUsage>,
+    subtasks_skipped_unused: usize,
+    warning: Option<String>,
+    parsed_program_name: Option<String>,
+}
+
+struct ResolvedCol {
+    table_id: i64,
+    col_id: i64,
+    resolution: &'static str,
+}
+
+struct TaskBinding {
+    real_cols: HashMap<i64, (i64, i64)>,
+    virtual_sources: HashMap<i64, (i64, i64, &'static str)>,
+}
+
+fn parse_prg_xml(xml: &str) -> Result<Vec<RawTask>, String> {
+    let mut reader = Reader::from_str(xml);
+    reader.config_mut().trim_text(true);
+
+    let mut roots: Vec<RawTask> = Vec::new();
+    let mut stack: Vec<RawTask> = Vec::new();
+
+    // Context flags tracked on the top task of `stack`
+    let mut in_header = false;
+    let mut in_info = false;
+    let mut in_resource = false;
+    let mut in_res_db = false;
+    let mut cur_db_decl = RawDbDecl::default();
+    let mut in_sql_form = false;
+    let mut in_expressions = false;
+    let mut cur_exp_syntax = String::new();
+    let mut in_exp = false;
+    let mut in_logic_unit = false;
+    let mut lu_level = String::new();
+    let mut lu_type = String::new();
+
+    // Inside Record Main (Level=R, Type=M)
+    let mut link_stack: Vec<RawLink> = Vec::new();
+    let mut pending_link: Option<RawLink> = None;
+    let mut in_pending_link = false;
+    let mut cur_select: Option<RawSelect> = None;
+
+    // Inside non-Record-Main LogicUnit
+    let mut cur_update: Option<(Option<i64>, Option<usize>, bool)> = None; // (field_id, with_val, disabled)
+    let mut cur_call: Option<(String, Option<i64>, Vec<RawCallArg>, bool)> = None; // (op_type, task_id, args, disabled)
+    let mut cur_arg: Option<RawCallArg> = None;
+
+    let mut buf = Vec::new();
+
+    loop {
+        match reader.read_event_into(&mut buf) {
+            Ok(Event::Start(ref e)) => {
+                let tag = e.name();
+                match tag.as_ref() {
+                    b"Task" => {
+                        let mut t = RawTask::default();
+                        let is_main = attr_val(e, b"MainProgram").as_deref() == Some("Y");
+                        if is_main {
+                            t.name = "Main Program".to_string();
+                        }
+                        stack.push(t);
+                        in_header = false;
+                        in_info = false;
+                        in_resource = false;
+                        in_res_db = false;
+                        in_sql_form = false;
+                        in_expressions = false;
+                        in_logic_unit = false;
+                        in_pending_link = false;
+                        cur_select = None;
+                        cur_update = None;
+                        cur_call = None;
+                    }
+                    b"Header" if !stack.is_empty() && !in_info && !in_resource && !in_logic_unit => {
+                        in_header = true;
+                        let t = stack.last_mut().unwrap();
+                        if let Some(d) = attr_val(e, b"Description") {
+                            if !d.is_empty() {
+                                t.name = d;
+                            }
+                        }
+                        t.isn2 = attr_val(e, b"ISN_2").and_then(|s| s.parse().ok()).unwrap_or(0);
+                    }
+                    b"Information" if !stack.is_empty() => in_info = true,
+                    b"Resource" if !stack.is_empty() => in_resource = true,
+                    b"DB" if in_resource && !in_info => {
+                        in_res_db = true;
+                        cur_db_decl = RawDbDecl::default();
+                    }
+                    b"SQL_FORM" if !stack.is_empty() => in_sql_form = true,
+                    b"Expressions" if !stack.is_empty() => in_expressions = true,
+                    b"Expression" if in_expressions => {
+                        in_exp = true;
+                        cur_exp_syntax.clear();
+                    }
+                    b"LogicUnit" if !stack.is_empty() => {
+                        in_logic_unit = true;
+                        lu_level.clear();
+                        lu_type.clear();
+                        link_stack.clear();
+                    }
+                    b"LNK" if in_logic_unit && lu_level == "R" && lu_type == "M" => {
+                        pending_link = Some(RawLink {
+                            table_id: 0,
+                            mode: attr_val(e, b"Mode").unwrap_or_else(|| "R".to_string()),
+                            disabled: false,
+                        });
+                        in_pending_link = true;
+                    }
+                    b"Select" if in_logic_unit && lu_level == "R" && lu_type == "M" => {
+                        let fid = attr_val(e, b"FieldID").and_then(|s| s.parse().ok()).unwrap_or(0);
+                        let active_link = link_stack.last();
+                        let t_main = stack.last().and_then(|t| t.main_table_id);
+                        let (table_id, link_mode, in_link) = match active_link {
+                            Some(lnk) if !lnk.disabled && lnk.table_id > 0 => {
+                                (Some(lnk.table_id), lnk.mode.clone(), true)
+                            }
+                            Some(_) => (None, String::new(), true),
+                            None => (t_main, String::new(), false),
+                        };
+                        cur_select = Some(RawSelect {
+                            field_id: fid,
+                            table_id,
+                            link_mode,
+                            in_link,
+                            ..Default::default()
+                        });
+                    }
+                    b"Update" if in_logic_unit => {
+                        cur_update = Some((None, None, false));
+                    }
+                    b"CallTask" if in_logic_unit => {
+                        cur_call = Some((String::new(), None, Vec::new(), false));
+                    }
+                    b"Argument" if cur_call.is_some() => {
+                        cur_arg = Some(RawCallArg::default());
+                    }
+                    _ => handle_inner_tag(
+                        e,
+                        &mut stack,
+                        in_header,
+                        in_info,
+                        in_res_db,
+                        &mut cur_db_decl,
+                        in_sql_form,
+                        in_exp,
+                        &mut cur_exp_syntax,
+                        in_logic_unit,
+                        &mut lu_level,
+                        &mut lu_type,
+                        in_pending_link,
+                        &mut pending_link,
+                        &mut cur_select,
+                        &mut cur_update,
+                        &mut cur_call,
+                        &mut cur_arg,
+                    ),
+                }
+            }
+            Ok(Event::Empty(ref e)) => {
+                let tag = e.name();
+                match tag.as_ref() {
+                    // Gene - Dec 19, 2026: Handle self-closing <Header Description="..." ISN_2="..."/> elements on tasks
+                    b"Header" if !stack.is_empty() && !in_info && !in_resource && !in_logic_unit => {
+                        let t = stack.last_mut().unwrap();
+                        if let Some(d) = attr_val(e, b"Description") {
+                            if !d.is_empty() {
+                                t.name = d;
+                            }
+                        }
+                        t.isn2 = attr_val(e, b"ISN_2").and_then(|s| s.parse().ok()).unwrap_or(0);
+                    }
+                    b"END_LINK" if in_logic_unit && lu_level == "R" && lu_type == "M" => {
+                        link_stack.pop();
+                    }
+                    _ => handle_inner_tag(
+                        e,
+                        &mut stack,
+                        in_header,
+                        in_info,
+                        in_res_db,
+                        &mut cur_db_decl,
+                        in_sql_form,
+                        in_exp,
+                        &mut cur_exp_syntax,
+                        in_logic_unit,
+                        &mut lu_level,
+                        &mut lu_type,
+                        in_pending_link,
+                        &mut pending_link,
+                        &mut cur_select,
+                        &mut cur_update,
+                        &mut cur_call,
+                        &mut cur_arg,
+                    ),
+                }
+            }
+            Ok(Event::End(ref e)) => match e.name().as_ref() {
+                b"Header" if in_header => in_header = false,
+                b"Information" if in_info => in_info = false,
+                b"DB" if in_res_db => {
+                    in_res_db = false;
+                    if cur_db_decl.table_id > 0 {
+                        if let Some(t) = stack.last_mut() {
+                            t.db_decls.push(cur_db_decl.clone());
+                        }
+                    }
+                }
+                b"Resource" if in_resource => in_resource = false,
+                b"SQL_FORM" if in_sql_form => in_sql_form = false,
+                b"Expression" if in_exp => {
+                    in_exp = false;
+                    if let Some(t) = stack.last_mut() {
+                        t.expressions.push(cur_exp_syntax.clone());
+                    }
+                }
+                b"Expressions" if in_expressions => in_expressions = false,
+                b"LNK" if in_pending_link => {
+                    in_pending_link = false;
+                    if let Some(lnk) = pending_link.take() {
+                        if !lnk.disabled && lnk.table_id > 0 {
+                            if let Some(t) = stack.last_mut() {
+                                t.links.push(lnk.clone());
+                            }
+                        }
+                        link_stack.push(lnk);
+                    }
+                }
+                b"Select" if cur_select.is_some() => {
+                    if let (Some(t), Some(sel)) = (stack.last_mut(), cur_select.take()) {
+                        t.selects.push(sel);
+                    }
+                }
+                b"Update" if cur_update.is_some() => {
+                    if let (Some(t), Some((Some(fid), Some(exp), false))) =
+                        (stack.last_mut(), cur_update.take())
+                    {
+                        t.updates.push(RawUpdate {
+                            field_id: fid,
+                            with_exp: exp,
+                        });
+                    }
+                }
+                b"Argument" if cur_arg.is_some() => {
+                    if let (Some((_, _, args, _)), Some(arg)) = (&mut cur_call, cur_arg.take()) {
+                        args.push(arg);
+                    }
+                }
+                b"CallTask" if cur_call.is_some() => {
+                    if let (Some(t), Some((op_type, Some(tid), args, false))) =
+                        (stack.last_mut(), cur_call.take())
+                    {
+                        if op_type == "T" {
+                            t.subtask_calls.push(RawSubtaskCall {
+                                target_isn2: tid,
+                                args,
+                            });
+                        }
+                    }
+                }
+                b"LogicUnit" if in_logic_unit => {
+                    in_logic_unit = false;
+                    link_stack.clear();
+                }
+                b"Task" => {
+                    if let Some(finished) = stack.pop() {
+                        if let Some(parent) = stack.last_mut() {
+                            parent.subtasks.push(finished);
+                        } else {
+                            roots.push(finished);
+                        }
+                    }
+                }
+                _ => {}
+            },
+            Ok(Event::Eof) => break,
+            Err(e) => return Err(format!("XML parse error: {e}")),
+            _ => {}
+        }
+        buf.clear();
+    }
+
+    Ok(roots)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn handle_inner_tag(
+    e: &BytesStart<'_>,
+    stack: &mut [RawTask],
+    in_header: bool,
+    in_info: bool,
+    in_res_db: bool,
+    cur_db_decl: &mut RawDbDecl,
+    in_sql_form: bool,
+    in_exp: bool,
+    cur_exp_syntax: &mut String,
+    in_logic_unit: bool,
+    lu_level: &mut String,
+    lu_type: &mut String,
+    in_pending_link: bool,
+    pending_link: &mut Option<RawLink>,
+    cur_select: &mut Option<RawSelect>,
+    cur_update: &mut Option<(Option<i64>, Option<usize>, bool)>,
+    cur_call: &mut Option<(String, Option<i64>, Vec<RawCallArg>, bool)>,
+    cur_arg: &mut Option<RawCallArg>,
+) {
+    let tag = e.name();
+    if in_header {
+        if tag.as_ref() == b"TaskType" {
+            if let Some(t) = stack.last_mut() {
+                t.task_type = attr_val(e, b"val").unwrap_or_default();
+            }
+        }
+        return;
+    }
+
+    if in_info {
+        match tag.as_ref() {
+            b"DB" => {
+                if attr_val(e, b"comp").as_deref() == Some("-1") {
+                    if let Some(oid) = attr_val(e, b"obj").and_then(|s| s.parse::<i64>().ok()) {
+                        if let Some(t) = stack.last_mut() {
+                            t.main_table_id = Some(oid);
+                        }
+                    }
+                }
+            }
+            b"InitialMode" => {
+                if let Some(t) = stack.last_mut() {
+                    t.initial_mode = attr_val(e, b"val").unwrap_or_default();
+                }
+            }
+            _ => {}
+        }
+        return;
+    }
+
+    if in_res_db {
+        match tag.as_ref() {
+            b"DataObject" => {
+                if attr_val(e, b"comp").as_deref() == Some("-1") {
+                    cur_db_decl.table_id =
+                        attr_val(e, b"obj").and_then(|s| s.parse().ok()).unwrap_or(0);
+                }
+            }
+            b"Access" => {
+                cur_db_decl.access = attr_val(e, b"val").unwrap_or_default();
+            }
+            _ => {}
+        }
+        return;
+    }
+
+    if in_sql_form {
+        if tag.as_ref() == b"SQL_STMT_U" {
+            if let Some(stmt) = attr_val(e, b"val") {
+                if let Some(t) = stack.last_mut() {
+                    t.sql_stmts.push(stmt);
+                }
+            }
+        }
+        return;
+    }
+
+    if in_exp {
+        if tag.as_ref() == b"ExpSyntax" {
+            *cur_exp_syntax = attr_val(e, b"val").unwrap_or_default();
+        }
+        return;
+    }
+
+    if in_logic_unit {
+        if lu_level.is_empty() && tag.as_ref() == b"Level" {
+            *lu_level = attr_val(e, b"val").unwrap_or_default();
+            return;
+        }
+        if lu_type.is_empty() && tag.as_ref() == b"Type" {
+            *lu_type = attr_val(e, b"val").unwrap_or_default();
+            return;
+        }
+        if in_pending_link {
+            if let Some(ref mut lnk) = pending_link {
+                match tag.as_ref() {
+                    b"DB" => {
+                        if attr_val(e, b"comp").as_deref() == Some("-1") {
+                            lnk.table_id =
+                                attr_val(e, b"obj").and_then(|s| s.parse().ok()).unwrap_or(0);
+                        }
+                    }
+                    b"Condition" => {
+                        if attr_val(e, b"val").as_deref() == Some("N") {
+                            lnk.disabled = true;
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            return;
+        }
+        if let Some(ref mut sel) = cur_select {
+            match tag.as_ref() {
+                b"Column" => {
+                    sel.col_val = attr_val(e, b"val").and_then(|s| s.parse().ok()).unwrap_or(0);
+                }
+                b"Type" => {
+                    sel.sel_type = attr_val(e, b"val").unwrap_or_default();
+                }
+                b"IsParameter" => {
+                    sel.is_parameter = attr_val(e, b"val").as_deref() == Some("Y");
+                }
+                b"Locate" => {
+                    sel.locate_min = attr_val(e, b"MIN").and_then(|s| s.parse().ok());
+                    sel.locate_max = attr_val(e, b"MAX").and_then(|s| s.parse().ok());
+                }
+                b"Range" => {
+                    sel.range_min = attr_val(e, b"MIN").and_then(|s| s.parse().ok());
+                    sel.range_max = attr_val(e, b"MAX").and_then(|s| s.parse().ok());
+                }
+                b"ASS" => {
+                    sel.ass_exp = attr_val(e, b"val").and_then(|s| s.parse().ok());
+                }
+                _ => {}
+            }
+            return;
+        }
+        if let Some(ref mut upd) = cur_update {
+            match tag.as_ref() {
+                b"FieldID" => upd.0 = attr_val(e, b"val").and_then(|s| s.parse().ok()),
+                b"WithValue" => upd.1 = attr_val(e, b"val").and_then(|s| s.parse().ok()),
+                b"Condition" => {
+                    if attr_val(e, b"val").as_deref() == Some("N") {
+                        upd.2 = true;
+                    }
+                }
+                _ => {}
+            }
+            return;
+        }
+        if let Some(ref mut arg) = cur_arg {
+            match tag.as_ref() {
+                b"Variable" => arg.variable_fid = attr_val(e, b"val").and_then(|s| s.parse().ok()),
+                b"Expression" => arg.exp_pos = attr_val(e, b"val").and_then(|s| s.parse().ok()),
+                _ => {}
+            }
+            return;
+        }
+        if let Some(ref mut call) = cur_call {
+            match tag.as_ref() {
+                b"OperationType" => call.0 = attr_val(e, b"val").unwrap_or_default(),
+                b"TaskID" => {
+                    if attr_val(e, b"comp").as_deref() == Some("-1") {
+                        call.1 = attr_val(e, b"obj").and_then(|s| s.parse().ok());
+                    }
+                }
+                b"Condition" => {
+                    if attr_val(e, b"val").as_deref() == Some("N") {
+                        call.3 = true;
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+}
+
+fn count_subtasks_recursive(task: &RawTask) -> usize {
+    let mut n = 1;
+    for child in &task.subtasks {
+        n += count_subtasks_recursive(child);
+    }
+    n
+}
+
+fn resolve_ref(
+    stack: &[TaskBinding],
+    depth: usize,
+    fid: i64,
+) -> Option<ResolvedCol> {
+    if depth == 32768 || depth >= stack.len() {
+        return None;
+    }
+    let frame = &stack[stack.len() - 1 - depth];
+    if let Some(&(tid, cid)) = frame.real_cols.get(&fid) {
+        return Some(ResolvedCol {
+            table_id: tid,
+            col_id: cid,
+            resolution: "direct",
+        });
+    }
+    if let Some(&(tid, cid, res_kind)) = frame.virtual_sources.get(&fid) {
+        return Some(ResolvedCol {
+            table_id: tid,
+            col_id: cid,
+            resolution: res_kind,
+        });
+    }
+    None
+}
+
+fn walk_task<'a>(
+    task: &'a RawTask,
+    ancestor_stack: &mut Vec<TaskBinding>,
+    inherited_param_sources: HashMap<i64, (i64, i64)>,
+    path_parts: &mut Vec<String>,
+    prog_is_unused: bool,
+    include_unused: bool,
+    ds: &DataSourcesCatalog,
+    out: &mut FileScanResult,
+) {
+    let task_name = if task.name.trim().is_empty() {
+        if path_parts.is_empty() {
+            "Root".to_string()
+        } else {
+            format!("Task {}", task.isn2)
+        }
+    } else {
+        task.name.trim().to_string()
+    };
+
+    let task_unused = prog_is_unused || is_unused_name(&task_name);
+    if !include_unused && !path_parts.is_empty() && task_unused {
+        out.subtasks_skipped_unused += count_subtasks_recursive(task);
+        return;
+    }
+
+    path_parts.push(task_name);
+    let task_path = path_parts.join(" > ");
+
+    // Build real column map and parameter list for this task
+    let mut real_cols: HashMap<i64, (i64, i64)> = HashMap::new();
+    let mut param_fids: Vec<i64> = Vec::new();
+    let mut virtual_fids: HashSet<i64> = HashSet::new();
+
+    for sel in &task.selects {
+        if sel.sel_type == "R" {
+            if let Some(tid) = sel.table_id {
+                if ds.col_by_isn.contains_key(&(tid, sel.col_val)) {
+                    real_cols.insert(sel.field_id, (tid, sel.col_val));
+                }
+            }
+        } else if sel.sel_type == "V" {
+            virtual_fids.insert(sel.field_id);
+            if sel.is_parameter {
+                param_fids.push(sel.field_id);
+            }
+        }
+    }
+
+    // 1-hop resolution through incoming subtask parameters and direct virtual init/update assignments
+    let mut virtual_sources: HashMap<i64, (i64, i64, &'static str)> = HashMap::new();
+    for (pfid, (tid, cid)) in inherited_param_sources {
+        if virtual_fids.contains(&pfid) {
+            virtual_sources.insert(pfid, (tid, cid, "via_param"));
+        }
+    }
+
+    // Push current frame temporarily so expression refs in ASS/Update can resolve {0, fid} or {1, fid}
+    ancestor_stack.push(TaskBinding {
+        real_cols: real_cols.clone(),
+        virtual_sources: virtual_sources.clone(),
+    });
+
+    let mut extra_virtuals: Vec<(i64, i64, i64)> = Vec::new();
+    for sel in &task.selects {
+        if sel.sel_type == "V" {
+            if let Some(exp_pos) = sel.ass_exp {
+                if exp_pos >= 1 && exp_pos <= task.expressions.len() {
+                    if let Some((d, ref_fid)) = single_field_ref(&task.expressions[exp_pos - 1]) {
+                        if let Some(r) = resolve_ref(ancestor_stack, d, ref_fid) {
+                            if r.resolution == "direct" {
+                                extra_virtuals.push((sel.field_id, r.table_id, r.col_id));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    for upd in &task.updates {
+        if virtual_fids.contains(&upd.field_id) && upd.with_exp >= 1 && upd.with_exp <= task.expressions.len() {
+            if let Some((d, ref_fid)) = single_field_ref(&task.expressions[upd.with_exp - 1]) {
+                if let Some(r) = resolve_ref(ancestor_stack, d, ref_fid) {
+                    if r.resolution == "direct" {
+                        extra_virtuals.push((upd.field_id, r.table_id, r.col_id));
+                    }
+                }
+            }
+        }
+    }
+    if let Some(top) = ancestor_stack.last_mut() {
+        for (vfid, tid, cid) in extra_virtuals {
+            top.virtual_sources
+                .entry(vfid)
+                .or_insert((tid, cid, "via_virtual"));
+        }
+    }
+
+    // Record table usages
+    let mut access_map: HashMap<i64, String> = HashMap::new();
+    for d in &task.db_decls {
+        if ds.table_by_id.contains_key(&d.table_id) {
+            let acc = if d.access == "W" { "W" } else { "R" };
+            access_map
+                .entry(d.table_id)
+                .and_modify(|cur| {
+                    if acc == "W" {
+                        *cur = "W".to_string();
+                    }
+                })
+                .or_insert_with(|| acc.to_string());
+        }
+    }
+
+    let mut recorded_tables: HashSet<i64> = HashSet::new();
+    if let Some(mtid) = task.main_table_id {
+        if ds.table_by_id.contains_key(&mtid) {
+            let acc = access_map.get(&mtid).cloned().unwrap_or_else(|| {
+                if matches!(task.initial_mode.as_str(), "C" | "M" | "D") {
+                    "W".to_string()
+                } else {
+                    "R".to_string()
+                }
+            });
+            out.table_usages.push(PendingTableUsage {
+                table_id: mtid,
+                task_path: task_path.clone(),
+                usage_kind: "main".to_string(),
+                access_mode: acc,
+                initial_mode: task.initial_mode.clone(),
+                is_unused: task_unused,
+            });
+            recorded_tables.insert(mtid);
+        }
+    }
+
+    for lnk in &task.links {
+        if lnk.disabled || !ds.table_by_id.contains_key(&lnk.table_id) {
+            continue;
+        }
+        let u_kind = match lnk.mode.as_str() {
+            "J" => "link_inner",
+            "O" => "link_outer",
+            "W" => "link_write",
+            "A" | "C" => "link_create",
+            _ => "link_query",
+        };
+        let acc = access_map.get(&lnk.table_id).cloned().unwrap_or_else(|| {
+            if matches!(lnk.mode.as_str(), "W" | "A" | "C") {
+                "W".to_string()
+            } else {
+                "R".to_string()
+            }
+        });
+        out.table_usages.push(PendingTableUsage {
+            table_id: lnk.table_id,
+            task_path: task_path.clone(),
+            usage_kind: u_kind.to_string(),
+            access_mode: acc,
+            initial_mode: task.initial_mode.clone(),
+            is_unused: task_unused,
+        });
+        recorded_tables.insert(lnk.table_id);
+    }
+
+    // Direct SQL statements
+    for stmt in &task.sql_stmts {
+        let upper = stmt.to_ascii_uppercase();
+        let acc = if upper.contains("INSERT") || upper.contains("UPDATE") || upper.contains("DELETE") {
+            "W"
+        } else {
+            "R"
+        };
+        for caps in direct_sql_table_re().captures_iter(stmt) {
+            let tbl_name = caps[1].to_ascii_lowercase();
+            if let Some(&tid) = ds.table_id_by_lower_name.get(&tbl_name) {
+                out.table_usages.push(PendingTableUsage {
+                    table_id: tid,
+                    task_path: task_path.clone(),
+                    usage_kind: "direct_sql".to_string(),
+                    access_mode: acc.to_string(),
+                    initial_mode: task.initial_mode.clone(),
+                    is_unused: task_unused,
+                });
+                recorded_tables.insert(tid);
+            }
+        }
+    }
+
+    // Fallback declared tables not yet recorded as main/link/direct_sql
+    for d in &task.db_decls {
+        if !recorded_tables.contains(&d.table_id) && ds.table_by_id.contains_key(&d.table_id) {
+            out.table_usages.push(PendingTableUsage {
+                table_id: d.table_id,
+                task_path: task_path.clone(),
+                usage_kind: "declare".to_string(),
+                access_mode: if d.access == "W" { "W" } else { "R" }.to_string(),
+                initial_mode: task.initial_mode.clone(),
+                is_unused: task_unused,
+            });
+            recorded_tables.insert(d.table_id);
+        }
+    }
+
+    // Extract column links from Locate, Range, and Link Write/Create Init (ASS)
+    for sel in &task.selects {
+        if sel.sel_type != "R" {
+            continue;
+        }
+        let Some(to_table_id) = sel.table_id else {
+            continue;
+        };
+        let to_col_id = sel.col_val;
+        if !ds.col_by_isn.contains_key(&(to_table_id, to_col_id)) {
+            continue;
+        }
+
+        let mut checks: Vec<(&'static str, Option<usize>, Option<usize>)> = Vec::new();
+        if sel.locate_min.is_some() || sel.locate_max.is_some() {
+            checks.push(("locate", sel.locate_min, sel.locate_max));
+        }
+        if sel.range_min.is_some() || sel.range_max.is_some() {
+            checks.push(("range", sel.range_min, sel.range_max));
+        }
+        if sel.in_link && matches!(sel.link_mode.as_str(), "W" | "A" | "C") {
+            if let Some(ass) = sel.ass_exp {
+                checks.push(("link_write_init", Some(ass), Some(ass)));
+            }
+        }
+
+        for (via, min_opt, max_opt) in checks {
+            let min_str = min_opt
+                .and_then(|p| if p >= 1 && p <= task.expressions.len() { Some(task.expressions[p - 1].as_str()) } else { None });
+            let max_str = max_opt
+                .and_then(|p| if p >= 1 && p <= task.expressions.len() { Some(task.expressions[p - 1].as_str()) } else { None });
+
+            let match_kind = if via == "link_write_init" {
+                "init"
+            } else {
+                match (min_opt, max_opt) {
+                    (Some(a), Some(b)) if a == b => "exact",
+                    (Some(_), Some(_)) => {
+                        if min_str == max_str && min_str.is_some() {
+                            "exact"
+                        } else {
+                            "range_both"
+                        }
+                    }
+                    (Some(_), None) => "range_min",
+                    (None, Some(_)) => "range_max",
+                    (None, None) => continue,
+                }
+            };
+
+            let combined_expr = match (min_str, max_str) {
+                (Some(a), Some(b)) if a == b => a.to_string(),
+                (Some(a), Some(b)) => format!("MIN:{a} | MAX:{b}"),
+                (Some(a), None) => format!("MIN:{a}"),
+                (None, Some(b)) => format!("MAX:{b}"),
+                (None, None) => continue,
+            };
+            let snippet = truncate_snippet(&combined_expr, 200);
+
+            let mut seen_sources: HashSet<(i64, i64)> = HashSet::new();
+            for caps in field_ref_re().captures_iter(&combined_expr) {
+                let Ok(depth) = caps[1].parse::<usize>() else {
+                    continue;
+                };
+                let Ok(fid) = caps[2].parse::<i64>() else {
+                    continue;
+                };
+                let Some(resolved) = resolve_ref(ancestor_stack, depth, fid) else {
+                    continue;
+                };
+                // Skip identical column self-reference; keep self-joins on different columns
+                if resolved.table_id == to_table_id && resolved.col_id == to_col_id {
+                    continue;
+                }
+                if !ds.col_by_isn.contains_key(&(resolved.table_id, resolved.col_id)) {
+                    continue;
+                }
+                if !seen_sources.insert((resolved.table_id, resolved.col_id)) {
+                    continue;
+                }
+                out.links.push(PendingLinkUsage {
+                    from_table_id: resolved.table_id,
+                    from_col_id: resolved.col_id,
+                    to_table_id,
+                    to_col_id,
+                    via: via.to_string(),
+                    link_mode: if sel.in_link {
+                        sel.link_mode.clone()
+                    } else {
+                        "MAIN".to_string()
+                    },
+                    match_kind: match_kind.to_string(),
+                    resolution: resolved.resolution.to_string(),
+                    expression_snippet: snippet.clone(),
+                    task_path: task_path.clone(),
+                    is_unused: task_unused,
+                });
+            }
+        }
+    }
+
+    // Build subtask parameter binding map from CallTask(OperationType="T")
+    let mut child_param_maps: HashMap<i64, HashMap<i64, (i64, i64)>> = HashMap::new();
+    for call in &task.subtask_calls {
+        if let Some(child_task) = task.subtasks.iter().find(|c| c.isn2 == call.target_isn2) {
+            let child_params: Vec<i64> = child_task
+                .selects
+                .iter()
+                .filter(|s| s.sel_type == "V" && s.is_parameter)
+                .map(|s| s.field_id)
+                .collect();
+            let entry = child_param_maps.entry(child_task.isn2).or_default();
+            for (idx, arg) in call.args.iter().enumerate() {
+                let Some(&child_pfid) = child_params.get(idx) else {
+                    break;
+                };
+                if let Some(var_fid) = arg.variable_fid {
+                    if let Some(r) = resolve_ref(ancestor_stack, 0, var_fid) {
+                        if r.resolution == "direct" {
+                            entry.entry(child_pfid).or_insert((r.table_id, r.col_id));
+                        }
+                    }
+                } else if let Some(exp_pos) = arg.exp_pos {
+                    if exp_pos >= 1 && exp_pos <= task.expressions.len() {
+                        if let Some((d, ref_fid)) = single_field_ref(&task.expressions[exp_pos - 1])
+                        {
+                            if let Some(r) = resolve_ref(ancestor_stack, d, ref_fid) {
+                                if r.resolution == "direct" {
+                                    entry.entry(child_pfid).or_insert((r.table_id, r.col_id));
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // Recurse into subtasks
+    for child in &task.subtasks {
+        let pmap = child_param_maps.remove(&child.isn2).unwrap_or_default();
+        walk_task(
+            child,
+            ancestor_stack,
+            pmap,
+            path_parts,
+            task_unused,
+            include_unused,
+            ds,
+            out,
+        );
+    }
+
+    ancestor_stack.pop();
+    path_parts.pop();
+}
+
+fn scan_prg_str(
+    xml: &str,
+    prog_is_unused: bool,
+    include_unused: bool,
+    ds: &DataSourcesCatalog,
+) -> FileScanResult {
+    let mut res = FileScanResult::default();
+    let roots = match parse_prg_xml(xml) {
+        Ok(r) => r,
+        Err(err) => {
+            res.warning = Some(err);
+            return res;
+        }
+    };
+    if let Some(first) = roots.first() {
+        if !first.name.is_empty() {
+            res.parsed_program_name = Some(first.name.clone());
+        }
+    }
+    let mut stack = Vec::new();
+    let mut path_parts = Vec::new();
+    for root in &roots {
+        walk_task(
+            root,
+            &mut stack,
+            HashMap::new(),
+            &mut path_parts,
+            prog_is_unused,
+            include_unused,
+            ds,
+            &mut res,
+        );
+    }
+    res
+}
+
+pub struct ProgramScanAggregate {
+    pub programs_out: Vec<OutProgram>,
+    pub programs_scanned: usize,
+    pub programs_skipped_unused: usize,
+    pub subtasks_skipped_unused: usize,
+    pub program_files_missing: usize,
+    pub links: Vec<OutLink>,
+    pub table_usages: Vec<OutTableUsage>,
+    pub warnings: Vec<String>,
+}
+
+pub fn scan_programs_parallel(
+    source_dir: &Path,
+    catalog: Vec<ProgramMeta>,
+    include_unused: bool,
+    ds: &DataSourcesCatalog,
+) -> ProgramScanAggregate {
+    let mut to_scan = Vec::new();
+    let mut skipped_unused = 0usize;
+    let mut missing = 0usize;
+    let mut programs_out = Vec::new();
+
+    for meta in catalog {
+        if !include_unused && meta.is_unused {
+            skipped_unused += 1;
+            continue;
+        }
+        let path = source_dir.join(&meta.filename);
+        if !path.is_file() {
+            missing += 1;
+            continue;
+        }
+        to_scan.push((meta, path));
+    }
+
+    let results: Vec<(ProgramMeta, FileScanResult)> = to_scan
+        .into_par_iter()
+        .map(|(meta, path)| {
+            let mut file_res = match fs::read(&path) {
+                Ok(bytes) => {
+                    let text = String::from_utf8_lossy(&bytes);
+                    scan_prg_str(&text, meta.is_unused, include_unused, ds)
+                }
+                Err(e) => FileScanResult {
+                    warning: Some(format!("Failed reading {}: {e}", meta.filename)),
+                    ..Default::default()
+                },
+            };
+            if let Some(ref mut w) = file_res.warning {
+                *w = format!("{}: {w}", meta.filename);
+            }
+            (meta, file_res)
+        })
+        .collect();
+
+    let mut agg_warnings = Vec::new();
+    let mut subtasks_skipped_unused = 0usize;
+
+    struct LinkBucket {
+        via_kinds: BTreeSet<String>,
+        link_modes: BTreeSet<String>,
+        exact_count: usize,
+        range_count: usize,
+        program_ids: HashSet<i64>,
+        usages: Vec<OutLinkUsage>,
+        seen_usage_keys: HashSet<(i64, String, String, String)>,
+    }
+
+    let mut link_buckets: HashMap<(i64, i64, i64, i64), LinkBucket> = HashMap::new();
+    let mut seen_table_usages: HashSet<(i64, i64, String, String)> = HashSet::new();
+    let mut table_usages: Vec<OutTableUsage> = Vec::new();
+
+    for (meta, file_res) in results {
+        if let Some(w) = file_res.warning {
+            agg_warnings.push(w);
+        }
+        subtasks_skipped_unused += file_res.subtasks_skipped_unused;
+
+        programs_out.push(OutProgram {
+            program_id: meta.program_id,
+            name: meta.name.clone(),
+            public_name: meta.public_name.clone(),
+            folder_name: meta.folder_name.clone(),
+            filename: meta.filename.clone(),
+            task_type: meta.task_type.clone(),
+            last_modified: meta.last_modified.clone(),
+            is_unused: meta.is_unused,
+            is_orphan: meta.is_orphan,
+        });
+
+        for u in file_res.table_usages {
+            let key = (u.table_id, meta.program_id, u.task_path.clone(), u.usage_kind.clone());
+            if seen_table_usages.insert(key) {
+                let tname = ds.table_by_id.get(&u.table_id).map(|&i| ds.tables[i].name.clone()).unwrap_or_default();
+                table_usages.push(OutTableUsage {
+                    table_xml_id: u.table_id,
+                    table_name: tname,
+                    program_id: meta.program_id,
+                    program_name: meta.name.clone(),
+                    program_file: meta.filename.clone(),
+                    program_folder: meta.folder_name.clone(),
+                    task_path: u.task_path,
+                    usage_kind: u.usage_kind,
+                    access_mode: u.access_mode,
+                    initial_mode: u.initial_mode,
+                    is_unused: u.is_unused,
+                });
+            }
+        }
+
+        for l in file_res.links {
+            let key = (l.from_table_id, l.from_col_id, l.to_table_id, l.to_col_id);
+            let bucket = link_buckets.entry(key).or_insert_with(|| LinkBucket {
+                via_kinds: BTreeSet::new(),
+                link_modes: BTreeSet::new(),
+                exact_count: 0,
+                range_count: 0,
+                program_ids: HashSet::new(),
+                usages: Vec::new(),
+                seen_usage_keys: HashSet::new(),
+            });
+            bucket.via_kinds.insert(l.via.clone());
+            bucket.link_modes.insert(l.link_mode.clone());
+            if l.match_kind == "exact" || l.match_kind == "init" {
+                bucket.exact_count += 1;
+            } else {
+                bucket.range_count += 1;
+            }
+            bucket.program_ids.insert(meta.program_id);
+            let ukey = (meta.program_id, l.task_path.clone(), l.via.clone(), l.link_mode.clone());
+            if bucket.seen_usage_keys.insert(ukey) {
+                bucket.usages.push(OutLinkUsage {
+                    program_id: meta.program_id,
+                    program_name: meta.name.clone(),
+                    program_file: meta.filename.clone(),
+                    program_folder: meta.folder_name.clone(),
+                    task_path: l.task_path,
+                    via: l.via,
+                    link_mode: l.link_mode,
+                    match_kind: l.match_kind,
+                    resolution: l.resolution,
+                    expression_snippet: l.expression_snippet,
+                    is_unused: l.is_unused,
+                });
+            }
+        }
+    }
+
+    let mut links: Vec<OutLink> = Vec::with_capacity(link_buckets.len());
+    for ((ft, fc, tt, tc), bucket) in link_buckets {
+        let (&ft_idx, &fc_idx) = match (ds.table_by_id.get(&ft), ds.col_by_isn.get(&(ft, fc))) {
+            (Some(a), Some(b)) => (a, b),
+            _ => continue,
+        };
+        let (&tt_idx, &tc_idx) = match (ds.table_by_id.get(&tt), ds.col_by_isn.get(&(tt, tc))) {
+            (Some(a), Some(b)) => (a, b),
+            _ => continue,
+        };
+        let is_target_pk = ds
+            .pk_cols_by_table
+            .get(&tt)
+            .map(|s| s.contains(&tc))
+            .unwrap_or(false);
+        let has_direct_exact = bucket
+            .usages
+            .iter()
+            .any(|u| u.resolution == "direct" && (u.match_kind == "exact" || u.match_kind == "init"));
+        let has_any_exact = bucket.exact_count > 0;
+        let program_count = bucket.program_ids.len();
+        let confidence = if has_direct_exact && (is_target_pk || program_count >= 3) {
+            "high"
+        } else if has_any_exact || program_count >= 2 {
+            "medium"
+        } else {
+            "low"
+        };
+        let occurrence_count = bucket.usages.len();
+
+        let mut usages = bucket.usages;
+        usages.sort_by(|a, b| a.program_name.cmp(&b.program_name).then_with(|| a.task_path.cmp(&b.task_path)));
+
+        links.push(OutLink {
+            from_table_xml_id: ft,
+            from_table: ds.tables[ft_idx].name.clone(),
+            from_col_xml_id: fc,
+            from_column: ds.tables[ft_idx].columns[fc_idx].name.clone(),
+            to_table_xml_id: tt,
+            to_table: ds.tables[tt_idx].name.clone(),
+            to_col_xml_id: tc,
+            to_column: ds.tables[tt_idx].columns[tc_idx].name.clone(),
+            via_kinds: bucket.via_kinds.into_iter().collect(),
+            link_modes: bucket.link_modes.into_iter().collect(),
+            exact_count: bucket.exact_count,
+            range_count: bucket.range_count,
+            program_count,
+            occurrence_count,
+            is_target_pk,
+            confidence: confidence.to_string(),
+            usages,
+        });
+    }
+
+    links.sort_by(|a, b| {
+        a.from_table
+            .cmp(&b.from_table)
+            .then_with(|| a.from_column.cmp(&b.from_column))
+            .then_with(|| a.to_table.cmp(&b.to_table))
+            .then_with(|| a.to_column.cmp(&b.to_column))
+    });
+    table_usages.sort_by(|a, b| {
+        a.table_name
+            .cmp(&b.table_name)
+            .then_with(|| a.program_name.cmp(&b.program_name))
+            .then_with(|| a.usage_kind.cmp(&b.usage_kind))
+    });
+    programs_out.sort_by(|a, b| a.name.cmp(&b.name).then_with(|| a.program_id.cmp(&b.program_id)));
+
+    let programs_scanned = programs_out.len();
+    ProgramScanAggregate {
+        programs_out,
+        programs_scanned,
+        programs_skipped_unused: skipped_unused,
+        subtasks_skipped_unused,
+        program_files_missing: missing,
+        links,
+        table_usages,
+        warnings: agg_warnings,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::datasources::parse_datasources_str;
+
+    #[test]
+    fn extracts_locate_range_and_parent_task_links_and_skips_unused_subtree() {
+        let ds_xml = r#"
+        <Application>
+          <DataSourceRepository>
+            <DataObjects>
+              <DataObject id="131" name="dJobs" PhysicalName="dJobs" data_source="MyFlo">
+                <Columns>
+                  <Column id="1" name="jobID"/>
+                  <Column id="22" name="jobCustomerID"/>
+                </Columns>
+                <Indexes>
+                  <Index id="1" name="pk_jobs"><Mode val="S"/><Primary val="Y"/><Segments><Segment><Column val="1"/></Segment></Segments></Index>
+                </Indexes>
+              </DataObject>
+              <DataObject id="66" name="mCustomers" PhysicalName="mCustomers" data_source="MyFlo">
+                <Columns>
+                  <Column id="1" name="cusID"/>
+                  <Column id="2" name="cusName"/>
+                </Columns>
+                <Indexes>
+                  <Index id="1" name="pk_cus"><Mode val="S"/><Primary val="Y"/><Segments><Segment><Column val="1"/></Segment></Segments></Index>
+                </Indexes>
+              </DataObject>
+            </DataObjects>
+          </DataSourceRepository>
+        </Application>"#;
+        let ds = parse_datasources_str(ds_xml, &HashMap::new()).unwrap();
+
+        let prg_xml = r#"
+        <Application>
+          <ProgramsRepository>
+            <Programs>
+              <Task MainProgram="N">
+                <Header Description="Job Details" ISN_2="1"/>
+                <Information>
+                  <DB comp="-1" obj="131"/>
+                  <InitialMode val="M"/>
+                </Information>
+                <Resource>
+                  <DB><DataObject comp="-1" obj="131"/><Access val="R"/></DB>
+                  <DB><DataObject comp="-1" obj="66"/><Access val="R"/></DB>
+                </Resource>
+                <TaskLogic>
+                  <LogicUnit>
+                    <Level val="R"/>
+                    <Type val="M"/>
+                    <LogicLines>
+                      <LogicLine><Select FieldID="1"><Column val="1"/><Type val="R"/><Condition val="Y"/></Select></LogicLine>
+                      <LogicLine><Select FieldID="2"><Column val="22"/><Type val="R"/><Condition val="Y"/></Select></LogicLine>
+                      <LogicLine><LNK Mode="R"><DB comp="-1" obj="66"/><Condition val="Y"/></LNK></LogicLine>
+                      <LogicLine><Select FieldID="3"><Column val="1"/><Type val="R"/><Locate MIN="1" MAX="1"/><Condition val="N"/></Select></LogicLine>
+                      <LogicLine><END_LINK/></LogicLine>
+                    </LogicLines>
+                  </LogicUnit>
+                </TaskLogic>
+                <Expressions>
+                  <Expression id="99"><ExpSyntax val="{0,2}"/></Expression>
+                </Expressions>
+                <Task>
+                  <Header Description="Child Lookup" ISN_2="2"/>
+                  <Information>
+                    <DB comp="-1" obj="66"/>
+                    <InitialMode val="E"/>
+                  </Information>
+                  <TaskLogic>
+                    <LogicUnit>
+                      <Level val="R"/>
+                      <Type val="M"/>
+                      <LogicLines>
+                        <LogicLine><Select FieldID="1"><Column val="1"/><Type val="R"/><Range MIN="1" MAX="1"/></Select></LogicLine>
+                      </LogicLines>
+                    </LogicUnit>
+                  </TaskLogic>
+                  <Expressions>
+                    <Expression id="1"><ExpSyntax val="{1,2}"/></Expression>
+                  </Expressions>
+                </Task>
+                <Task>
+                  <Header Description="oldCopyBU" ISN_2="3"/>
+                  <Task>
+                    <Header Description="Nested Inside BU" ISN_2="4"/>
+                    <Information><DB comp="-1" obj="66"/></Information>
+                  </Task>
+                </Task>
+              </Task>
+            </Programs>
+          </ProgramsRepository>
+        </Application>"#;
+
+        let res = scan_prg_str(prg_xml, false, false, &ds);
+        assert_eq!(res.subtasks_skipped_unused, 2);
+        assert_eq!(res.links.len(), 2);
+        assert!(res.links.iter().any(|l| l.from_table_id == 131 && l.from_col_id == 22 && l.to_table_id == 66 && l.to_col_id == 1 && l.via == "locate" && l.match_kind == "exact"));
+        assert!(res.links.iter().any(|l| l.from_table_id == 131 && l.from_col_id == 22 && l.to_table_id == 66 && l.to_col_id == 1 && l.via == "range" && l.task_path == "Job Details > Child Lookup"));
+    }
+}

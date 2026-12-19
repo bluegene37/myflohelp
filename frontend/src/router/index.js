@@ -33,6 +33,8 @@ const NotFoundView = () => import('@/views/NotFoundView.vue')
 // Gene - Dec, 17, 2026: Lazy-load dedicated public and Studio Workflows views
 const WorkflowsView = () => import('@/views/WorkflowsView.vue')
 const StudioWorkflowsView = () => import('@/views/StudioWorkflowsView.vue')
+// Gene - Dec 19, 2026: Lazy-load Studio Database Map view
+const StudioSchemaMapView = () => import('@/views/StudioSchemaMapView.vue')
 
 const routes = [
   { path: '/', name: 'home', component: HomeView },
@@ -57,6 +59,8 @@ const routes = [
       { path: 'articles', name: 'studio-articles', component: StudioArticlesView, meta: { menuKey: 'articles' } },
       // Gene - Dec, 17, 2026: Dedicated Studio Workflows manager route guarded by workflows menu key
       { path: 'workflows', name: 'studio-workflows', component: StudioWorkflowsView, meta: { menuKey: 'workflows' } },
+      // Gene - Dec 19, 2026: Database Map route guarded by schema_map menu key
+      { path: 'schema-map', name: 'studio-schema-map', component: StudioSchemaMapView, meta: { menuKey: 'schema_map' } },
       { path: 'editor/:id?', name: 'studio-editor', component: StudioEditorView, meta: { permission: 'articles.create_edit' } },
       { path: 'templates', name: 'studio-templates', component: StudioTemplatesView, meta: { menuKey: 'templates' } },
       { path: 'media', name: 'studio-media', component: StudioMediaView, meta: { menuKey: 'media' } },

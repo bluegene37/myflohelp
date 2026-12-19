@@ -16,7 +16,8 @@ from .init_db import initialize_database
 # from .routers import access_levels, ai, articles, auth, categories, context, exports, feedback_settings, imports, media, search, templates
 # Gene - Dec, 17, 2026: Mount email router and expose email_configured capability
 # Gene - Dec 17, 2026: Mount audit and email_templates routers
-from .routers import access_levels, ai, articles, audit, auth, categories, context, email, email_templates, exports, feedback_settings, imports, media, search, templates
+# Gene - Dec 19, 2026: Mount schema_map router for uniPaaS Database Map
+from .routers import access_levels, ai, articles, audit, auth, categories, context, email, email_templates, exports, feedback_settings, imports, media, schema_map, search, templates
 from .services.email_service import get_smtp_config
 from .services.exporter_pdf import find_browser_executable
 from .services.gemini_service import is_ai_configured
@@ -147,6 +148,8 @@ app.include_router(email.router)
 # Gene - Dec 17, 2026: Register audit trail, email delivery logs, and email templates routes
 app.include_router(audit.router)
 app.include_router(email_templates.router)
+# Gene - Dec 19, 2026: Register Database Map routes
+app.include_router(schema_map.router)
 
 
 # Gene - Dec, 17, 2026: Verify SQLite connectivity inside /api/health

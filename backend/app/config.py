@@ -93,6 +93,11 @@ class Settings(BaseSettings):
     # Gene - Dec, 17, 2026: Optional Resend webhook signing secret and proxy header trust flag
     myflo_resend_webhook_secret: str = ""
     myflo_trust_proxy_headers: bool = True
+    # Gene - Dec 19, 2026: Optional defaults for the uniPaaS Rust scanner and SQL Server metadata sync
+    myflo_unipaas_source_dir: str = ""
+    myflo_schema_scanner_bin: str = ""
+    myflo_schema_sql_server: str = "localhost"
+    myflo_schema_sql_database: str = "myFLODemo"
 
     _jwt_secret_is_ephemeral: bool = PrivateAttr(default=False)
 
@@ -228,6 +233,16 @@ class Settings(BaseSettings):
     @property
     def frontend_dist_dir(self) -> Path:
         return BASE_DIR / "frontend" / "dist"
+
+    # Gene - Dec 19, 2026: Resolve path to the compiled native Rust uniPaaS XML scanner binary
+    @property
+    def schema_scanner_path(self) -> Path:
+        explicit = self.myflo_schema_scanner_bin.strip()
+        if explicit:
+            p = Path(explicit)
+            return p if p.is_absolute() else (BASE_DIR / p).resolve()
+        exe_name = "unipaas-scanner.exe" if os.name == "nt" else "unipaas-scanner"
+        return BASE_DIR / "tools" / "unipaas-scanner" / "target" / "release" / exe_name
 
     @property
     def allowed_origins_list(self) -> list[str]:

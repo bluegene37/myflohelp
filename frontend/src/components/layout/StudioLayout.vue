@@ -110,6 +110,8 @@ import { computed, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import {
   BarChart3,
+  // Gene - Dec 19, 2026: Icon for Database Map menu item
+  Database,
   ExternalLink,
   FileText,
   FolderTree,
@@ -152,6 +154,8 @@ const navItems = computed(() => {
     { to: '/studio/articles', label: 'All Articles', icon: FileText, menuKey: 'articles' },
     // Gene - Dec, 17, 2026: Dedicated Studio Workflows navigation menu item
     { to: '/studio/workflows', label: 'Workflows', icon: Workflow, menuKey: 'workflows' },
+    // Gene - Dec 19, 2026: Studio Database Map navigation menu item
+    { to: '/studio/schema-map', label: 'Database Map', icon: Database, menuKey: 'schema_map' },
     { to: '/studio/templates', label: 'Templates', icon: LayoutTemplate, menuKey: 'templates' },
     { to: '/studio/media', label: 'Media Library', icon: Images, menuKey: 'media' },
     { to: '/studio/categories', label: 'Categories', icon: FolderTree, menuKey: 'categories' },

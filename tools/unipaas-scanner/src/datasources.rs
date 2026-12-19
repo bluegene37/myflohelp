@@ -1,0 +1,673 @@
+// Gene - Dec 19, 2026: Parser for uniPaaS DataSources.xml tables, columns, indexes, and foreign keys
+use crate::models::ModelDef;
+use crate::output::{OutColumn, OutForeignKey, OutIndex, OutIndexColumn, OutTable};
+use quick_xml::events::{BytesStart, Event};
+use quick_xml::Reader;
+use std::collections::{HashMap, HashSet};
+use std::fs;
+use std::path::Path;
+
+pub struct DataSourcesCatalog {
+    pub tables: Vec<OutTable>,
+    pub table_by_id: HashMap<i64, usize>,
+    pub col_by_isn: HashMap<(i64, i64), usize>,
+    pub pk_cols_by_table: HashMap<i64, HashSet<i64>>,
+    pub table_id_by_lower_name: HashMap<String, i64>,
+    pub unnamed_placeholders_skipped: usize,
+}
+
+#[derive(Default)]
+struct FolderDef {
+    name: String,
+    starts_at: usize,
+    count: usize,
+}
+
+#[derive(Default)]
+struct TempCol {
+    xml_col_id: i64,
+    ordinal: i64,
+    name: String,
+    db_column_name: String,
+    model_attr: String,
+    model_ref_id: Option<i64>,
+    phys_attr: String,
+    picture: String,
+    size_len: Option<i64>,
+    decimals: Option<i64>,
+    nullable: bool,
+    default_value: String,
+}
+
+#[derive(Default)]
+struct TempSeg {
+    ordinal_ref: Option<i64>,
+    order: String,
+}
+
+#[derive(Default)]
+struct TempIndex {
+    xml_index_id: i64,
+    name: String,
+    physical_name: String,
+    mode: String,
+    is_primary: bool,
+    is_clustered: bool,
+    segments: Vec<TempSeg>,
+}
+
+#[derive(Default)]
+struct TempTable {
+    entry_index: usize,
+    xml_id: i64,
+    name: String,
+    physical_name: String,
+    data_source: String,
+    object_type: String,
+    comment: String,
+    position_index: Option<i64>,
+    columns: Vec<TempCol>,
+    indexes: Vec<TempIndex>,
+    foreign_keys: Vec<OutForeignKey>,
+}
+
+fn attr_val(e: &BytesStart<'_>, key: &[u8]) -> Option<String> {
+    for a in e.attributes().flatten() {
+        if a.key.as_ref() == key {
+            return a.unescape_value().ok().map(|v| v.into_owned());
+        }
+    }
+    None
+}
+
+fn map_attr_type(raw: &str) -> String {
+    match raw {
+        "FIELD_ALPHA" | "A" => "ALPHA".to_string(),
+        "FIELD_UNICODE" | "U" => "UNICODE".to_string(),
+        "FIELD_NUMERIC" | "N" => "NUMERIC".to_string(),
+        "FIELD_LOGICAL" | "B" | "L" => "LOGICAL".to_string(),
+        "FIELD_DATE" | "D" => "DATE".to_string(),
+        "FIELD_TIME" | "T" => "TIME".to_string(),
+        "FIELD_BLOB" | "O" => "BLOB".to_string(),
+        other if !other.is_empty() => other.to_string(),
+        _ => "UNKNOWN".to_string(),
+    }
+}
+
+pub fn load_datasources(
+    source_dir: &Path,
+    models: &HashMap<i64, ModelDef>,
+) -> Result<DataSourcesCatalog, String> {
+    let path = source_dir.join("DataSources.xml");
+    let bytes = fs::read(&path).map_err(|e| format!("Failed to read DataSources.xml: {e}"))?;
+    let text = String::from_utf8_lossy(&bytes);
+    parse_datasources_str(&text, models)
+}
+
+pub fn parse_datasources_str(
+    xml: &str,
+    models: &HashMap<i64, ModelDef>,
+) -> Result<DataSourcesCatalog, String> {
+    let mut reader = Reader::from_str(xml);
+    reader.config_mut().trim_text(true);
+
+    let mut folders: Vec<FolderDef> = Vec::new();
+    let mut cur_folder: Option<FolderDef> = None;
+
+    let mut temp_tables: Vec<TempTable> = Vec::new();
+    let mut entry_counter: usize = 0;
+
+    let mut cur_table: Option<TempTable> = None;
+    let mut cur_col: Option<TempCol> = None;
+    let mut in_col_prop = false;
+    let mut prop_depth: usize = 0;
+    let mut cur_index: Option<TempIndex> = None;
+    let mut cur_seg: Option<TempSeg> = None;
+    let mut cur_fk: Option<OutForeignKey> = None;
+
+    let mut buf = Vec::new();
+
+    loop {
+        match reader.read_event_into(&mut buf) {
+            Ok(Event::Start(ref e)) => match e.name().as_ref() {
+                b"Folder" => {
+                    cur_folder = Some(FolderDef::default());
+                }
+                b"Name" if cur_folder.is_some() => {
+                    if let Some(ref mut f) = cur_folder {
+                        f.name = attr_val(e, b"val").unwrap_or_default();
+                    }
+                }
+                b"DataObject" if cur_table.is_none() => {
+                    entry_counter += 1;
+                    let mut t = TempTable::default();
+                    t.entry_index = entry_counter;
+                    t.xml_id = attr_val(e, b"id").and_then(|s| s.parse().ok()).unwrap_or(0);
+                    t.name = attr_val(e, b"name").unwrap_or_default();
+                    t.physical_name = attr_val(e, b"PhysicalName").unwrap_or_default();
+                    t.data_source = attr_val(e, b"data_source").unwrap_or_default();
+                    t.comment = attr_val(e, b"Comment").unwrap_or_default();
+                    cur_table = Some(t);
+                }
+                b"Column" if cur_table.is_some() && cur_index.is_none() && cur_fk.is_none() => {
+                    let ordinal = cur_table.as_ref().unwrap().columns.len() as i64 + 1;
+                    cur_col = Some(TempCol {
+                        xml_col_id: attr_val(e, b"id").and_then(|s| s.parse().ok()).unwrap_or(ordinal),
+                        ordinal,
+                        name: attr_val(e, b"name").unwrap_or_default(),
+                        ..Default::default()
+                    });
+                    in_col_prop = false;
+                    prop_depth = 0;
+                }
+                b"PropertyList" if cur_col.is_some() => {
+                    prop_depth += 1;
+                    if prop_depth == 1 && attr_val(e, b"model").as_deref() == Some("FIELD") {
+                        in_col_prop = true;
+                    }
+                }
+                b"Index" if cur_table.is_some() => {
+                    cur_index = Some(TempIndex {
+                        xml_index_id: attr_val(e, b"id").and_then(|s| s.parse().ok()).unwrap_or(0),
+                        name: attr_val(e, b"name").unwrap_or_default(),
+                        ..Default::default()
+                    });
+                }
+                b"Segment" if cur_index.is_some() => {
+                    cur_seg = Some(TempSeg {
+                        ordinal_ref: None,
+                        order: "A".to_string(),
+                    });
+                }
+                b"ForeignKey" if cur_table.is_some() => {
+                    cur_fk = Some(OutForeignKey {
+                        name: attr_val(e, b"name").unwrap_or_default(),
+                        from_column: attr_val(e, b"Column").unwrap_or_default(),
+                        to_table_xml_id: attr_val(e, b"Table").and_then(|s| s.parse().ok()),
+                        to_column: attr_val(e, b"RefColumn").unwrap_or_default(),
+                    });
+                }
+                _ => {
+                    apply_scalar_tag(
+                        e,
+                        &mut cur_folder,
+                        &mut cur_table,
+                        &mut cur_col,
+                        in_col_prop && prop_depth == 1,
+                        &mut cur_index,
+                        &mut cur_seg,
+                    );
+                }
+            },
+            Ok(Event::Empty(ref e)) => match e.name().as_ref() {
+                b"DataObject" if cur_table.is_none() => {
+                    entry_counter += 1;
+                }
+                // Gene - Dec 19, 2026: Support self-closing <Column id="..." name="..."/> entries
+                b"Column" if cur_table.is_some() && cur_index.is_none() && cur_fk.is_none() => {
+                    let t = cur_table.as_mut().unwrap();
+                    let ordinal = t.columns.len() as i64 + 1;
+                    t.columns.push(TempCol {
+                        xml_col_id: attr_val(e, b"id").and_then(|s| s.parse().ok()).unwrap_or(ordinal),
+                        ordinal,
+                        name: attr_val(e, b"name").unwrap_or_default(),
+                        ..Default::default()
+                    });
+                }
+                b"ForeignKey" if cur_table.is_some() => {
+                    if let Some(ref mut t) = cur_table {
+                        t.foreign_keys.push(OutForeignKey {
+                            name: attr_val(e, b"name").unwrap_or_default(),
+                            from_column: attr_val(e, b"Column").unwrap_or_default(),
+                            to_table_xml_id: attr_val(e, b"Table").and_then(|s| s.parse().ok()),
+                            to_column: attr_val(e, b"RefColumn").unwrap_or_default(),
+                        });
+                    }
+                }
+                _ => {
+                    apply_scalar_tag(
+                        e,
+                        &mut cur_folder,
+                        &mut cur_table,
+                        &mut cur_col,
+                        in_col_prop && prop_depth == 1,
+                        &mut cur_index,
+                        &mut cur_seg,
+                    );
+                }
+            },
+            Ok(Event::End(ref e)) => match e.name().as_ref() {
+                b"Folder" => {
+                    if let Some(f) = cur_folder.take() {
+                        if !f.name.is_empty() && f.starts_at > 0 && f.count > 0 {
+                            folders.push(f);
+                        }
+                    }
+                }
+                b"PropertyList" if cur_col.is_some() => {
+                    if prop_depth == 1 {
+                        in_col_prop = false;
+                    }
+                    if prop_depth > 0 {
+                        prop_depth -= 1;
+                    }
+                }
+                b"Column" if cur_col.is_some() && cur_index.is_none() => {
+                    if let (Some(ref mut t), Some(c)) = (&mut cur_table, cur_col.take()) {
+                        t.columns.push(c);
+                    }
+                    in_col_prop = false;
+                    prop_depth = 0;
+                }
+                b"Segment" if cur_seg.is_some() => {
+                    if let (Some(ref mut idx), Some(seg)) = (&mut cur_index, cur_seg.take()) {
+                        idx.segments.push(seg);
+                    }
+                }
+                b"Index" if cur_index.is_some() => {
+                    if let (Some(ref mut t), Some(idx)) = (&mut cur_table, cur_index.take()) {
+                        t.indexes.push(idx);
+                    }
+                }
+                b"ForeignKey" if cur_fk.is_some() => {
+                    if let (Some(ref mut t), Some(fk)) = (&mut cur_table, cur_fk.take()) {
+                        t.foreign_keys.push(fk);
+                    }
+                }
+                b"DataObject" if cur_table.is_some() => {
+                    if let Some(t) = cur_table.take() {
+                        temp_tables.push(t);
+                    }
+                }
+                _ => {}
+            },
+            Ok(Event::Eof) => break,
+            Err(e) => return Err(format!("XML parse error in DataSources.xml: {e}")),
+            _ => {}
+        }
+        buf.clear();
+    }
+
+    let mut folder_by_entry: HashMap<usize, String> = HashMap::new();
+    for f in folders {
+        for pos in f.starts_at..(f.starts_at + f.count) {
+            folder_by_entry.insert(pos, f.name.clone());
+        }
+    }
+
+    let mut tables = Vec::new();
+    let mut table_by_id = HashMap::new();
+    let mut col_by_isn = HashMap::new();
+    let mut pk_cols_by_table: HashMap<i64, HashSet<i64>> = HashMap::new();
+    let mut table_id_by_lower_name = HashMap::new();
+    let mut unnamed_placeholders_skipped = 0usize;
+
+    for t in temp_tables {
+        if t.name.is_empty() && t.physical_name.is_empty() {
+            unnamed_placeholders_skipped += 1;
+            continue;
+        }
+        let name = if t.name.is_empty() {
+            t.physical_name.clone()
+        } else {
+            t.name.clone()
+        };
+        let physical_name = if t.physical_name.is_empty() {
+            name.clone()
+        } else {
+            t.physical_name.clone()
+        };
+        let folder_name = folder_by_entry
+            .get(&t.entry_index)
+            .cloned()
+            .unwrap_or_default();
+
+        let mut out_cols = Vec::with_capacity(t.columns.len());
+        for c in &t.columns {
+            let model_def = c.model_ref_id.and_then(|mid| models.get(&mid));
+            let raw_type = if !c.model_attr.is_empty() {
+                c.model_attr.as_str()
+            } else if let Some(md) = model_def {
+                md.attr_obj.as_str()
+            } else {
+                c.phys_attr.as_str()
+            };
+            let picture = if !c.picture.is_empty() {
+                c.picture.clone()
+            } else {
+                model_def.map(|m| m.picture.clone()).unwrap_or_default()
+            };
+            let size_len = c.size_len.or_else(|| model_def.and_then(|m| m.size_len));
+            let decimals = c.decimals.or_else(|| model_def.and_then(|m| m.decimals));
+            let db_col = if c.db_column_name.is_empty() {
+                c.name.clone()
+            } else {
+                c.db_column_name.clone()
+            };
+            let col_idx = out_cols.len();
+            col_by_isn.insert((t.xml_id, c.xml_col_id), col_idx);
+            out_cols.push(OutColumn {
+                xml_col_id: c.xml_col_id,
+                ordinal: c.ordinal,
+                name: c.name.clone(),
+                db_column_name: db_col,
+                data_type: map_attr_type(raw_type),
+                picture,
+                size_len,
+                decimals,
+                nullable: c.nullable,
+                default_value: c.default_value.clone(),
+            });
+        }
+
+        let pk_set = pk_cols_by_table.entry(t.xml_id).or_default();
+        let mut out_indexes = Vec::with_capacity(t.indexes.len());
+        for idx in &t.indexes {
+            let is_position_index = t.position_index == Some(idx.xml_index_id);
+            let is_unique = idx.mode == "S";
+            let mut seg_cols = Vec::new();
+            for (pos, seg) in idx.segments.iter().enumerate() {
+                // Gene - Dec 19, 2026: Index Segment Column val is a 1-based ordinal into <Columns>, NOT an ISN id
+                let Some(ord_ref) = seg.ordinal_ref else {
+                    continue;
+                };
+                if ord_ref >= 1 && (ord_ref as usize) <= out_cols.len() {
+                    let target_col = &out_cols[(ord_ref - 1) as usize];
+                    if idx.is_primary || is_unique {
+                        pk_set.insert(target_col.xml_col_id);
+                    }
+                    seg_cols.push(OutIndexColumn {
+                        name: target_col.name.clone(),
+                        db_column_name: target_col.db_column_name.clone(),
+                        xml_col_id: Some(target_col.xml_col_id),
+                        ordinal: pos as i64 + 1,
+                        order: if seg.order == "D" {
+                            "DESC".to_string()
+                        } else {
+                            "ASC".to_string()
+                        },
+                    });
+                }
+            }
+            let idx_name = if idx.name.is_empty() {
+                idx.physical_name.clone()
+            } else {
+                idx.name.clone()
+            };
+            let idx_phys = if idx.physical_name.is_empty() {
+                idx_name.clone()
+            } else {
+                idx.physical_name.clone()
+            };
+            out_indexes.push(OutIndex {
+                xml_index_id: idx.xml_index_id,
+                name: idx_name,
+                physical_name: idx_phys,
+                is_primary: idx.is_primary,
+                is_position_index,
+                is_unique,
+                is_clustered: idx.is_clustered,
+                columns: seg_cols,
+            });
+        }
+
+        let t_idx = tables.len();
+        table_by_id.insert(t.xml_id, t_idx);
+        table_id_by_lower_name
+            .entry(physical_name.to_ascii_lowercase())
+            .or_insert(t.xml_id);
+        table_id_by_lower_name
+            .entry(name.to_ascii_lowercase())
+            .or_insert(t.xml_id);
+
+        tables.push(OutTable {
+            xml_id: t.xml_id,
+            name,
+            physical_name,
+            data_source: t.data_source,
+            folder_name,
+            object_type: if t.object_type.is_empty() {
+                "T".to_string()
+            } else {
+                t.object_type
+            },
+            comment: t.comment,
+            position_index: t.position_index,
+            columns: out_cols,
+            indexes: out_indexes,
+            foreign_keys: t.foreign_keys,
+        });
+    }
+
+    Ok(DataSourcesCatalog {
+        tables,
+        table_by_id,
+        col_by_isn,
+        pk_cols_by_table,
+        table_id_by_lower_name,
+        unnamed_placeholders_skipped,
+    })
+}
+
+fn apply_scalar_tag(
+    e: &BytesStart<'_>,
+    cur_folder: &mut Option<FolderDef>,
+    cur_table: &mut Option<TempTable>,
+    cur_col: &mut Option<TempCol>,
+    in_col_prop_top: bool,
+    cur_index: &mut Option<TempIndex>,
+    cur_seg: &mut Option<TempSeg>,
+) {
+    let tag = e.name();
+    if let Some(f) = cur_folder.as_mut() {
+        match tag.as_ref() {
+            b"Name" => {
+                if let Some(v) = attr_val(e, b"val") {
+                    f.name = v;
+                }
+            }
+            b"StartsAt" => {
+                f.starts_at = attr_val(e, b"val").and_then(|s| s.parse().ok()).unwrap_or(0);
+            }
+            b"NumberOfEntries" => {
+                f.count = attr_val(e, b"val").and_then(|s| s.parse().ok()).unwrap_or(0);
+            }
+            _ => {}
+        }
+        return;
+    }
+
+    if let Some(seg) = cur_seg.as_mut() {
+        match tag.as_ref() {
+            b"Column" => {
+                seg.ordinal_ref = attr_val(e, b"val").and_then(|s| s.parse().ok());
+            }
+            b"Order" => {
+                if let Some(v) = attr_val(e, b"val") {
+                    seg.order = v;
+                }
+            }
+            _ => {}
+        }
+        return;
+    }
+
+    if let Some(idx) = cur_index.as_mut() {
+        match tag.as_ref() {
+            b"Mode" => {
+                if let Some(v) = attr_val(e, b"val") {
+                    idx.mode = v;
+                }
+            }
+            b"PhysicalName" => {
+                if let Some(v) = attr_val(e, b"val") {
+                    idx.physical_name = v;
+                }
+            }
+            b"Clustered" => {
+                idx.is_clustered = attr_val(e, b"val").as_deref() == Some("Y");
+            }
+            b"Primary" => {
+                idx.is_primary = attr_val(e, b"val").as_deref() == Some("Y");
+            }
+            _ => {}
+        }
+        return;
+    }
+
+    if let Some(col) = cur_col.as_mut() {
+        if in_col_prop_top {
+            match tag.as_ref() {
+                b"Model" => {
+                    if let Some(a) = attr_val(e, b"attr_obj") {
+                        col.model_attr = a;
+                    }
+                    if let Some(o) = attr_val(e, b"obj") {
+                        col.model_ref_id = o.parse().ok();
+                    }
+                }
+                b"Picture" => {
+                    if let Some(p) = attr_val(e, b"valUnicode").or_else(|| attr_val(e, b"val")) {
+                        col.picture = p;
+                    }
+                }
+                b"Size" => {
+                    col.size_len = attr_val(e, b"val").and_then(|s| s.parse().ok());
+                }
+                b"_Dec" => {
+                    col.decimals = attr_val(e, b"val").and_then(|s| s.parse().ok());
+                }
+                b"DbColumnName" => {
+                    if let Some(d) = attr_val(e, b"val") {
+                        col.db_column_name = d;
+                    }
+                }
+                b"DatabaseDefault" => {
+                    if let Some(d) = attr_val(e, b"valUnicode").or_else(|| attr_val(e, b"val")) {
+                        col.default_value = d;
+                    }
+                }
+                b"_FieldPhysical" => {
+                    if let Some(a) = attr_val(e, b"attribute") {
+                        col.phys_attr = a;
+                    }
+                    if let Some(n) = attr_val(e, b"allowed_null") {
+                        col.nullable = n == "Y";
+                    }
+                    if col.size_len.is_none() {
+                        col.size_len = attr_val(e, b"Size").and_then(|s| s.parse().ok());
+                    }
+                    if col.picture.is_empty() {
+                        if let Some(p) = attr_val(e, b"PIC_U") {
+                            col.picture = p;
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        return;
+    }
+
+    if let Some(t) = cur_table.as_mut() {
+        match tag.as_ref() {
+            b"ObjectType" => {
+                if let Some(v) = attr_val(e, b"val") {
+                    t.object_type = v;
+                }
+            }
+            b"PositionIndex" => {
+                t.position_index = attr_val(e, b"val").and_then(|s| s.parse().ok());
+            }
+            _ => {}
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn resolves_index_segments_by_one_based_ordinal_not_isn_id() {
+        let xml = r#"
+        <Application>
+          <Header>
+            <Folders>
+              <Folder id="1">
+                <Name val="Core"/>
+                <StartsAt val="1"/>
+                <NumberOfEntries val="1"/>
+              </Folder>
+            </Folders>
+          </Header>
+          <DataSourceRepository>
+            <DataObjects>
+              <DataObject id="1" name="dSample" PhysicalName="dSample" data_source="MyFlo">
+                <PositionIndex val="1"/>
+                <Columns>
+                  <Column id="10" name="colFirst">
+                    <PropertyList model="FIELD">
+                      <Model attr_obj="FIELD_NUMERIC"/>
+                      <DbColumnName val="colFirst"/>
+                      <Size val="4"/>
+                    </PropertyList>
+                  </Column>
+                  <Column id="87" name="colGuid">
+                    <PropertyList model="FIELD">
+                      <Model attr_obj="FIELD_ALPHA"/>
+                      <DbColumnName val="colGuid"/>
+                      <Size val="36"/>
+                    </PropertyList>
+                  </Column>
+                  <Column id="2" name="colOther">
+                    <PropertyList model="FIELD">
+                      <Model attr_obj="FIELD_ALPHA"/>
+                      <DbColumnName val="colOther"/>
+                      <Size val="20"/>
+                    </PropertyList>
+                  </Column>
+                </Columns>
+                <Indexes>
+                  <Index id="1" name="pk_sample">
+                    <Mode val="S"/>
+                    <Clustered val="Y"/>
+                    <Primary val="Y"/>
+                    <Segments>
+                      <Segment><Column val="1"/><Order val="A"/></Segment>
+                    </Segments>
+                  </Index>
+                  <Index id="2" name="idx_guid">
+                    <Mode val="N"/>
+                    <Primary val="N"/>
+                    <Segments>
+                      <Segment><Column val="2"/><Order val="D"/></Segment>
+                    </Segments>
+                  </Index>
+                  <Index id="3" name="idx_empty_seg">
+                    <Mode val="N"/>
+                    <Primary val="N"/>
+                    <Segments>
+                      <Segment><Order val="A"/></Segment>
+                    </Segments>
+                  </Index>
+                </Indexes>
+                <ForeignKeys/>
+              </DataObject>
+            </DataObjects>
+          </DataSourceRepository>
+        </Application>
+        "#;
+        let models = HashMap::new();
+        let cat = parse_datasources_str(xml, &models).unwrap();
+        assert_eq!(cat.tables.len(), 1);
+        let t = &cat.tables[0];
+        assert_eq!(t.folder_name, "Core");
+        assert_eq!(t.indexes[0].columns[0].name, "colFirst");
+        // Ordinal 2 MUST resolve to colGuid (ISN 87), NOT colOther (ISN 2)
+        assert_eq!(t.indexes[1].columns[0].name, "colGuid");
+        assert_eq!(t.indexes[1].columns[0].xml_col_id, Some(87));
+        assert_eq!(t.indexes[1].columns[0].order, "DESC");
+        assert_eq!(t.indexes[2].columns.len(), 0);
+    }
+}

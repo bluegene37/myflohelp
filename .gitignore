@@ -10,6 +10,8 @@ __pycache__/
 *.py[cod]
 *$py.class
 .pytest_cache/
+# Gene - Dec 19, 2026: Ignore compiled Rust scanner build artifacts
+tools/unipaas-scanner/target/
 # Gene - Dec, 16, 2026: Ignore env files (except template) and local key/cert files
 # .env
 .env*

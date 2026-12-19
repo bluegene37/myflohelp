@@ -10,6 +10,8 @@ backend/tests/
 backend/scripts/
 deploy/
 .pytest_cache/
+# Gene - Dec 19, 2026: Exclude Rust scanner build artifacts and sources from Vercel uploads
+tools/
 **/__pycache__/
 *.py[cod]
 .env

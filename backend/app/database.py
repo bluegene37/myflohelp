@@ -398,6 +398,189 @@ CREATE VIRTUAL TABLE IF NOT EXISTS articles_fts USING fts5(
     body,
     tokenize='porter unicode61'
 );
+
+-- Gene - Dec 19, 2026: Normalized uniPaaS XML schema map, inferred Range/Locate links, SQL indexes/PKs/FKs, and program usages
+CREATE TABLE IF NOT EXISTS schema_scans (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    source_dir TEXT NOT NULL DEFAULT '',
+    scanner_version TEXT NOT NULL DEFAULT '',
+    include_unused INTEGER NOT NULL DEFAULT 0,
+    include_orphans INTEGER NOT NULL DEFAULT 0,
+    sql_server TEXT NOT NULL DEFAULT '',
+    sql_database TEXT NOT NULL DEFAULT '',
+    sql_synced_at TEXT NOT NULL DEFAULT '',
+    tables_count INTEGER NOT NULL DEFAULT 0,
+    columns_count INTEGER NOT NULL DEFAULT 0,
+    indexes_count INTEGER NOT NULL DEFAULT 0,
+    sql_indexes_count INTEGER NOT NULL DEFAULT 0,
+    pk_tables_count INTEGER NOT NULL DEFAULT 0,
+    sql_fk_count INTEGER NOT NULL DEFAULT 0,
+    links_count INTEGER NOT NULL DEFAULT 0,
+    link_usages_count INTEGER NOT NULL DEFAULT 0,
+    table_usages_count INTEGER NOT NULL DEFAULT 0,
+    programs_listed INTEGER NOT NULL DEFAULT 0,
+    programs_scanned INTEGER NOT NULL DEFAULT 0,
+    programs_skipped_unused INTEGER NOT NULL DEFAULT 0,
+    subtasks_skipped_unused INTEGER NOT NULL DEFAULT 0,
+    duration_ms INTEGER NOT NULL DEFAULT 0,
+    warnings_json TEXT NOT NULL DEFAULT '[]',
+    scanned_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS schema_tables (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    scan_id INTEGER NOT NULL REFERENCES schema_scans(id) ON DELETE CASCADE,
+    xml_id INTEGER,
+    name TEXT NOT NULL,
+    physical_name TEXT NOT NULL DEFAULT '',
+    data_source TEXT NOT NULL DEFAULT '',
+    folder_name TEXT NOT NULL DEFAULT '',
+    object_type TEXT NOT NULL DEFAULT 'T',
+    comment TEXT NOT NULL DEFAULT '',
+    position_index INTEGER,
+    sql_schema TEXT NOT NULL DEFAULT '',
+    in_xml INTEGER NOT NULL DEFAULT 1,
+    in_sql INTEGER NOT NULL DEFAULT 0,
+    sql_row_count INTEGER,
+    column_count INTEGER NOT NULL DEFAULT 0,
+    index_count INTEGER NOT NULL DEFAULT 0,
+    sql_index_count INTEGER NOT NULL DEFAULT 0,
+    pk_columns_json TEXT NOT NULL DEFAULT '[]',
+    outgoing_link_count INTEGER NOT NULL DEFAULT 0,
+    incoming_link_count INTEGER NOT NULL DEFAULT 0,
+    program_usage_count INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE INDEX IF NOT EXISTS idx_schema_tables_scan_name ON schema_tables(scan_id, name);
+CREATE INDEX IF NOT EXISTS idx_schema_tables_scan_phys ON schema_tables(scan_id, physical_name);
+CREATE INDEX IF NOT EXISTS idx_schema_tables_scan_ds ON schema_tables(scan_id, data_source);
+CREATE INDEX IF NOT EXISTS idx_schema_tables_scan_folder ON schema_tables(scan_id, folder_name);
+
+CREATE TABLE IF NOT EXISTS schema_columns (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    scan_id INTEGER NOT NULL REFERENCES schema_scans(id) ON DELETE CASCADE,
+    table_id INTEGER NOT NULL REFERENCES schema_tables(id) ON DELETE CASCADE,
+    xml_col_id INTEGER,
+    ordinal INTEGER NOT NULL DEFAULT 0,
+    name TEXT NOT NULL,
+    db_column_name TEXT NOT NULL DEFAULT '',
+    data_type TEXT NOT NULL DEFAULT '',
+    sql_data_type TEXT NOT NULL DEFAULT '',
+    picture TEXT NOT NULL DEFAULT '',
+    size_len INTEGER,
+    decimals INTEGER,
+    nullable INTEGER NOT NULL DEFAULT 0,
+    default_value TEXT NOT NULL DEFAULT '',
+    is_pk_xml INTEGER NOT NULL DEFAULT 0,
+    is_pk_sql INTEGER NOT NULL DEFAULT 0,
+    is_fk_sql INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE INDEX IF NOT EXISTS idx_schema_cols_table ON schema_columns(scan_id, table_id, ordinal);
+CREATE INDEX IF NOT EXISTS idx_schema_cols_name ON schema_columns(scan_id, name);
+
+CREATE TABLE IF NOT EXISTS schema_indexes (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    scan_id INTEGER NOT NULL REFERENCES schema_scans(id) ON DELETE CASCADE,
+    table_id INTEGER NOT NULL REFERENCES schema_tables(id) ON DELETE CASCADE,
+    xml_index_id INTEGER,
+    name TEXT NOT NULL,
+    physical_name TEXT NOT NULL DEFAULT '',
+    source TEXT NOT NULL DEFAULT 'xml_only' CHECK(source IN ('xml_only','sql_only','both')),
+    index_type TEXT NOT NULL DEFAULT '',
+    is_primary INTEGER NOT NULL DEFAULT 0,
+    is_position_index INTEGER NOT NULL DEFAULT 0,
+    is_unique INTEGER NOT NULL DEFAULT 0,
+    is_unique_constraint INTEGER NOT NULL DEFAULT 0,
+    is_clustered INTEGER NOT NULL DEFAULT 0,
+    columns_json TEXT NOT NULL DEFAULT '[]',
+    included_columns_json TEXT NOT NULL DEFAULT '[]',
+    filter_definition TEXT NOT NULL DEFAULT ''
+);
+
+CREATE INDEX IF NOT EXISTS idx_schema_indexes_table ON schema_indexes(scan_id, table_id);
+
+CREATE TABLE IF NOT EXISTS schema_links (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    scan_id INTEGER NOT NULL REFERENCES schema_scans(id) ON DELETE CASCADE,
+    from_table_id INTEGER NOT NULL REFERENCES schema_tables(id) ON DELETE CASCADE,
+    from_col_name TEXT NOT NULL,
+    from_col_xml_id INTEGER,
+    to_table_id INTEGER NOT NULL REFERENCES schema_tables(id) ON DELETE CASCADE,
+    to_col_name TEXT NOT NULL,
+    to_col_xml_id INTEGER,
+    link_origin TEXT NOT NULL DEFAULT 'unipaas' CHECK(link_origin IN ('unipaas','sql_fk','both')),
+    fk_name TEXT NOT NULL DEFAULT '',
+    via_kinds_json TEXT NOT NULL DEFAULT '[]',
+    link_modes_json TEXT NOT NULL DEFAULT '[]',
+    exact_count INTEGER NOT NULL DEFAULT 0,
+    range_count INTEGER NOT NULL DEFAULT 0,
+    program_count INTEGER NOT NULL DEFAULT 0,
+    occurrence_count INTEGER NOT NULL DEFAULT 0,
+    is_target_pk INTEGER NOT NULL DEFAULT 0,
+    confidence TEXT NOT NULL DEFAULT 'low' CHECK(confidence IN ('high','medium','low'))
+);
+
+CREATE INDEX IF NOT EXISTS idx_schema_links_from ON schema_links(scan_id, from_table_id);
+CREATE INDEX IF NOT EXISTS idx_schema_links_to ON schema_links(scan_id, to_table_id);
+CREATE INDEX IF NOT EXISTS idx_schema_links_conf ON schema_links(scan_id, confidence);
+CREATE INDEX IF NOT EXISTS idx_schema_links_origin ON schema_links(scan_id, link_origin);
+
+CREATE TABLE IF NOT EXISTS schema_link_usages (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    scan_id INTEGER NOT NULL REFERENCES schema_scans(id) ON DELETE CASCADE,
+    link_id INTEGER NOT NULL REFERENCES schema_links(id) ON DELETE CASCADE,
+    program_id INTEGER NOT NULL,
+    program_name TEXT NOT NULL,
+    program_file TEXT NOT NULL DEFAULT '',
+    program_folder TEXT NOT NULL DEFAULT '',
+    task_path TEXT NOT NULL DEFAULT '',
+    via TEXT NOT NULL DEFAULT '',
+    link_mode TEXT NOT NULL DEFAULT '',
+    match_kind TEXT NOT NULL DEFAULT '',
+    resolution TEXT NOT NULL DEFAULT 'direct',
+    expression_snippet TEXT NOT NULL DEFAULT '',
+    is_unused INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE INDEX IF NOT EXISTS idx_schema_link_usages_link ON schema_link_usages(scan_id, link_id);
+CREATE INDEX IF NOT EXISTS idx_schema_link_usages_prog ON schema_link_usages(scan_id, program_id);
+
+CREATE TABLE IF NOT EXISTS schema_table_usages (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    scan_id INTEGER NOT NULL REFERENCES schema_scans(id) ON DELETE CASCADE,
+    table_id INTEGER NOT NULL REFERENCES schema_tables(id) ON DELETE CASCADE,
+    program_id INTEGER NOT NULL,
+    program_name TEXT NOT NULL,
+    program_file TEXT NOT NULL DEFAULT '',
+    program_folder TEXT NOT NULL DEFAULT '',
+    task_path TEXT NOT NULL DEFAULT '',
+    usage_kind TEXT NOT NULL DEFAULT '',
+    access_mode TEXT NOT NULL DEFAULT 'R',
+    initial_mode TEXT NOT NULL DEFAULT '',
+    is_unused INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE INDEX IF NOT EXISTS idx_schema_table_usages_table ON schema_table_usages(scan_id, table_id, usage_kind);
+CREATE INDEX IF NOT EXISTS idx_schema_table_usages_prog ON schema_table_usages(scan_id, program_id);
+
+CREATE TABLE IF NOT EXISTS schema_programs (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    scan_id INTEGER NOT NULL REFERENCES schema_scans(id) ON DELETE CASCADE,
+    program_id INTEGER NOT NULL,
+    name TEXT NOT NULL,
+    public_name TEXT NOT NULL DEFAULT '',
+    folder_name TEXT NOT NULL DEFAULT '',
+    filename TEXT NOT NULL DEFAULT '',
+    task_type TEXT NOT NULL DEFAULT '',
+    last_modified TEXT NOT NULL DEFAULT '',
+    is_unused INTEGER NOT NULL DEFAULT 0,
+    is_orphan INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE INDEX IF NOT EXISTS idx_schema_programs_scan ON schema_programs(scan_id, program_id);
+CREATE INDEX IF NOT EXISTS idx_schema_programs_name ON schema_programs(scan_id, name);
 """
 
 

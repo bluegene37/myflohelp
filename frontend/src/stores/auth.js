@@ -20,7 +20,7 @@ export const useAuthStore = defineStore('auth', () => {
     }
     return user.value.role === 'admin'
       ? key !== 'access_levels'
-      : !['settings', 'access_levels', 'email_templates', 'audit_logs'].includes(key)
+      : !['settings', 'access_levels', 'email_templates', 'audit_logs', 'schema_map'].includes(key)
   }
 
   function hasPermission(key) {
@@ -47,6 +47,8 @@ export const useAuthStore = defineStore('auth', () => {
       ['articles', '/studio/articles'],
       // Gene - Dec, 17, 2026: Allow Workflows as fallback landing route
       ['workflows', '/studio/workflows'],
+      // Gene - Dec 19, 2026: Allow Database Map as fallback landing route
+      ['schema_map', '/studio/schema-map'],
       ['triage', '/studio/triage'],
       ['import', '/studio/import'],
       ['templates', '/studio/templates'],

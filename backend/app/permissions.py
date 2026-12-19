@@ -36,6 +36,13 @@ MENU_CATALOG: list[dict[str, Any]] = [
         "description": "Create and manage visual business flows, charts, and Mermaid diagrams.",
         "super_admin_only": False,
     },
+    # Gene - Dec 19, 2026: Database & Schema Map menu for uniPaaS tables, Range/Locate links, and SQL indexes
+    {
+        "key": "schema_map",
+        "label": "Database Map",
+        "description": "Explore uniPaaS tables, inferred Range/Locate column links, SQL indexes, keys, and program usage.",
+        "super_admin_only": False,
+    },
     {
         "key": "templates",
         "label": "Templates",
@@ -230,6 +237,14 @@ PERMISSION_CATALOG: list[dict[str, Any]] = [
         "description": "Inspect and export outgoing SMTP delivery logs and error details.",
         "super_admin_only": False,
     },
+    # Gene - Dec 19, 2026: Permission to trigger uniPaaS XML scans, SQL Server metadata syncs, and snapshot imports
+    {
+        "key": "schema_map.scan",
+        "group": "Database & Schema Map",
+        "label": "Run Schema & SQL Scans",
+        "description": "Run the Rust uniPaaS XML scanner, sync SQL Server metadata, and import schema snapshots.",
+        "super_admin_only": False,
+    },
 ]
 
 AUDIENCE_CATALOG: list[dict[str, Any]] = [
@@ -372,10 +387,10 @@ DEFAULT_ACCESS_LEVELS: list[dict[str, Any]] = [
         #     ALL_MENU_KEYS,
         #     {"dashboard", "import", "triage", "articles", "templates", "media", "categories"},
         # ),
-        # Gene - Dec, 17, 2026: Include workflows menu by default for developer access level
+        # Gene - Dec 19, 2026: Include schema_map menu and scan permission by default for developer access level
         "menus": _dict_for(
             ALL_MENU_KEYS,
-            {"dashboard", "import", "triage", "articles", "workflows", "templates", "media", "categories"},
+            {"dashboard", "import", "triage", "articles", "workflows", "schema_map", "templates", "media", "categories"},
         ),
         "permissions": _dict_for(
             ALL_PERMISSION_KEYS,
@@ -386,6 +401,7 @@ DEFAULT_ACCESS_LEVELS: list[dict[str, Any]] = [
                 "ai.standardize",
                 "templates.manage",
                 "media.upload",
+                "schema_map.scan",
             },
         ),
         "audiences": ["public", "internal", "developer"],
