@@ -2,7 +2,15 @@
 import re
 from typing import Any
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
-from ..auth import require_permission, require_roles, require_staff
+# from ..auth import require_permission, require_roles, require_staff
+# Gene - Dec, 19, 2026: enforce audience access when reading or updating categorized images
+from ..auth import (
+    allowed_audiences_for_user,
+    ensure_can_access_audience,
+    require_permission,
+    require_roles,
+    require_staff,
+)
 from ..config import get_settings
 from ..database import get_db
 from ..models.schemas import MediaUpdateRequest
@@ -11,6 +19,52 @@ from ..services.audit_service import log_audit
 router = APIRouter(prefix="/api/v1/media", tags=["media"])
 
 MEDIA_REF_RE = re.compile(r"/media/([A-Za-z0-9._-]+)")
+
+# Gene - Dec, 19, 2026: join category metadata and validate category access for media assets
+_MEDIA_SELECT = """
+    SELECT m.*,
+           c.name AS category_name,
+           c.slug AS category_slug,
+           c.default_audience AS category_audience
+    FROM media_assets m
+    LEFT JOIN categories c ON c.id = m.category_id
+"""
+
+
+def _fetch_media_row(conn, media_id: int):
+    return conn.execute(f"{_MEDIA_SELECT} WHERE m.id = ?", (media_id,)).fetchone()
+
+
+def _serialize_media_row(r) -> dict[str, Any]:
+    return {
+        "id": r["id"],
+        "sha256": r["sha256"],
+        "filename": r["filename"],
+        "mime_type": r["mime_type"],
+        "width": r["width"],
+        "height": r["height"],
+        "size_bytes": r["size_bytes"],
+        "storage_path": r["storage_path"],
+        "url": f"/media/{r['storage_path']}",
+        "alt_text": r["alt_text"],
+        "category_id": r["category_id"],
+        "category_name": r["category_name"],
+        "category_slug": r["category_slug"],
+        "created_at": r["created_at"],
+    }
+
+
+def resolve_media_category(conn, user, category_id: int | None) -> int | None:
+    if category_id is None:
+        return None
+    cat = conn.execute(
+        "SELECT id, default_audience FROM categories WHERE id = ?",
+        (category_id,),
+    ).fetchone()
+    if not cat:
+        raise HTTPException(status_code=400, detail="Category not found")
+    ensure_can_access_audience(user, cat["default_audience"])
+    return cat["id"]
 
 
 def _collect_usage_map(conn) -> dict[str, list[dict[str, Any]]]:
@@ -28,37 +82,64 @@ def _collect_usage_map(conn) -> dict[str, list[dict[str, Any]]]:
 @router.get("")
 def list_media(
     q: str | None = Query(default=None),
+    # unused_only: bool = Query(default=False),
+    # limit: int = Query(default=120, ge=1, le=500),
+    # user=Depends(require_staff),
+    # conn=Depends(get_db),
+    # Gene - Dec, 19, 2026: support filtering media by category slug, id, or uncategorized
+    category: str | None = Query(default=None),
     unused_only: bool = Query(default=False),
     limit: int = Query(default=120, ge=1, le=500),
     user=Depends(require_staff),
     conn=Depends(get_db),
 ):
-    rows = conn.execute("SELECT * FROM media_assets ORDER BY id DESC").fetchall()
+    # rows = conn.execute("SELECT * FROM media_assets ORDER BY id DESC").fetchall()
+    rows = conn.execute(f"{_MEDIA_SELECT} ORDER BY m.id DESC").fetchall()
     usage_map = _collect_usage_map(conn)
     needle = (q or "").strip().lower()
+    allowed = set(allowed_audiences_for_user(user))
+    cat_filter = (category or "").strip().lower()
 
     items: list[dict[str, Any]] = []
     for r in rows:
+        if r["category_audience"] and r["category_audience"] not in allowed:
+            continue
+        if cat_filter == "uncategorized":
+            if r["category_id"] is not None:
+                continue
+        elif cat_filter:
+            if (r["category_slug"] or "").lower() != cat_filter and not (
+                r["category_id"] is not None and str(r["category_id"]) == cat_filter
+            ):
+                continue
         refs = usage_map.get(r["storage_path"], [])
         if unused_only and len(refs) > 0:
             continue
         if needle:
-            hay = f"{r['filename']} {r['alt_text']} {r['storage_path']}".lower()
+            # hay = f"{r['filename']} {r['alt_text']} {r['storage_path']}".lower()
+            hay = f"{r['filename']} {r['alt_text']} {r['storage_path']} {r['category_name'] or ''}".lower()
             if needle not in hay:
                 continue
+        # items.append(
+        #     {
+        #         "id": r["id"],
+        #         "sha256": r["sha256"],
+        #         "filename": r["filename"],
+        #         "mime_type": r["mime_type"],
+        #         "width": r["width"],
+        #         "height": r["height"],
+        #         "size_bytes": r["size_bytes"],
+        #         "storage_path": r["storage_path"],
+        #         "url": f"/media/{r['storage_path']}",
+        #         "alt_text": r["alt_text"],
+        #         "created_at": r["created_at"],
+        #         "usage_count": len(refs),
+        #         "used_in": refs[:5],
+        #     }
+        # )
         items.append(
             {
-                "id": r["id"],
-                "sha256": r["sha256"],
-                "filename": r["filename"],
-                "mime_type": r["mime_type"],
-                "width": r["width"],
-                "height": r["height"],
-                "size_bytes": r["size_bytes"],
-                "storage_path": r["storage_path"],
-                "url": f"/media/{r['storage_path']}",
-                "alt_text": r["alt_text"],
-                "created_at": r["created_at"],
+                **_serialize_media_row(r),
                 "usage_count": len(refs),
                 "used_in": refs[:5],
             }
@@ -78,17 +159,30 @@ def update_media(
     user=Depends(require_permission("media.upload")),
     conn=Depends(get_db),
 ):
-    existing = conn.execute("SELECT * FROM media_assets WHERE id = ?", (media_id,)).fetchone()
+    # existing = conn.execute("SELECT * FROM media_assets WHERE id = ?", (media_id,)).fetchone()
+    existing = _fetch_media_row(conn, media_id)
     if not existing:
         raise HTTPException(status_code=404, detail="Media asset not found")
+    # Gene - Dec, 19, 2026: block edits to images in restricted categories and support category changes
+    if existing["category_audience"]:
+        ensure_can_access_audience(user, existing["category_audience"])
 
     alt_text = body.alt_text.strip() if body.alt_text is not None else existing["alt_text"]
     filename = body.filename.strip() if body.filename is not None and body.filename.strip() else existing["filename"]
+    if "category_id" in body.model_fields_set:
+        category_id = resolve_media_category(conn, user, body.category_id)
+    else:
+        category_id = existing["category_id"]
+    # conn.execute(
+    #     "UPDATE media_assets SET alt_text = ?, filename = ? WHERE id = ?",
+    #     (alt_text, filename, media_id),
+    # )
+    # row = conn.execute("SELECT * FROM media_assets WHERE id = ?", (media_id,)).fetchone()
     conn.execute(
-        "UPDATE media_assets SET alt_text = ?, filename = ? WHERE id = ?",
-        (alt_text, filename, media_id),
+        "UPDATE media_assets SET alt_text = ?, filename = ?, category_id = ? WHERE id = ?",
+        (alt_text, filename, category_id, media_id),
     )
-    row = conn.execute("SELECT * FROM media_assets WHERE id = ?", (media_id,)).fetchone()
+    row = _fetch_media_row(conn, media_id)
     # Gene - Dec 17, 2026: Record media metadata updates and deletions in audit trail
     log_audit(
         conn,
@@ -99,21 +193,23 @@ def update_media(
         summary=f"Updated media asset '{row['filename']}'",
         user=user,
         request=request,
-        details={"alt_text": row["alt_text"]},
+        # details={"alt_text": row["alt_text"]},
+        details={"alt_text": row["alt_text"], "category_id": row["category_id"]},
     )
-    return {
-        "id": row["id"],
-        "sha256": row["sha256"],
-        "filename": row["filename"],
-        "mime_type": row["mime_type"],
-        "width": row["width"],
-        "height": row["height"],
-        "size_bytes": row["size_bytes"],
-        "storage_path": row["storage_path"],
-        "url": f"/media/{row['storage_path']}",
-        "alt_text": row["alt_text"],
-        "created_at": row["created_at"],
-    }
+    # return {
+    #     "id": row["id"],
+    #     "sha256": row["sha256"],
+    #     "filename": row["filename"],
+    #     "mime_type": row["mime_type"],
+    #     "width": row["width"],
+    #     "height": row["height"],
+    #     "size_bytes": row["size_bytes"],
+    #     "storage_path": row["storage_path"],
+    #     "url": f"/media/{row['storage_path']}",
+    #     "alt_text": row["alt_text"],
+    #     "created_at": row["created_at"],
+    # }
+    return _serialize_media_row(row)
 
 
 @router.delete("/{media_id}")
@@ -125,9 +221,13 @@ def delete_media(
     user=Depends(require_permission("media.delete")),
     conn=Depends(get_db),
 ):
-    existing = conn.execute("SELECT * FROM media_assets WHERE id = ?", (media_id,)).fetchone()
+    # existing = conn.execute("SELECT * FROM media_assets WHERE id = ?", (media_id,)).fetchone()
+    existing = _fetch_media_row(conn, media_id)
     if not existing:
         raise HTTPException(status_code=404, detail="Media asset not found")
+    # Gene - Dec, 19, 2026: block deletion of images in restricted categories
+    if existing["category_audience"]:
+        ensure_can_access_audience(user, existing["category_audience"])
 
     usage_map = _collect_usage_map(conn)
     refs = usage_map.get(existing["storage_path"], [])

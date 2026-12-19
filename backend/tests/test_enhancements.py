@@ -188,6 +188,206 @@ def test_media_library_usage_alt_update_and_delete_guard(isolated_env):
     assert client.delete(f"/api/v1/media/{asset['id']}?force=true").status_code == 200
 
 
+# Gene - Dec, 19, 2026: cover media category upload, filtering, edits, dedup, delete, and RBAC
+def test_media_categories_upload_filter_update_dedup_and_rbac(isolated_env):
+    client, data_dir = isolated_env
+    _login_admin(client)
+
+    def _png(rgb):
+        buf = io.BytesIO()
+        Image.new("RGB", (64, 48), color=rgb).save(buf, format="PNG")
+        return buf.getvalue()
+
+    cats = {c["slug"]: c for c in client.get("/api/v1/categories").json()["items"]}
+    gs = cats["getting-started"]
+    billing = cats["billing-invoicing-payments"]
+    dev = cats["developer-api-documentation"]
+
+    png_a = _png((10, 143, 92))
+    png_b = _png((32, 96, 180))
+    png_c = _png((180, 64, 48))
+    png_d = _png((120, 48, 160))
+
+    r_a = client.post(
+        "/api/v1/media/upload",
+        files={"file": ("cat-a.png", png_a, "image/png")},
+        data={"category_id": str(gs["id"])},
+    )
+    assert r_a.status_code == 200, r_a.text
+    assert r_a.json()["category_id"] == gs["id"]
+    url_a = r_a.json()["url"]
+
+    r_b = client.post(
+        "/api/v1/media/upload",
+        files={"file": ("cat-b.png", png_b, "image/png")},
+    )
+    assert r_b.status_code == 200, r_b.text
+    assert r_b.json()["category_id"] is None
+    url_b = r_b.json()["url"]
+
+    media_dir = data_dir / "media"
+    files_before = set(p.name for p in media_dir.iterdir())
+    r_bad = client.post(
+        "/api/v1/media/upload",
+        files={"file": ("cat-c.png", png_c, "image/png")},
+        data={"category_id": "999999"},
+    )
+    assert r_bad.status_code == 400
+    assert set(p.name for p in media_dir.iterdir()) == files_before
+
+    items = client.get("/api/v1/media").json()["items"]
+    asset_a = next(m for m in items if m["url"] == url_a)
+    asset_b = next(m for m in items if m["url"] == url_b)
+    assert asset_a["category_id"] == gs["id"]
+    assert asset_a["category_name"] == gs["name"]
+    assert asset_a["category_slug"] == gs["slug"]
+    assert asset_b["category_id"] is None
+    assert asset_b["category_name"] is None
+    assert asset_b["category_slug"] is None
+
+    by_slug = client.get("/api/v1/media?category=getting-started").json()["items"]
+    assert any(m["id"] == asset_a["id"] for m in by_slug)
+    assert all(m["id"] != asset_b["id"] for m in by_slug)
+
+    by_id = client.get(f"/api/v1/media?category={gs['id']}").json()["items"]
+    assert any(m["id"] == asset_a["id"] for m in by_id)
+    assert all(m["id"] != asset_b["id"] for m in by_id)
+
+    uncat = client.get("/api/v1/media?category=uncategorized").json()["items"]
+    assert any(m["id"] == asset_b["id"] for m in uncat)
+    assert all(m["id"] != asset_a["id"] for m in uncat)
+
+    by_name = client.get("/api/v1/media?q=Getting%20Started").json()["items"]
+    assert any(m["id"] == asset_a["id"] for m in by_name)
+    assert all(m["id"] != asset_b["id"] for m in by_name)
+
+    r_keep = client.patch(f"/api/v1/media/{asset_a['id']}", json={"alt_text": "Keep cat"})
+    assert r_keep.status_code == 200
+    assert r_keep.json()["category_id"] == gs["id"]
+
+    r_move = client.patch(f"/api/v1/media/{asset_a['id']}", json={"category_id": billing["id"]})
+    assert r_move.status_code == 200
+    assert r_move.json()["category_id"] == billing["id"]
+    assert r_move.json()["category_slug"] == billing["slug"]
+
+    assert client.patch(f"/api/v1/media/{asset_a['id']}", json={"category_id": 999999}).status_code == 400
+
+    r_clear = client.patch(f"/api/v1/media/{asset_a['id']}", json={"category_id": None})
+    assert r_clear.status_code == 200
+    assert r_clear.json()["category_id"] is None
+    assert r_clear.json()["category_name"] is None
+
+    # Dedup fills an empty category once, then leaves an existing category alone
+    r_fill = client.post(
+        "/api/v1/media/upload",
+        files={"file": ("cat-b-again.png", png_b, "image/png")},
+        data={"category_id": str(gs["id"])},
+    )
+    assert r_fill.status_code == 200
+    assert r_fill.json()["category_id"] == gs["id"]
+
+    r_preserve = client.post(
+        "/api/v1/media/upload",
+        files={"file": ("cat-b-billing.png", png_b, "image/png")},
+        data={"category_id": str(billing["id"])},
+    )
+    assert r_preserve.status_code == 200
+    assert r_preserve.json()["category_id"] == gs["id"]
+
+    # Deleting a category keeps the image and clears category_id
+    r_tmp_cat = client.post("/api/v1/categories", json={"name": "Temp Media Cat", "default_audience": "public"})
+    assert r_tmp_cat.status_code == 201, r_tmp_cat.text
+    tmp_cat_id = r_tmp_cat.json()["id"]
+    assert client.patch(f"/api/v1/media/{asset_a['id']}", json={"category_id": tmp_cat_id}).status_code == 200
+    assert client.delete(f"/api/v1/categories/{tmp_cat_id}").status_code == 200
+    after_del = next(m for m in client.get("/api/v1/media").json()["items"] if m["id"] == asset_a["id"])
+    assert after_del["category_id"] is None
+
+    # Audience RBAC: support cannot see, edit, upload into, or overwrite developer-only images
+    assert client.patch(f"/api/v1/media/{asset_a['id']}", json={"category_id": dev["id"]}).status_code == 200
+    support_pw = secrets.token_urlsafe(16)
+    r_sup = client.post(
+        "/api/v1/users",
+        json={
+            "email": "example_support_media",
+            "full_name": "Support Media",
+            "password": support_pw,
+            "role": "support",
+        },
+    )
+    assert r_sup.status_code == 201, r_sup.text
+    client.post("/api/v1/auth/logout")
+    assert client.post("/api/v1/auth/login", json={"email": "example_support_media", "password": support_pw}).status_code == 200
+
+    sup_items = client.get("/api/v1/media").json()["items"]
+    assert all(m["id"] != asset_a["id"] for m in sup_items)
+    assert any(m["id"] == asset_b["id"] for m in sup_items)
+
+    assert client.post(
+        "/api/v1/media/upload",
+        files={"file": ("cat-d.png", png_d, "image/png")},
+        data={"category_id": str(dev["id"])},
+    ).status_code == 403
+    assert client.patch(f"/api/v1/media/{asset_a['id']}", json={"alt_text": "Nope"}).status_code == 403
+    assert client.patch(f"/api/v1/media/{asset_b['id']}", json={"category_id": dev["id"]}).status_code == 403
+
+    r_sup_dup = client.post(
+        "/api/v1/media/upload",
+        files={"file": ("cat-a-dup.png", png_a, "image/png")},
+        data={"category_id": str(gs["id"])},
+    )
+    assert r_sup_dup.status_code == 200
+    assert r_sup_dup.json()["category_id"] is None
+
+    client.post("/api/v1/auth/logout")
+    _login_admin(client)
+    rechecked = next(m for m in client.get("/api/v1/media").json()["items"] if m["id"] == asset_a["id"])
+    assert rechecked["category_id"] == dev["id"]
+
+
+def test_media_assets_category_migration_on_legacy_db(tmp_path: Path):
+    from app.database import init_schema
+
+    db_file = tmp_path / "legacy.db"
+    conn = sqlite3.connect(str(db_file))
+    conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA foreign_keys=ON")
+    try:
+        conn.execute(
+            """
+            CREATE TABLE media_assets (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                sha256 TEXT NOT NULL UNIQUE,
+                filename TEXT NOT NULL,
+                mime_type TEXT NOT NULL,
+                width INTEGER NOT NULL DEFAULT 0,
+                height INTEGER NOT NULL DEFAULT 0,
+                size_bytes INTEGER NOT NULL DEFAULT 0,
+                storage_path TEXT NOT NULL,
+                alt_text TEXT NOT NULL DEFAULT '',
+                created_at TEXT NOT NULL
+            )
+            """
+        )
+        conn.execute(
+            """
+            INSERT INTO media_assets (sha256, filename, mime_type, storage_path, created_at)
+            VALUES (?, ?, ?, ?, ?)
+            """,
+            ("deadbeef", "legacy.png", "image/png", "deadbeef.png", "2026-01-01T00:00:00Z"),
+        )
+        init_schema(conn)
+
+        cols = {r["name"] for r in conn.execute("PRAGMA table_info(media_assets)").fetchall()}
+        indexes = {r["name"] for r in conn.execute("PRAGMA index_list(media_assets)").fetchall()}
+        assert "category_id" in cols
+        assert "idx_media_assets_category" in indexes
+        row = conn.execute("SELECT category_id FROM media_assets WHERE sha256 = 'deadbeef'").fetchone()
+        assert row["category_id"] is None
+    finally:
+        conn.close()
+
+
 def test_articles_search_duplicate_bulk_and_category_slug_guard(isolated_env):
     client, _ = isolated_env
     _login_admin(client)

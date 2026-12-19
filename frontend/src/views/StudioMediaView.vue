@@ -5,10 +5,28 @@
       <div>
         <h1 class="text-2xl font-extrabold text-[#10221B] dark:text-[#EDF5F0]">Media Library</h1>
         <p class="text-xs text-[#4B6359] dark:text-[#98B3A7]">
-          Manage deduplicated screenshots, edit Figure captions, and locate unused images.
+          <!-- Manage deduplicated screenshots, edit Figure captions, and locate unused images. -->
+          <!-- Gene - Dec, 19, 2026: mention category sorting in subtitle -->
+          Manage deduplicated screenshots, sort by category, edit Figure captions, and locate unused images.
         </p>
       </div>
-      <div v-if="canUploadMedia">
+      <!-- <div v-if="canUploadMedia">
+        <input ref="fileRef" type="file" accept="image/*" multiple class="hidden" @change="handleUpload" />
+        <button type="button" :disabled="uploading" @click="fileRef?.click()" class="myflo-btn-primary">
+          <Upload class="h-4 w-4" />
+          {{ uploading ? 'Uploading...' : 'Upload Screenshots' }}
+        </button>
+      </div> -->
+      <!-- Gene - Dec, 19, 2026: allow choosing a category before uploading screenshots -->
+      <div v-if="canUploadMedia" class="flex flex-wrap items-center gap-2">
+        <select
+          v-model="uploadCategoryId"
+          aria-label="Upload category"
+          class="max-w-[220px] rounded-lg border border-[#DCEAE2] bg-white px-3 py-2 text-xs text-[#10221B] focus:border-[#0A8F5C] focus:outline-none dark:border-[#1E332B] dark:bg-[#121F1A] dark:text-[#EDF5F0]"
+        >
+          <option value="">Upload: Uncategorized</option>
+          <option v-for="c in categories" :key="c.id" :value="String(c.id)">{{ c.name }}</option>
+        </select>
         <input ref="fileRef" type="file" accept="image/*" multiple class="hidden" @change="handleUpload" />
         <button type="button" :disabled="uploading" @click="fileRef?.click()" class="myflo-btn-primary">
           <Upload class="h-4 w-4" />
@@ -25,6 +43,17 @@
         placeholder="Search filename, caption, or hash..."
         class="w-full sm:w-72 rounded-lg border border-[#DCEAE2] bg-[#F6FAF8] px-3 py-1.5 focus:border-[#0A8F5C] focus:outline-none dark:border-[#1E332B] dark:bg-[#0B1411]"
       />
+      <!-- Gene - Dec, 19, 2026: filter media grid by Help Center category -->
+      <select
+        v-model="categoryFilter"
+        @change="load"
+        aria-label="Filter by category"
+        class="rounded-lg border border-[#DCEAE2] bg-[#F6FAF8] px-3 py-1.5 focus:border-[#0A8F5C] focus:outline-none dark:border-[#1E332B] dark:bg-[#0B1411]"
+      >
+        <option value="">All Categories</option>
+        <option value="uncategorized">Uncategorized</option>
+        <option v-for="c in categories" :key="c.slug" :value="c.slug">{{ c.name }}</option>
+      </select>
       <label class="flex items-center gap-1.5 font-medium">
         <input v-model="unusedOnly" @change="load" type="checkbox" class="rounded text-[#0A8F5C]" />
         Unused Images Only
@@ -73,6 +102,20 @@
               />
             </div>
 
+            <!-- Gene - Dec, 19, 2026: assign or clear the category for each screenshot -->
+            <div>
+              <label class="block text-[10px] font-semibold uppercase text-[#4B6359] mb-0.5">Category</label>
+              <select
+                :value="item.category_id == null ? '' : String(item.category_id)"
+                :disabled="!canUploadMedia"
+                @change="canUploadMedia && saveCategory(item, $event)"
+                class="w-full rounded-lg border border-[#DCEAE2] bg-[#F6FAF8] px-2.5 py-1.5 text-xs focus:border-[#0A8F5C] focus:outline-none disabled:opacity-70 dark:border-[#1E332B] dark:bg-[#0B1411]"
+              >
+                <option value="">Uncategorized</option>
+                <option v-for="c in categories" :key="c.id" :value="String(c.id)">{{ c.name }}</option>
+              </select>
+            </div>
+
             <div v-if="item.used_in?.length" class="space-y-0.5 pt-1">
               <div class="text-[10px] font-semibold uppercase text-[#4B6359]">Used In</div>
               <RouterLink
@@ -117,9 +160,13 @@ const auth = useAuthStore()
 const ui = useUiStore()
 
 const items = ref([])
+// Gene - Dec, 19, 2026: track available categories, active filter, and upload target
+const categories = ref([])
 const loading = ref(true)
 const uploading = ref(false)
 const q = ref('')
+const categoryFilter = ref('')
+const uploadCategoryId = ref('')
 const unusedOnly = ref(false)
 const fileRef = ref(null)
 let timer = null
@@ -129,11 +176,21 @@ let timer = null
 const canUploadMedia = computed(() => auth.hasPermission('media.upload'))
 const canDelete = computed(() => auth.hasPermission('media.delete'))
 
+async function loadCategories() {
+  try {
+    const res = await apiRequest('/api/v1/categories')
+    categories.value = res.items || []
+  } catch (err) {
+    ui.notify(err.message || 'Failed to load categories', 'error')
+  }
+}
+
 async function load() {
   loading.value = true
   try {
     const qs = new URLSearchParams({ limit: '200' })
     if (q.value.trim()) qs.set('q', q.value.trim())
+    if (categoryFilter.value) qs.set('category', categoryFilter.value)
     if (unusedOnly.value) qs.set('unused_only', 'true')
     const res = await apiRequest(`/api/v1/media?${qs.toString()}`)
     items.value = res.items || []
@@ -155,6 +212,8 @@ async function handleUpload(e) {
     for (const f of files) {
       const fd = new FormData()
       fd.append('file', f)
+      // Gene - Dec, 19, 2026: send selected category when uploading new screenshots
+      if (uploadCategoryId.value) fd.append('category_id', uploadCategoryId.value)
       await apiRequest('/api/v1/media/upload', {
         method: 'POST',
         body: fd,
@@ -184,6 +243,34 @@ async function saveCaption(item) {
   }
 }
 
+function matchesCategoryFilter(res) {
+  if (!categoryFilter.value) return true
+  if (categoryFilter.value === 'uncategorized') return res.category_id == null
+  return res.category_slug === categoryFilter.value
+}
+
+async function saveCategory(item, event) {
+  const rawValue = event.target.value
+  const nextId = rawValue === '' ? null : Number(rawValue)
+  const prevValue = item.category_id == null ? '' : String(item.category_id)
+  try {
+    const res = await apiRequest(`/api/v1/media/${item.id}`, {
+      method: 'PATCH',
+      body: { category_id: nextId }
+    })
+    item.category_id = res.category_id
+    item.category_name = res.category_name
+    item.category_slug = res.category_slug
+    if (!matchesCategoryFilter(res)) {
+      items.value = items.value.filter((entry) => entry.id !== item.id)
+    }
+    ui.notify('Category updated')
+  } catch (err) {
+    event.target.value = prevValue
+    ui.notify(err.message || 'Failed to update category', 'error')
+  }
+}
+
 async function copyMarkdown(item) {
   const cap = item.alt_text || item.filename || 'Screenshot'
   await navigator.clipboard.writeText(`![${cap}](${item.url})`)
@@ -206,5 +293,10 @@ async function deleteAsset(item) {
   }
 }
 
-onMounted(load)
+// onMounted(load)
+// Gene - Dec, 19, 2026: load category options before rendering media cards
+onMounted(async () => {
+  await loadCategories()
+  await load()
+})
 </script>

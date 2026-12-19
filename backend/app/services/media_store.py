@@ -13,7 +13,11 @@ def save_image_bytes(
     conn: sqlite3.Connection,
     raw_bytes: bytes,
     original_name: str = "image.png",
+    # alt_text: str = "",
+    # ) -> str:
+    # Gene - Dec, 19, 2026: save optional category and backfill uncategorized duplicates
     alt_text: str = "",
+    category_id: int | None = None,
 ) -> str:
     """
     Deduplicate image by raw SHA-256, resize/optimize via Pillow, store under data/media/,
@@ -23,11 +27,22 @@ def save_image_bytes(
         return ""
 
     digest = hashlib.sha256(raw_bytes).hexdigest()
+    # existing = conn.execute(
+    #     "SELECT storage_path FROM media_assets WHERE sha256 = ?",
+    #     (digest,),
+    # ).fetchone()
+    # if existing:
+    #     return f"/media/{existing['storage_path']}"
     existing = conn.execute(
-        "SELECT storage_path FROM media_assets WHERE sha256 = ?",
+        "SELECT id, storage_path, category_id FROM media_assets WHERE sha256 = ?",
         (digest,),
     ).fetchone()
     if existing:
+        if category_id is not None and existing["category_id"] is None:
+            conn.execute(
+                "UPDATE media_assets SET category_id = ? WHERE id = ?",
+                (category_id, existing["id"]),
+            )
         return f"/media/{existing['storage_path']}"
 
     settings = get_settings()
@@ -88,11 +103,29 @@ def save_image_bytes(
     if not dest_path.exists():
         dest_path.write_bytes(out_bytes)
 
+    # conn.execute(
+    #     """
+    #     INSERT OR IGNORE INTO media_assets
+    #         (sha256, filename, mime_type, width, height, size_bytes, storage_path, alt_text, created_at)
+    #     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+    #     """,
+    #     (
+    #         digest,
+    #         original_name or rel_filename,
+    #         mime_type,
+    #         width,
+    #         height,
+    #         len(out_bytes),
+    #         rel_filename,
+    #         alt_text or "",
+    #         utc_now_iso(),
+    #     ),
+    # )
     conn.execute(
         """
         INSERT OR IGNORE INTO media_assets
-            (sha256, filename, mime_type, width, height, size_bytes, storage_path, alt_text, created_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            (sha256, filename, mime_type, width, height, size_bytes, storage_path, alt_text, category_id, created_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         """,
         (
             digest,
@@ -103,6 +136,7 @@ def save_image_bytes(
             len(out_bytes),
             rel_filename,
             alt_text or "",
+            category_id,
             utc_now_iso(),
         ),
     )

@@ -248,6 +248,8 @@ class ArticleBulkActionRequest(BaseModel):
 class MediaUpdateRequest(BaseModel):
     alt_text: str | None = None
     filename: str | None = None
+    # Gene - Dec, 19, 2026: allow setting or clearing the image category
+    category_id: int | None = None
 
 
 # Gene - Dec, 16, 2026: Access level CRUD schemas for Super Admin RBAC configuration

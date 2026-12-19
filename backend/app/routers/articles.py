@@ -3,7 +3,9 @@ import io
 import json
 import sqlite3
 from typing import Any
-from fastapi import APIRouter, Depends, File, HTTPException, Query, Request, UploadFile, status
+# from fastapi import APIRouter, Depends, File, HTTPException, Query, Request, UploadFile, status
+# Gene - Dec, 19, 2026: accept optional category_id form field on media upload
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Request, UploadFile, status
 from PIL import Image
 from ..auth import (
     allowed_audiences_for_user,
@@ -26,6 +28,8 @@ from ..models.schemas import (
 )
 from ..services.audit_service import log_audit
 from ..services.media_store import save_image_bytes
+# Gene - Dec, 19, 2026: share media category lookup and audience checks
+from .media import resolve_media_category
 
 router = APIRouter(prefix="/api/v1", tags=["articles"])
 
@@ -787,7 +791,14 @@ MAX_MEDIA_UPLOAD_BYTES = 15 * 1024 * 1024
 
 @router.post("/media/upload")
 # async def upload_media(file: UploadFile = File(...), user=Depends(require_staff), conn=Depends(get_db)):
-async def upload_media(request: Request, file: UploadFile = File(...), user=Depends(require_permission("media.upload")), conn=Depends(get_db)):
+# async def upload_media(request: Request, file: UploadFile = File(...), user=Depends(require_permission("media.upload")), conn=Depends(get_db)):
+async def upload_media(
+    request: Request,
+    file: UploadFile = File(...),
+    category_id: int | None = Form(default=None),
+    user=Depends(require_permission("media.upload")),
+    conn=Depends(get_db),
+):
     # raw = await file.read()
     raw = await file.read(MAX_MEDIA_UPLOAD_BYTES + 1)
     if len(raw) > MAX_MEDIA_UPLOAD_BYTES:
@@ -803,7 +814,41 @@ async def upload_media(request: Request, file: UploadFile = File(...), user=Depe
             img.verify()
     except Exception:
         raise HTTPException(status_code=400, detail="Only valid raster images (PNG, JPG, GIF, WebP) are allowed")
-    url = save_image_bytes(conn, raw, file.filename or "screenshot.png", file.filename or "Screenshot")
+    # url = save_image_bytes(conn, raw, file.filename or "screenshot.png", file.filename or "Screenshot")
+    # log_audit(
+    #     conn,
+    #     action="media.upload",
+    #     entity_type="media",
+    #     target_label=file.filename or "screenshot.png",
+    #     summary=f"Uploaded media asset '{file.filename or 'screenshot.png'}'",
+    #     user=user,
+    #     request=request,
+    #     details={"url": url, "size_bytes": len(raw)},
+    # )
+    # return {"url": url}
+    # Gene - Dec, 19, 2026: validate optional category before writing image bytes
+    resolved_category_id = resolve_media_category(conn, user, category_id)
+    url = save_image_bytes(
+        conn,
+        raw,
+        file.filename or "screenshot.png",
+        file.filename or "Screenshot",
+        category_id=resolved_category_id,
+    )
+    storage_path = url.removeprefix("/media/")
+    stored = conn.execute(
+        """
+        SELECT m.category_id, c.default_audience AS category_audience
+        FROM media_assets m
+        LEFT JOIN categories c ON c.id = m.category_id
+        WHERE m.storage_path = ?
+        """,
+        (storage_path,),
+    ).fetchone()
+    response_category_id = None
+    if stored and stored["category_id"] is not None:
+        if not stored["category_audience"] or stored["category_audience"] in allowed_audiences_for_user(user):
+            response_category_id = stored["category_id"]
     log_audit(
         conn,
         action="media.upload",
@@ -812,6 +857,6 @@ async def upload_media(request: Request, file: UploadFile = File(...), user=Depe
         summary=f"Uploaded media asset '{file.filename or 'screenshot.png'}'",
         user=user,
         request=request,
-        details={"url": url, "size_bytes": len(raw)},
+        details={"url": url, "size_bytes": len(raw), "category_id": response_category_id},
     )
-    return {"url": url}
+    return {"url": url, "category_id": response_category_id}

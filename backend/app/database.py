@@ -208,6 +208,8 @@ CREATE TABLE IF NOT EXISTS media_assets (
     size_bytes INTEGER NOT NULL DEFAULT 0,
     storage_path TEXT NOT NULL,
     alt_text TEXT NOT NULL DEFAULT '',
+    -- Gene - Dec, 19, 2026: link media asset to an existing Help Center category
+    category_id INTEGER REFERENCES categories(id) ON DELETE SET NULL,
     created_at TEXT NOT NULL
 );
 
@@ -425,6 +427,11 @@ def init_schema(conn: sqlite3.Connection) -> None:
     if "is_workflow" not in article_cols:
         conn.execute("ALTER TABLE articles ADD COLUMN is_workflow INTEGER NOT NULL DEFAULT 0")
     conn.execute("CREATE INDEX IF NOT EXISTS idx_articles_workflow ON articles(is_workflow, status, updated_at)")
+    # Gene - Dec, 19, 2026: add category_id column and index on existing databases
+    media_cols = {r["name"] for r in conn.execute("PRAGMA table_info(media_assets)").fetchall()}
+    if "category_id" not in media_cols:
+        conn.execute("ALTER TABLE media_assets ADD COLUMN category_id INTEGER REFERENCES categories(id) ON DELETE SET NULL")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_media_assets_category ON media_assets(category_id)")
 
 
 def sync_article_fts(conn: sqlite3.Connection, article_id: int) -> None:

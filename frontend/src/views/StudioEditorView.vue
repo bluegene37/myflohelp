@@ -107,7 +107,9 @@
           />
         </div>
 
-        <TipTapEditor ref="editorRef" v-model="form.content_md" />
+        <!-- <TipTapEditor ref="editorRef" v-model="form.content_md" /> -->
+        <!-- Gene - Dec, 19, 2026: pass current article category to image uploads -->
+        <TipTapEditor ref="editorRef" v-model="form.content_md" :category-id="form.category_id || null" />
       </div>
 
       <!-- Right Metadata Column -->

@@ -340,8 +340,15 @@
       </div>
     </Teleport>
 
+    <!-- <MediaLibraryModal
+      v-if="showMediaLibrary"
+      @close="showMediaLibrary = false"
+      @select="insertMediaAsset"
+    /> -->
+    <!-- Gene - Dec, 19, 2026: prefill media modal upload category from current article -->
     <MediaLibraryModal
       v-if="showMediaLibrary"
+      :default-category-id="categoryId"
       @close="showMediaLibrary = false"
       @select="insertMediaAsset"
     />
@@ -425,8 +432,13 @@ const CALLOUT_KINDS = [
   { kind: 'warning', label: 'Warning Callout', dot: 'bg-amber-500' }
 ]
 
+// const props = defineProps({
+//   modelValue: { type: String, default: '' }
+// })
+// Gene - Dec, 19, 2026: accept current article categoryId for image uploads
 const props = defineProps({
-  modelValue: { type: String, default: '' }
+  modelValue: { type: String, default: '' },
+  categoryId: { type: Number, default: null }
 })
 const emit = defineEmits(['update:modelValue'])
 
@@ -540,6 +552,10 @@ async function ensureSnippetsLoaded() {
 async function uploadImageFile(file) {
   const fd = new FormData()
   fd.append('file', file)
+  // Gene - Dec, 19, 2026: attach the article category when uploading from the editor
+  if (props.categoryId) {
+    fd.append('category_id', String(props.categoryId))
+  }
   const res = await apiRequest('/api/v1/media/upload', {
     method: 'POST',
     body: fd,
