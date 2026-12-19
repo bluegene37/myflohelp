@@ -81,11 +81,14 @@ fn main() {
             links_total: agg.links.len(),
             link_usages_total,
             table_usages_total: agg.table_usages.len(),
+            // Gene - Dec 19, 2026: Include extracted program-to-program call total
+            program_calls_total: agg.program_calls.len(),
         },
         tables: ds.tables,
         programs: agg.programs_out,
         links: agg.links,
         table_usages: agg.table_usages,
+        program_calls: agg.program_calls,
         warnings,
     };
 

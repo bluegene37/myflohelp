@@ -95,6 +95,7 @@ class Settings(BaseSettings):
     myflo_trust_proxy_headers: bool = True
     # Gene - Dec 19, 2026: Optional defaults for the uniPaaS Rust scanner and SQL Server metadata sync
     myflo_unipaas_source_dir: str = ""
+    myflo_schema_scan_root: str = ""
     myflo_schema_scanner_bin: str = ""
     myflo_schema_sql_server: str = "localhost"
     myflo_schema_sql_database: str = "myFLODemo"
@@ -185,6 +186,23 @@ class Settings(BaseSettings):
             return False
         if self.is_production:
             return bool(self.myflo_import_scan_root.strip())
+        return True
+
+    # Gene - Dec 19, 2026: Dedicated server scan policy for Database Map XML folders
+    @property
+    def schema_scan_allowed_root(self) -> str:
+        return (
+            self.myflo_schema_scan_root.strip()
+            or self.myflo_unipaas_source_dir.strip()
+            or self.myflo_import_scan_root.strip()
+        )
+
+    @property
+    def schema_scan_enabled(self) -> bool:
+        if self.is_vercel:
+            return False
+        if self.is_production:
+            return bool(self.schema_scan_allowed_root)
         return True
 
     @property

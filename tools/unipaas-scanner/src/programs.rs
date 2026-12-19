@@ -1,6 +1,6 @@
 // Gene - Dec 19, 2026: Parallel parser for uniPaaS Progs.xml, ProgramHeaders.xml, and Prg_*.xml
 use crate::datasources::DataSourcesCatalog;
-use crate::output::{OutLink, OutLinkUsage, OutProgram, OutTableUsage};
+use crate::output::{OutLink, OutLinkUsage, OutProgram, OutProgramCall, OutTableUsage};
 use crate::unused::is_unused_name;
 use quick_xml::events::{BytesStart, Event};
 use quick_xml::Reader;
@@ -21,6 +21,42 @@ fn direct_sql_table_re() -> &'static Regex {
     RE.get_or_init(|| {
         Regex::new(r"(?i)\b(?:FROM|JOIN|UPDATE|INTO)\s+(?:\[?[a-zA-Z_][a-zA-Z0-9_]*\]?\.)?\[?([a-zA-Z_][a-zA-Z0-9_]*)\]?").unwrap()
     })
+}
+
+// Gene - Dec 19, 2026: Match CallProg('{prog_id,-1}'PROG, ...) expressions
+fn call_prog_expr_re() -> &'static Regex {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| {
+        Regex::new(r"(?i)\bCallProg\s*\(\s*'\{(\d+)\s*,\s*-1\}'PROG").unwrap()
+    })
+}
+
+fn single_quoted_literal(expr: &str) -> Option<String> {
+    let trimmed = expr.trim();
+    if trimmed.len() < 2 || !trimmed.starts_with('\'') || !trimmed.ends_with('\'') {
+        return None;
+    }
+    let inner = &trimmed[1..trimmed.len() - 1];
+    let mut chars = inner.chars().peekable();
+    let mut out = String::new();
+    while let Some(ch) = chars.next() {
+        if ch == '\'' {
+            if chars.peek() == Some(&'\'') {
+                chars.next();
+                out.push('\'');
+            } else {
+                return None;
+            }
+        } else {
+            out.push(ch);
+        }
+    }
+    let cleaned = out.trim().to_string();
+    if cleaned.is_empty() {
+        None
+    } else {
+        Some(cleaned)
+    }
 }
 
 fn single_field_ref(expr: &str) -> Option<(usize, i64)> {
@@ -365,6 +401,16 @@ struct RawSubtaskCall {
     args: Vec<RawCallArg>,
 }
 
+// Gene - Dec 19, 2026: Raw external program call from CallTask(P) or Invoke(B)
+#[derive(Default, Clone)]
+struct RawProgCall {
+    target_program_id: Option<i64>,
+    public_name_literal: Option<String>,
+    public_name_exp: Option<usize>,
+    call_kind: String,
+    arg_count: usize,
+}
+
 #[derive(Default)]
 struct RawTask {
     isn2: i64,
@@ -378,6 +424,7 @@ struct RawTask {
     links: Vec<RawLink>,
     updates: Vec<RawUpdate>,
     subtask_calls: Vec<RawSubtaskCall>,
+    prog_calls: Vec<RawProgCall>,
     expressions: Vec<String>,
     subtasks: Vec<RawTask>,
 }
@@ -405,10 +452,21 @@ struct PendingTableUsage {
     is_unused: bool,
 }
 
+// Gene - Dec 19, 2026: Pending external program call resolved across catalog after parallel scan
+struct PendingProgCall {
+    target_program_id: Option<i64>,
+    public_name_lower: Option<String>,
+    task_path: String,
+    call_kind: String,
+    arg_count: usize,
+    is_unused: bool,
+}
+
 #[derive(Default)]
 struct FileScanResult {
     links: Vec<PendingLinkUsage>,
     table_usages: Vec<PendingTableUsage>,
+    prog_calls: Vec<PendingProgCall>,
     subtasks_skipped_unused: usize,
     warning: Option<String>,
     parsed_program_name: Option<String>,
@@ -455,6 +513,8 @@ fn parse_prg_xml(xml: &str) -> Result<Vec<RawTask>, String> {
     // Inside non-Record-Main LogicUnit
     let mut cur_update: Option<(Option<i64>, Option<usize>, bool)> = None; // (field_id, with_val, disabled)
     let mut cur_call: Option<(String, Option<i64>, Vec<RawCallArg>, bool)> = None; // (op_type, task_id, args, disabled)
+    // Gene - Dec 19, 2026: Track Invoke Call By Name operations (op_type, static_name, exp_pos, arg_count, disabled)
+    let mut cur_invoke: Option<(String, Option<String>, Option<usize>, usize, bool)> = None;
     let mut cur_arg: Option<RawCallArg> = None;
 
     let mut buf = Vec::new();
@@ -482,6 +542,7 @@ fn parse_prg_xml(xml: &str) -> Result<Vec<RawTask>, String> {
                         cur_select = None;
                         cur_update = None;
                         cur_call = None;
+                        cur_invoke = None;
                     }
                     b"Header" if !stack.is_empty() && !in_info && !in_resource && !in_logic_unit => {
                         in_header = true;
@@ -544,8 +605,16 @@ fn parse_prg_xml(xml: &str) -> Result<Vec<RawTask>, String> {
                     b"CallTask" if in_logic_unit => {
                         cur_call = Some((String::new(), None, Vec::new(), false));
                     }
+                    b"Invoke" if in_logic_unit => {
+                        cur_invoke = Some((String::new(), None, None, 0, false));
+                    }
                     b"Argument" if cur_call.is_some() => {
                         cur_arg = Some(RawCallArg::default());
+                    }
+                    b"Argument" if cur_call.is_none() && cur_invoke.is_some() => {
+                        if let Some(ref mut inv) = cur_invoke {
+                            inv.3 += 1;
+                        }
                     }
                     _ => handle_inner_tag(
                         e,
@@ -565,6 +634,7 @@ fn parse_prg_xml(xml: &str) -> Result<Vec<RawTask>, String> {
                         &mut cur_select,
                         &mut cur_update,
                         &mut cur_call,
+                        &mut cur_invoke,
                         &mut cur_arg,
                     ),
                 }
@@ -585,6 +655,11 @@ fn parse_prg_xml(xml: &str) -> Result<Vec<RawTask>, String> {
                     b"END_LINK" if in_logic_unit && lu_level == "R" && lu_type == "M" => {
                         link_stack.pop();
                     }
+                    b"Argument" if cur_call.is_none() && cur_invoke.is_some() => {
+                        if let Some(ref mut inv) = cur_invoke {
+                            inv.3 += 1;
+                        }
+                    }
                     _ => handle_inner_tag(
                         e,
                         &mut stack,
@@ -603,6 +678,7 @@ fn parse_prg_xml(xml: &str) -> Result<Vec<RawTask>, String> {
                         &mut cur_select,
                         &mut cur_update,
                         &mut cur_call,
+                        &mut cur_invoke,
                         &mut cur_arg,
                     ),
                 }
@@ -667,6 +743,31 @@ fn parse_prg_xml(xml: &str) -> Result<Vec<RawTask>, String> {
                                 target_isn2: tid,
                                 args,
                             });
+                        } else if op_type == "P" {
+                            // Gene - Dec 19, 2026: Record active CallTask(P) external program call
+                            t.prog_calls.push(RawProgCall {
+                                target_program_id: Some(tid),
+                                public_name_literal: None,
+                                public_name_exp: None,
+                                call_kind: "call_prog".to_string(),
+                                arg_count: args.len(),
+                            });
+                        }
+                    }
+                }
+                b"Invoke" if cur_invoke.is_some() => {
+                    if let (Some(t), Some((op_type, static_name, name_exp, arg_count, false))) =
+                        (stack.last_mut(), cur_invoke.take())
+                    {
+                        if op_type == "B" && (static_name.is_some() || name_exp.is_some()) {
+                            // Gene - Dec 19, 2026: Record active Invoke(B) Call By Name program call
+                            t.prog_calls.push(RawProgCall {
+                                target_program_id: None,
+                                public_name_literal: static_name,
+                                public_name_exp: name_exp,
+                                call_kind: "call_by_name".to_string(),
+                                arg_count,
+                            });
                         }
                     }
                 }
@@ -714,6 +815,7 @@ fn handle_inner_tag(
     cur_select: &mut Option<RawSelect>,
     cur_update: &mut Option<(Option<i64>, Option<usize>, bool)>,
     cur_call: &mut Option<(String, Option<i64>, Vec<RawCallArg>, bool)>,
+    cur_invoke: &mut Option<(String, Option<String>, Option<usize>, usize, bool)>,
     cur_arg: &mut Option<RawCallArg>,
 ) {
     let tag = e.name();
@@ -804,6 +906,11 @@ fn handle_inner_tag(
                             lnk.disabled = true;
                         }
                     }
+                    b"Disabled" => {
+                        if attr_val(e, b"val").as_deref() == Some("1") {
+                            lnk.disabled = true;
+                        }
+                    }
                     _ => {}
                 }
             }
@@ -844,6 +951,11 @@ fn handle_inner_tag(
                         upd.2 = true;
                     }
                 }
+                b"Disabled" => {
+                    if attr_val(e, b"val").as_deref() == Some("1") {
+                        upd.2 = true;
+                    }
+                }
                 _ => {}
             }
             return;
@@ -867,6 +979,40 @@ fn handle_inner_tag(
                 b"Condition" => {
                     if attr_val(e, b"val").as_deref() == Some("N") {
                         call.3 = true;
+                    }
+                }
+                b"Disabled" => {
+                    if attr_val(e, b"val").as_deref() == Some("1") {
+                        call.3 = true;
+                    }
+                }
+                _ => {}
+            }
+            return;
+        }
+        // Gene - Dec 19, 2026: Parse Invoke(OperationType="B") Call By Name tags and disabled flag
+        if let Some(ref mut inv) = cur_invoke {
+            match tag.as_ref() {
+                b"OperationType" => inv.0 = attr_val(e, b"val").unwrap_or_default(),
+                b"ProgramName" => {
+                    if let Some(v) = attr_val(e, b"val") {
+                        let cleaned = v.trim().to_string();
+                        if !cleaned.is_empty() {
+                            inv.1 = Some(cleaned);
+                        }
+                    }
+                    if let Some(pos) = attr_val(e, b"Exp").and_then(|s| s.parse().ok()) {
+                        inv.2 = Some(pos);
+                    }
+                }
+                b"Condition" => {
+                    if attr_val(e, b"val").as_deref() == Some("N") {
+                        inv.4 = true;
+                    }
+                }
+                b"Disabled" => {
+                    if attr_val(e, b"val").as_deref() == Some("1") {
+                        inv.4 = true;
                     }
                 }
                 _ => {}
@@ -1214,6 +1360,54 @@ fn walk_task<'a>(
         }
     }
 
+    // Gene - Dec 19, 2026: Emit external program calls from CallTask(P), Invoke(B), and CallProg expressions
+    for pc in &task.prog_calls {
+        if let Some(pid) = pc.target_program_id {
+            out.prog_calls.push(PendingProgCall {
+                target_program_id: Some(pid),
+                public_name_lower: None,
+                task_path: task_path.clone(),
+                call_kind: pc.call_kind.clone(),
+                arg_count: pc.arg_count,
+                is_unused: task_unused,
+            });
+        } else {
+            let resolved_name = pc.public_name_literal.clone().or_else(|| {
+                pc.public_name_exp.and_then(|exp_pos| {
+                    if exp_pos >= 1 && exp_pos <= task.expressions.len() {
+                        single_quoted_literal(&task.expressions[exp_pos - 1])
+                    } else {
+                        None
+                    }
+                })
+            });
+            if let Some(pub_name) = resolved_name {
+                out.prog_calls.push(PendingProgCall {
+                    target_program_id: None,
+                    public_name_lower: Some(pub_name.to_ascii_lowercase()),
+                    task_path: task_path.clone(),
+                    call_kind: pc.call_kind.clone(),
+                    arg_count: pc.arg_count,
+                    is_unused: task_unused,
+                });
+            }
+        }
+    }
+    for exp in &task.expressions {
+        for caps in call_prog_expr_re().captures_iter(exp) {
+            if let Ok(pid) = caps[1].parse::<i64>() {
+                out.prog_calls.push(PendingProgCall {
+                    target_program_id: Some(pid),
+                    public_name_lower: None,
+                    task_path: task_path.clone(),
+                    call_kind: "call_prog_expr".to_string(),
+                    arg_count: 0,
+                    is_unused: task_unused,
+                });
+            }
+        }
+    }
+
     // Build subtask parameter binding map from CallTask(OperationType="T")
     let mut child_param_maps: HashMap<i64, HashMap<i64, (i64, i64)>> = HashMap::new();
     for call in &task.subtask_calls {
@@ -1314,6 +1508,7 @@ pub struct ProgramScanAggregate {
     pub program_files_missing: usize,
     pub links: Vec<OutLink>,
     pub table_usages: Vec<OutTableUsage>,
+    pub program_calls: Vec<OutProgramCall>,
     pub warnings: Vec<String>,
 }
 
@@ -1377,10 +1572,28 @@ pub fn scan_programs_parallel(
     let mut link_buckets: HashMap<(i64, i64, i64, i64), LinkBucket> = HashMap::new();
     let mut seen_table_usages: HashSet<(i64, i64, String, String)> = HashSet::new();
     let mut table_usages: Vec<OutTableUsage> = Vec::new();
+    // Gene - Dec 19, 2026: Index included programs so program_calls only reference active scanned programs
+    let mut included_meta_by_id: HashMap<i64, &ProgramMeta> = HashMap::new();
+    let mut public_to_id: HashMap<String, i64> = HashMap::new();
+    for (meta, _) in &results {
+        included_meta_by_id.insert(meta.program_id, meta);
+        let pub_key = meta.public_name.trim().to_ascii_lowercase();
+        if !pub_key.is_empty() {
+            public_to_id
+                .entry(pub_key)
+                .and_modify(|existing| {
+                    if meta.program_id < *existing {
+                        *existing = meta.program_id;
+                    }
+                })
+                .or_insert(meta.program_id);
+        }
+    }
+    let mut call_map: HashMap<(i64, i64, String, String), OutProgramCall> = HashMap::new();
 
-    for (meta, file_res) in results {
-        if let Some(w) = file_res.warning {
-            agg_warnings.push(w);
+    for (meta, file_res) in &results {
+        if let Some(ref w) = file_res.warning {
+            agg_warnings.push(w.clone());
         }
         subtasks_skipped_unused += file_res.subtasks_skipped_unused;
 
@@ -1396,7 +1609,43 @@ pub fn scan_programs_parallel(
             is_orphan: meta.is_orphan,
         });
 
-        for u in file_res.table_usages {
+        for pc in &file_res.prog_calls {
+            let target_id = pc.target_program_id.or_else(|| {
+                pc.public_name_lower
+                    .as_ref()
+                    .and_then(|pub_low| public_to_id.get(pub_low).copied())
+            });
+            let Some(tid) = target_id else {
+                continue;
+            };
+            let Some(tmeta) = included_meta_by_id.get(&tid) else {
+                continue;
+            };
+            let ckey = (meta.program_id, tid, pc.task_path.clone(), pc.call_kind.clone());
+            call_map
+                .entry(ckey)
+                .and_modify(|existing| {
+                    if pc.arg_count > existing.arg_count {
+                        existing.arg_count = pc.arg_count;
+                    }
+                })
+                .or_insert_with(|| OutProgramCall {
+                    from_program_id: meta.program_id,
+                    from_program_name: meta.name.clone(),
+                    from_program_file: meta.filename.clone(),
+                    from_program_folder: meta.folder_name.clone(),
+                    to_program_id: tmeta.program_id,
+                    to_program_name: tmeta.name.clone(),
+                    to_program_file: tmeta.filename.clone(),
+                    to_program_folder: tmeta.folder_name.clone(),
+                    task_path: pc.task_path.clone(),
+                    call_kind: pc.call_kind.clone(),
+                    arg_count: pc.arg_count,
+                    is_unused: pc.is_unused,
+                });
+        }
+
+        for u in &file_res.table_usages {
             let key = (u.table_id, meta.program_id, u.task_path.clone(), u.usage_kind.clone());
             if seen_table_usages.insert(key) {
                 let tname = ds.table_by_id.get(&u.table_id).map(|&i| ds.tables[i].name.clone()).unwrap_or_default();
@@ -1407,16 +1656,16 @@ pub fn scan_programs_parallel(
                     program_name: meta.name.clone(),
                     program_file: meta.filename.clone(),
                     program_folder: meta.folder_name.clone(),
-                    task_path: u.task_path,
-                    usage_kind: u.usage_kind,
-                    access_mode: u.access_mode,
-                    initial_mode: u.initial_mode,
+                    task_path: u.task_path.clone(),
+                    usage_kind: u.usage_kind.clone(),
+                    access_mode: u.access_mode.clone(),
+                    initial_mode: u.initial_mode.clone(),
                     is_unused: u.is_unused,
                 });
             }
         }
 
-        for l in file_res.links {
+        for l in &file_res.links {
             let key = (l.from_table_id, l.from_col_id, l.to_table_id, l.to_col_id);
             let bucket = link_buckets.entry(key).or_insert_with(|| LinkBucket {
                 via_kinds: BTreeSet::new(),
@@ -1442,12 +1691,12 @@ pub fn scan_programs_parallel(
                     program_name: meta.name.clone(),
                     program_file: meta.filename.clone(),
                     program_folder: meta.folder_name.clone(),
-                    task_path: l.task_path,
-                    via: l.via,
-                    link_mode: l.link_mode,
-                    match_kind: l.match_kind,
-                    resolution: l.resolution,
-                    expression_snippet: l.expression_snippet,
+                    task_path: l.task_path.clone(),
+                    via: l.via.clone(),
+                    link_mode: l.link_mode.clone(),
+                    match_kind: l.match_kind.clone(),
+                    resolution: l.resolution.clone(),
+                    expression_snippet: l.expression_snippet.clone(),
                     is_unused: l.is_unused,
                 });
             }
@@ -1522,6 +1771,14 @@ pub fn scan_programs_parallel(
             .then_with(|| a.usage_kind.cmp(&b.usage_kind))
     });
     programs_out.sort_by(|a, b| a.name.cmp(&b.name).then_with(|| a.program_id.cmp(&b.program_id)));
+    let mut program_calls: Vec<OutProgramCall> = call_map.into_values().collect();
+    program_calls.sort_by(|a, b| {
+        a.from_program_name
+            .cmp(&b.from_program_name)
+            .then_with(|| a.to_program_name.cmp(&b.to_program_name))
+            .then_with(|| a.task_path.cmp(&b.task_path))
+            .then_with(|| a.call_kind.cmp(&b.call_kind))
+    });
 
     let programs_scanned = programs_out.len();
     ProgramScanAggregate {
@@ -1532,6 +1789,7 @@ pub fn scan_programs_parallel(
         program_files_missing: missing,
         links,
         table_usages,
+        program_calls,
         warnings: agg_warnings,
     }
 }
@@ -1636,5 +1894,94 @@ mod tests {
         assert_eq!(res.links.len(), 2);
         assert!(res.links.iter().any(|l| l.from_table_id == 131 && l.from_col_id == 22 && l.to_table_id == 66 && l.to_col_id == 1 && l.via == "locate" && l.match_kind == "exact"));
         assert!(res.links.iter().any(|l| l.from_table_id == 131 && l.from_col_id == 22 && l.to_table_id == 66 && l.to_col_id == 1 && l.via == "range" && l.task_path == "Job Details > Child Lookup"));
+    }
+
+    // Gene - Dec 19, 2026: Verify CallTask(P), Disabled filter, Invoke(B), CallProg, and BU subtask exclusion
+    #[test]
+    fn extracts_program_calls_and_ignores_disabled_or_unused() {
+        let ds = DataSourcesCatalog {
+            tables: Vec::new(),
+            unnamed_placeholders_skipped: 0,
+            table_by_id: HashMap::new(),
+            table_id_by_lower_name: HashMap::new(),
+            col_by_isn: HashMap::new(),
+            pk_cols_by_table: HashMap::new(),
+        };
+        let prg_xml = r#"
+        <Application>
+          <ProgramsRepository>
+            <Programs>
+              <Task MainProgram="N">
+                <Header Description="Caller" ISN_2="1"/>
+                <TaskLogic>
+                  <LogicUnit>
+                    <Level val="T"/>
+                    <Type val="P"/>
+                    <LogicLines>
+                      <LogicLine>
+                        <CallTask FlowIsn="1">
+                          <OperationType val="P"/>
+                          <TaskID comp="-1" obj="200"/>
+                          <Arguments>
+                            <Argument><Expression val="1"/></Argument>
+                            <Argument><Expression val="2"/></Argument>
+                          </Arguments>
+                          <Condition val="Y"/>
+                        </CallTask>
+                      </LogicLine>
+                      <LogicLine>
+                        <CallTask FlowIsn="2">
+                          <OperationType val="P"/>
+                          <TaskID comp="-1" obj="201"/>
+                          <Disabled val="1"/>
+                          <Condition val="Y"/>
+                        </CallTask>
+                      </LogicLine>
+                      <LogicLine>
+                        <Invoke FlowIsn="3">
+                          <OperationType val="B"/>
+                          <ProgramName Exp="1"/>
+                          <Arguments>
+                            <Argument><Expression val="2"/></Argument>
+                          </Arguments>
+                          <Condition val="Y"/>
+                        </Invoke>
+                      </LogicLine>
+                    </LogicLines>
+                  </LogicUnit>
+                </TaskLogic>
+                <Expressions>
+                  <Expression id="1"><ExpSyntax val="'TargetPublic'"/></Expression>
+                  <Expression id="2"><ExpSyntax val="CallProg('{300,-1}'PROG,{0,1})"/></Expression>
+                </Expressions>
+                <Task>
+                  <Header Description="OldHelperBU" ISN_2="2"/>
+                  <TaskLogic>
+                    <LogicUnit>
+                      <Level val="T"/>
+                      <Type val="P"/>
+                      <LogicLines>
+                        <LogicLine>
+                          <CallTask FlowIsn="4">
+                            <OperationType val="P"/>
+                            <TaskID comp="-1" obj="400"/>
+                            <Condition val="Y"/>
+                          </CallTask>
+                        </LogicLine>
+                      </LogicLines>
+                    </LogicUnit>
+                  </TaskLogic>
+                </Task>
+              </Task>
+            </Programs>
+          </ProgramsRepository>
+        </Application>"#;
+
+        let res = scan_prg_str(prg_xml, false, false, &ds);
+        assert!(res.prog_calls.iter().any(|c| c.target_program_id == Some(200) && c.call_kind == "call_prog" && c.arg_count == 2));
+        assert!(!res.prog_calls.iter().any(|c| c.target_program_id == Some(201)));
+        assert!(res.prog_calls.iter().any(|c| c.public_name_lower.as_deref() == Some("targetpublic") && c.call_kind == "call_by_name" && c.arg_count == 1));
+        assert!(res.prog_calls.iter().any(|c| c.target_program_id == Some(300) && c.call_kind == "call_prog_expr"));
+        assert!(!res.prog_calls.iter().any(|c| c.target_program_id == Some(400)));
     }
 }

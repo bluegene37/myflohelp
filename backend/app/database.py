@@ -422,6 +422,7 @@ CREATE TABLE IF NOT EXISTS schema_scans (
     programs_scanned INTEGER NOT NULL DEFAULT 0,
     programs_skipped_unused INTEGER NOT NULL DEFAULT 0,
     subtasks_skipped_unused INTEGER NOT NULL DEFAULT 0,
+    program_calls_count INTEGER NOT NULL DEFAULT 0,
     duration_ms INTEGER NOT NULL DEFAULT 0,
     warnings_json TEXT NOT NULL DEFAULT '[]',
     scanned_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
@@ -576,11 +577,59 @@ CREATE TABLE IF NOT EXISTS schema_programs (
     task_type TEXT NOT NULL DEFAULT '',
     last_modified TEXT NOT NULL DEFAULT '',
     is_unused INTEGER NOT NULL DEFAULT 0,
-    is_orphan INTEGER NOT NULL DEFAULT 0
+    is_orphan INTEGER NOT NULL DEFAULT 0,
+    table_count INTEGER NOT NULL DEFAULT 0,
+    link_count INTEGER NOT NULL DEFAULT 0,
+    outgoing_call_count INTEGER NOT NULL DEFAULT 0,
+    incoming_call_count INTEGER NOT NULL DEFAULT 0
 );
 
 CREATE INDEX IF NOT EXISTS idx_schema_programs_scan ON schema_programs(scan_id, program_id);
 CREATE INDEX IF NOT EXISTS idx_schema_programs_name ON schema_programs(scan_id, name);
+
+-- Gene - Dec 19, 2026: Program-to-program call links and saved scan folders for 1-click refresh
+CREATE TABLE IF NOT EXISTS schema_program_calls (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    scan_id INTEGER NOT NULL REFERENCES schema_scans(id) ON DELETE CASCADE,
+    from_program_id INTEGER NOT NULL,
+    from_program_name TEXT NOT NULL,
+    from_program_file TEXT NOT NULL DEFAULT '',
+    from_program_folder TEXT NOT NULL DEFAULT '',
+    to_program_id INTEGER NOT NULL,
+    to_program_name TEXT NOT NULL,
+    to_program_file TEXT NOT NULL DEFAULT '',
+    to_program_folder TEXT NOT NULL DEFAULT '',
+    task_path TEXT NOT NULL DEFAULT '',
+    call_kind TEXT NOT NULL DEFAULT 'call_prog',
+    arg_count INTEGER NOT NULL DEFAULT 0,
+    is_unused INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE INDEX IF NOT EXISTS idx_schema_prog_calls_from ON schema_program_calls(scan_id, from_program_id);
+CREATE INDEX IF NOT EXISTS idx_schema_prog_calls_to ON schema_program_calls(scan_id, to_program_id);
+
+CREATE TABLE IF NOT EXISTS schema_scan_folders (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL,
+    source_dir TEXT NOT NULL,
+    include_unused INTEGER NOT NULL DEFAULT 0,
+    include_orphans INTEGER NOT NULL DEFAULT 0,
+    sync_sql INTEGER NOT NULL DEFAULT 1,
+    sql_server TEXT NOT NULL DEFAULT 'localhost',
+    sql_database TEXT NOT NULL DEFAULT 'myFLODemo',
+    sql_auth_mode TEXT NOT NULL DEFAULT 'windows' CHECK(sql_auth_mode IN ('windows','sql')),
+    sql_user TEXT NOT NULL DEFAULT '',
+    is_default INTEGER NOT NULL DEFAULT 0,
+    last_scanned_at TEXT NOT NULL DEFAULT '',
+    last_tables_count INTEGER NOT NULL DEFAULT 0,
+    last_programs_count INTEGER NOT NULL DEFAULT 0,
+    last_links_count INTEGER NOT NULL DEFAULT 0,
+    created_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_schema_scan_folders_default ON schema_scan_folders(is_default DESC, name ASC);
 """
 
 
@@ -615,6 +664,37 @@ def init_schema(conn: sqlite3.Connection) -> None:
     if "category_id" not in media_cols:
         conn.execute("ALTER TABLE media_assets ADD COLUMN category_id INTEGER REFERENCES categories(id) ON DELETE SET NULL")
     conn.execute("CREATE INDEX IF NOT EXISTS idx_media_assets_category ON media_assets(category_id)")
+    # Gene - Dec 19, 2026: Safely add program_calls_count and cached schema_programs counters on existing DBs
+    scan_cols = {r["name"] for r in conn.execute("PRAGMA table_info(schema_scans)").fetchall()}
+    if "program_calls_count" not in scan_cols:
+        conn.execute("ALTER TABLE schema_scans ADD COLUMN program_calls_count INTEGER NOT NULL DEFAULT 0")
+    prog_cols = {r["name"] for r in conn.execute("PRAGMA table_info(schema_programs)").fetchall()}
+    added_table_count = False
+    if "table_count" not in prog_cols:
+        conn.execute("ALTER TABLE schema_programs ADD COLUMN table_count INTEGER NOT NULL DEFAULT 0")
+        added_table_count = True
+    if "link_count" not in prog_cols:
+        conn.execute("ALTER TABLE schema_programs ADD COLUMN link_count INTEGER NOT NULL DEFAULT 0")
+    if "outgoing_call_count" not in prog_cols:
+        conn.execute("ALTER TABLE schema_programs ADD COLUMN outgoing_call_count INTEGER NOT NULL DEFAULT 0")
+    if "incoming_call_count" not in prog_cols:
+        conn.execute("ALTER TABLE schema_programs ADD COLUMN incoming_call_count INTEGER NOT NULL DEFAULT 0")
+    if added_table_count:
+        conn.execute(
+            """
+            UPDATE schema_programs
+            SET table_count = (
+                SELECT COUNT(DISTINCT u.table_id)
+                FROM schema_table_usages u
+                WHERE u.scan_id = schema_programs.scan_id AND u.program_id = schema_programs.program_id
+            ),
+            link_count = (
+                SELECT COUNT(DISTINCT lu.link_id)
+                FROM schema_link_usages lu
+                WHERE lu.scan_id = schema_programs.scan_id AND lu.program_id = schema_programs.program_id
+            )
+            """
+        )
 
 
 def sync_article_fts(conn: sqlite3.Connection, article_id: int) -> None:

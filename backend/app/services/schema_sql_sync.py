@@ -628,16 +628,17 @@ def recompute_scan_counters(conn: sqlite3.Connection, scan_id: int) -> None:
             (SELECT COUNT(*) FROM schema_links WHERE scan_id = ? AND link_origin IN ('sql_fk','both')) AS sql_fk_count,
             (SELECT COUNT(*) FROM schema_links WHERE scan_id = ?) AS links_count,
             (SELECT COUNT(*) FROM schema_link_usages WHERE scan_id = ?) AS link_usages_count,
-            (SELECT COUNT(*) FROM schema_table_usages WHERE scan_id = ?) AS table_usages_count
+            (SELECT COUNT(*) FROM schema_table_usages WHERE scan_id = ?) AS table_usages_count,
+            (SELECT COUNT(*) FROM schema_program_calls WHERE scan_id = ?) AS program_calls_count
         """,
-        (scan_id,) * 9,
+        (scan_id,) * 10,
     ).fetchone()
     conn.execute(
         """
         UPDATE schema_scans
         SET tables_count = ?, columns_count = ?, indexes_count = ?, sql_indexes_count = ?,
             pk_tables_count = ?, sql_fk_count = ?, links_count = ?,
-            link_usages_count = ?, table_usages_count = ?
+            link_usages_count = ?, table_usages_count = ?, program_calls_count = ?
         WHERE id = ?
         """,
         (
@@ -650,6 +651,60 @@ def recompute_scan_counters(conn: sqlite3.Connection, scan_id: int) -> None:
             counts["links_count"],
             counts["link_usages_count"],
             counts["table_usages_count"],
+            counts["program_calls_count"],
             scan_id,
         ),
     )
+
+    # Gene - Dec 19, 2026: Batch-recompute per-program table, link, and call counts via GROUP BY maps
+    tbl_counts = {
+        int(r["program_id"]): int(r["cnt"])
+        for r in conn.execute(
+            "SELECT program_id, COUNT(DISTINCT table_id) AS cnt FROM schema_table_usages WHERE scan_id = ? GROUP BY program_id",
+            (scan_id,),
+        ).fetchall()
+    }
+    lnk_counts = {
+        int(r["program_id"]): int(r["cnt"])
+        for r in conn.execute(
+            "SELECT program_id, COUNT(DISTINCT link_id) AS cnt FROM schema_link_usages WHERE scan_id = ? GROUP BY program_id",
+            (scan_id,),
+        ).fetchall()
+    }
+    out_call_counts = {
+        int(r["from_program_id"]): int(r["cnt"])
+        for r in conn.execute(
+            "SELECT from_program_id, COUNT(DISTINCT to_program_id) AS cnt FROM schema_program_calls WHERE scan_id = ? GROUP BY from_program_id",
+            (scan_id,),
+        ).fetchall()
+    }
+    in_call_counts = {
+        int(r["to_program_id"]): int(r["cnt"])
+        for r in conn.execute(
+            "SELECT to_program_id, COUNT(DISTINCT from_program_id) AS cnt FROM schema_program_calls WHERE scan_id = ? GROUP BY to_program_id",
+            (scan_id,),
+        ).fetchall()
+    }
+    prog_ids = [
+        int(r["program_id"])
+        for r in conn.execute("SELECT program_id FROM schema_programs WHERE scan_id = ?", (scan_id,)).fetchall()
+    ]
+    if prog_ids:
+        conn.executemany(
+            """
+            UPDATE schema_programs
+            SET table_count = ?, link_count = ?, outgoing_call_count = ?, incoming_call_count = ?
+            WHERE scan_id = ? AND program_id = ?
+            """,
+            [
+                (
+                    tbl_counts.get(pid, 0),
+                    lnk_counts.get(pid, 0),
+                    out_call_counts.get(pid, 0),
+                    in_call_counts.get(pid, 0),
+                    scan_id,
+                    pid,
+                )
+                for pid in prog_ids
+            ],
+        )

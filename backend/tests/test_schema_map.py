@@ -40,6 +40,7 @@ def _sample_snapshot() -> dict:
             "links_total": 1,
             "link_usages_total": 1,
             "table_usages_total": 2,
+            "program_calls_total": 1,
         },
         "warnings": [],
         "tables": [
@@ -227,6 +228,23 @@ def _sample_snapshot() -> dict:
                 "is_unused": False,
             },
         ],
+        # Gene - Dec 19, 2026: Sample program-to-program call link
+        "program_calls": [
+            {
+                "from_program_id": 100,
+                "from_program_name": "Job Details",
+                "from_program_file": "Prg_100.xml",
+                "from_program_folder": "Core",
+                "to_program_id": 3380,
+                "to_program_name": "InvoiceReports",
+                "to_program_file": "Prg_3380.xml",
+                "to_program_folder": "Billing",
+                "task_path": "Job Details > Print Invoice",
+                "call_kind": "call_prog",
+                "arg_count": 2,
+                "is_unused": False,
+            }
+        ],
     }
 
 
@@ -348,17 +366,21 @@ def test_schema_map_import_sql_merge_and_query_endpoints(isolated_env):
     assert summary["scan"]["tables_count"] == 3
     assert summary["scan"]["sql_fk_count"] == 1
     assert summary["scan"]["sql_indexes_count"] == 2
+    assert summary["scan"]["program_calls_count"] == 1
+    assert len(summary["facets"]["program_folders"]) >= 1
 
     # Column-name search finds dJobs
     tbls = client.get("/api/v1/schema-map/tables?q=jobCustomerID").json()
     assert tbls["total"] == 1
     djobs_id = tbls["items"][0]["id"]
     assert tbls["items"][0]["in_sql"] is True
-    # Gene - Dec 19, 2026: Verify connected_tables preview pills are attached on /tables
+    # Gene - Dec 19, 2026: Verify connected_tables and top_programs preview pills on /tables
     peers = tbls["items"][0]["connected_tables"]
     assert len(peers) == 1
     assert peers[0]["table_name"] == "mCustomers"
     assert peers[0]["direction"] == "out"
+    assert len(tbls["items"][0]["top_programs"]) == 1
+    assert tbls["items"][0]["top_programs"][0]["program_id"] == 3380
 
     detail = client.get(f"/api/v1/schema-map/tables/{djobs_id}").json()
     idx_sources = {i["name"]: i["source"] for i in detail["indexes"]}
@@ -370,6 +392,8 @@ def test_schema_map_import_sql_merge_and_query_endpoints(isolated_env):
     graph = client.get(f"/api/v1/schema-map/tables/{djobs_id}/graph").json()
     assert len(graph["nodes"]) == 2
     assert "erDiagram" in graph["mermaid"]
+    assert len(graph["linked_programs"]) == 1
+    assert graph["linked_programs"][0]["program_id"] == 3380
 
     links = client.get("/api/v1/schema-map/links?program=InvoiceReports").json()
     assert links["total"] == 1
@@ -378,16 +402,51 @@ def test_schema_map_import_sql_merge_and_query_endpoints(isolated_env):
     assert usages["total"] == 1
     assert usages["items"][0]["program_file"] == "Prg_3380.xml"
 
+    # Programs filtering by table name, folder, calls, write_only, and sort
     progs = client.get("/api/v1/schema-map/programs?q=Invoice").json()
     assert progs["total"] == 1
+    assert progs["items"][0]["incoming_call_count"] == 1
+    assert progs["items"][0]["connected_tables"][0]["table_name"] == "dJobs"
+    assert progs["items"][0]["connected_programs"][0]["direction"] == "in"
+    assert progs["items"][0]["connected_programs"][0]["program_id"] == 100
+
+    progs_by_tbl = client.get("/api/v1/schema-map/programs?q=mCustomers").json()
+    assert progs_by_tbl["total"] == 1
+    assert progs_by_tbl["items"][0]["program_id"] == 3380
+    assert client.get("/api/v1/schema-map/programs?folder=Billing&has_calls=yes&sort=calls").json()["total"] == 1
+    assert client.get("/api/v1/schema-map/programs?write_only=yes").json()["total"] == 0
+
     pdetail = client.get("/api/v1/schema-map/programs/3380").json()
     assert len(pdetail["tables"]) == 2
+    assert len(pdetail["table_summary"]) == 2
     assert len(pdetail["links"]) == 1
+    assert len(pdetail["incoming_calls"]) == 1
+    assert pdetail["incoming_calls"][0]["program_id"] == 100
+    assert len(pdetail["outgoing_calls"]) == 0
 
-    # Export JSON roundtrip
+    pdetail_caller = client.get("/api/v1/schema-map/programs/100").json()
+    assert len(pdetail_caller["outgoing_calls"]) == 1
+    assert pdetail_caller["outgoing_calls"][0]["program_id"] == 3380
+
+    # Program graph scopes (all, tables, programs) and Mermaid flowchart
+    pg_all = client.get("/api/v1/schema-map/programs/3380/graph?scope=all").json()
+    assert "flowchart LR" in pg_all["mermaid"]
+    assert pg_all["totals"]["tables"] == 2
+    assert pg_all["totals"]["callers"] == 1
+    assert any(n["kind"] == "table" for n in pg_all["nodes"])
+    assert any(n["role"] == "caller" for n in pg_all["nodes"])
+
+    pg_tbl = client.get("/api/v1/schema-map/programs/3380/graph?scope=tables").json()
+    assert all(n["kind"] == "table" or n["role"] == "center" for n in pg_tbl["nodes"])
+
+    pg_prg = client.get("/api/v1/schema-map/programs/3380/graph?scope=programs").json()
+    assert all(n["kind"] == "program" for n in pg_prg["nodes"])
+
+    # Export JSON roundtrip includes program_calls
     exp = client.get("/api/v1/schema-map/export-json")
     assert exp.status_code == 200
     assert len(exp.json()["tables"]) == 3
+    assert len(exp.json()["program_calls"]) == 1
 
 
 def test_schema_map_permission_and_vercel_guard(isolated_env, monkeypatch):
@@ -430,3 +489,91 @@ def test_schema_map_permission_and_vercel_guard(isolated_env, monkeypatch):
     finally:
         monkeypatch.delenv("VERCEL", raising=False)
         get_settings.cache_clear()
+
+
+# Gene - Dec 19, 2026: Saved scan folders CRUD, browse, allowlist enforcement, and 1-click scan
+def test_schema_map_saved_folders_browse_and_allowlist(isolated_env, monkeypatch, tmp_path):
+    from app.config import get_settings
+    from app.routers import schema_map as sm_router
+
+    client, _ = isolated_env
+    _login_super_admin(client)
+
+    allowed_root = tmp_path / "allowed"
+    src_a = allowed_root / "myflo_src"
+    src_b = allowed_root / "other_src"
+    outside = tmp_path / "outside"
+    for d in (src_a, src_b, outside):
+        d.mkdir(parents=True)
+    (src_a / "DataSources.xml").write_text("<Application/>", encoding="utf-8")
+
+    # Create first folder (auto-becomes default) and second folder
+    r1 = client.post(
+        "/api/v1/schema-map/folders",
+        json={"name": "Source A", "source_dir": str(src_a), "sync_sql": False},
+    )
+    assert r1.status_code == 200, r1.text
+    f1 = r1.json()["folder"]
+    assert f1["is_default"] is True
+    assert f1["path_exists"] is True
+    assert f1["has_datasources_xml"] is True
+
+    r2 = client.post(
+        "/api/v1/schema-map/folders",
+        json={"name": "Source B", "source_dir": str(src_b), "sync_sql": False, "is_default": False},
+    )
+    assert r2.status_code == 200, r2.text
+    f2 = r2.json()["folder"]
+    assert f2["is_default"] is False
+    assert f2["has_datasources_xml"] is False
+
+    # Update second folder
+    u2 = client.put(
+        f"/api/v1/schema-map/folders/{f2['id']}",
+        json={"name": "Source B Renamed", "source_dir": str(src_b), "sync_sql": False, "is_default": False},
+    )
+    assert u2.status_code == 200
+    assert u2.json()["folder"]["name"] == "Source B Renamed"
+
+    # Browse returns subfolders and detects DataSources.xml
+    br = client.get("/api/v1/schema-map/folders/browse", params={"path": str(allowed_root)})
+    assert br.status_code == 200, br.text
+    entries = {e["name"]: e for e in br.json()["entries"]}
+    assert entries["myflo_src"]["has_datasources_xml"] is True
+    assert entries["other_src"]["has_datasources_xml"] is False
+
+    # 1-click scan on saved folder updates scan counts and folder metadata
+    monkeypatch.setattr(sm_router, "run_rust_scanner", lambda **kwargs: _sample_snapshot())
+    scan_res = client.post(f"/api/v1/schema-map/folders/{f1['id']}/scan", json={})
+    assert scan_res.status_code == 200, scan_res.text
+    assert scan_res.json()["folder"]["last_tables_count"] == 2
+    assert scan_res.json()["folder"]["last_programs_count"] == 2
+    assert scan_res.json()["folder"]["last_links_count"] == 1
+    assert scan_res.json()["scan"]["program_calls_count"] == 1
+
+    # Production allowlist enforcement via MYFLO_SCHEMA_SCAN_ROOT
+    monkeypatch.setenv("MYFLO_APP_ENV", "production")
+    monkeypatch.setenv("MYFLO_SCHEMA_SCAN_ROOT", str(allowed_root))
+    get_settings.cache_clear()
+    try:
+        assert client.get("/api/v1/schema-map/folders/browse", params={"path": str(outside)}).status_code == 403
+        assert (
+            client.post(
+                "/api/v1/schema-map/folders",
+                json={"name": "Bad", "source_dir": str(outside), "sync_sql": False},
+            ).status_code
+            == 403
+        )
+        assert client.get("/api/v1/schema-map/folders/browse", params={"path": str(allowed_root)}).status_code == 200
+    finally:
+        monkeypatch.delenv("MYFLO_APP_ENV", raising=False)
+        monkeypatch.delenv("MYFLO_SCHEMA_SCAN_ROOT", raising=False)
+        get_settings.cache_clear()
+
+    # Deleting default folder promotes the remaining folder to default
+    del_res = client.delete(f"/api/v1/schema-map/folders/{f1['id']}")
+    assert del_res.status_code == 200
+    remaining = client.get("/api/v1/schema-map/folders").json()["items"]
+    assert len(remaining) == 1
+    assert remaining[0]["id"] == f2["id"]
+    assert remaining[0]["is_default"] is True

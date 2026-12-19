@@ -13,6 +13,8 @@ pub struct ScanOutput {
     pub programs: Vec<OutProgram>,
     pub links: Vec<OutLink>,
     pub table_usages: Vec<OutTableUsage>,
+    // Gene - Dec 19, 2026: Program-to-program calls emitted in scanner snapshot
+    pub program_calls: Vec<OutProgramCall>,
     pub warnings: Vec<String>,
 }
 
@@ -31,6 +33,7 @@ pub struct ScanStats {
     pub links_total: usize,
     pub link_usages_total: usize,
     pub table_usages_total: usize,
+    pub program_calls_total: usize,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -152,5 +155,22 @@ pub struct OutTableUsage {
     pub usage_kind: String,
     pub access_mode: String,
     pub initial_mode: String,
+    pub is_unused: bool,
+}
+
+// Gene - Dec 19, 2026: Program-to-program call link extracted from CallTask, Invoke, and CallProg
+#[derive(Debug, Clone, Serialize)]
+pub struct OutProgramCall {
+    pub from_program_id: i64,
+    pub from_program_name: String,
+    pub from_program_file: String,
+    pub from_program_folder: String,
+    pub to_program_id: i64,
+    pub to_program_name: String,
+    pub to_program_file: String,
+    pub to_program_folder: String,
+    pub task_path: String,
+    pub call_kind: String, // "call_prog" | "call_by_name" | "call_prog_expr"
+    pub arg_count: usize,
     pub is_unused: bool,
 }

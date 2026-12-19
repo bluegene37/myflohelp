@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+from pathlib import Path
 import re
 from typing import Any
 
@@ -35,6 +36,26 @@ class SchemaScanRequest(BaseModel):
     sql_database: str = Field(default="myFLODemo", max_length=150)
     sql_auth_mode: str = Field(default="windows", pattern="^(windows|sql)$")
     sql_user: str = Field(default="", max_length=120)
+    sql_password: str = Field(default="", max_length=200)
+    save_folder: bool = False
+    folder_name: str = Field(default="", max_length=120)
+
+
+# Gene - Dec 19, 2026: Saved scan folder payload and optional password trigger body
+class SchemaScanFolderPayload(BaseModel):
+    name: str = Field(..., min_length=1, max_length=120)
+    source_dir: str = Field(..., min_length=1, max_length=500)
+    include_unused: bool = False
+    include_orphans: bool = False
+    sync_sql: bool = True
+    sql_server: str = Field(default="localhost", max_length=200)
+    sql_database: str = Field(default="myFLODemo", max_length=150)
+    sql_auth_mode: str = Field(default="windows", pattern="^(windows|sql)$")
+    sql_user: str = Field(default="", max_length=120)
+    is_default: bool = False
+
+
+class FolderScanTriggerRequest(BaseModel):
     sql_password: str = Field(default="", max_length=200)
 
 
@@ -85,6 +106,66 @@ def _safe_json_list(raw: str | None) -> list[Any]:
 def _mermaid_ident(name: str) -> str:
     cleaned = re.sub(r"[^A-Za-z0-9_]+", "_", (name or "").strip()).strip("_")
     return cleaned or "Table"
+
+
+# Gene - Dec 19, 2026: Enforce allowed root directory in production or when MYFLO_SCHEMA_SCAN_ROOT is set
+def _is_path_allowed(resolved: Path, settings) -> bool:
+    if not (settings.is_production or settings.myflo_schema_scan_root.strip()):
+        return True
+    root_raw = settings.schema_scan_allowed_root
+    if not root_raw:
+        return False
+    allowed_root = Path(root_raw).expanduser().resolve()
+    return resolved == allowed_root or allowed_root in resolved.parents
+
+
+def _validate_schema_source_path(raw_path: str, settings) -> Path:
+    resolved = Path(raw_path).expanduser().resolve()
+    if not _is_path_allowed(resolved, settings):
+        raise HTTPException(
+            status_code=403,
+            detail="Source folder path is outside the allowed schema scan directory.",
+        )
+    return resolved
+
+
+def _serialize_folder_row(r, settings) -> dict[str, Any]:
+    path_exists = False
+    has_datasources_xml = False
+    allowed = False
+    if settings.schema_scan_enabled and r["source_dir"]:
+        try:
+            resolved = Path(r["source_dir"]).expanduser().resolve()
+            allowed = _is_path_allowed(resolved, settings)
+            if allowed and resolved.is_dir():
+                path_exists = True
+                has_datasources_xml = (resolved / "DataSources.xml").is_file()
+        except (OSError, ValueError):
+            path_exists = False
+            has_datasources_xml = False
+            allowed = False
+    return {
+        "id": r["id"],
+        "name": r["name"],
+        "source_dir": r["source_dir"],
+        "include_unused": bool(r["include_unused"]),
+        "include_orphans": bool(r["include_orphans"]),
+        "sync_sql": bool(r["sync_sql"]),
+        "sql_server": r["sql_server"],
+        "sql_database": r["sql_database"],
+        "sql_auth_mode": r["sql_auth_mode"],
+        "sql_user": r["sql_user"],
+        "is_default": bool(r["is_default"]),
+        "last_scanned_at": r["last_scanned_at"],
+        "last_tables_count": r["last_tables_count"],
+        "last_programs_count": r["last_programs_count"],
+        "last_links_count": r["last_links_count"],
+        "created_at": r["created_at"],
+        "updated_at": r["updated_at"],
+        "path_exists": path_exists,
+        "has_datasources_xml": has_datasources_xml,
+        "allowed": allowed,
+    }
 
 
 def _serialize_table_row(r) -> dict[str, Any]:
@@ -146,6 +227,7 @@ def get_schema_summary(
     scan = _get_latest_scan(conn)
     data_sources: list[dict[str, Any]] = []
     folders: list[dict[str, Any]] = []
+    program_folders: list[dict[str, Any]] = []
     if scan:
         scan_id = scan["id"]
         data_sources = [
@@ -170,15 +252,29 @@ def get_schema_summary(
                 (scan_id,),
             ).fetchall()
         ]
+        # Gene - Dec 19, 2026: Provide program folder facets for the Programs tab filter bar
+        program_folders = [
+            {"name": r["folder_name"] or "(Root)", "raw": r["folder_name"], "count": r["cnt"]}
+            for r in conn.execute(
+                """
+                SELECT folder_name, COUNT(*) AS cnt
+                FROM schema_programs WHERE scan_id = ?
+                GROUP BY folder_name ORDER BY folder_name ASC
+                """,
+                (scan_id,),
+            ).fetchall()
+        ]
 
     return {
         "scan": scan,
         "facets": {
             "data_sources": data_sources,
             "folders": folders,
+            "program_folders": program_folders,
         },
         "capabilities": {
-            "local_scan_enabled": settings.folder_scan_enabled,
+            "local_scan_enabled": settings.schema_scan_enabled,
+            "scan_root_restricted": bool(settings.is_production and settings.schema_scan_allowed_root),
             "rust_scanner_available": settings.schema_scanner_path.is_file(),
             "sqlcmd_available": find_sqlcmd_executable() is not None,
         },
@@ -367,12 +463,15 @@ def list_schema_tables(
         """,
         [*params, page_size, offset],
     ).fetchall()
-    # Gene - Dec 19, 2026: Attach top connected peer tables for clickable Card Grid previews
-    peers_map = _fetch_top_peers_for_tables(conn, scan_id, [int(r["id"]) for r in rows])
+    # Gene - Dec 19, 2026: Attach top connected peer tables and top using programs for Card Grid previews
+    table_ids = [int(r["id"]) for r in rows]
+    peers_map = _fetch_top_peers_for_tables(conn, scan_id, table_ids)
+    top_progs_map = _fetch_top_programs_for_tables(conn, scan_id, table_ids)
     items = []
     for r in rows:
         item = _serialize_table_row(r)
         item["connected_tables"] = peers_map.get(int(r["id"]), [])
+        item["top_programs"] = top_progs_map.get(int(r["id"]), [])
         items.append(item)
     return {
         "items": items,
@@ -380,6 +479,53 @@ def list_schema_tables(
         "page": page,
         "page_size": page_size,
     }
+
+
+# Gene - Dec 19, 2026: Preload top programs per table ID for clickable Table Card chips
+def _fetch_top_programs_for_tables(
+    conn,
+    scan_id: int,
+    table_ids: list[int],
+    limit_per_table: int = 3,
+) -> dict[int, list[dict[str, Any]]]:
+    if not table_ids:
+        return {}
+    grouped: dict[int, dict[int, dict[str, Any]]] = {}
+    for start in range(0, len(table_ids), 200):
+        chunk = table_ids[start : start + 200]
+        ph = ",".join("?" for _ in chunk)
+        rows = conn.execute(
+            f"""
+            SELECT table_id, program_id, program_name, access_mode, usage_kind
+            FROM schema_table_usages
+            WHERE scan_id = ? AND table_id IN ({ph})
+            """,
+            [scan_id, *chunk],
+        ).fetchall()
+        for r in rows:
+            tid = int(r["table_id"])
+            pid = int(r["program_id"])
+            by_prog = grouped.setdefault(tid, {})
+            entry = by_prog.get(pid)
+            is_write = r["access_mode"] == "W"
+            if entry is None:
+                by_prog[pid] = {
+                    "program_id": pid,
+                    "program_name": r["program_name"],
+                    "access_mode": "W" if is_write else "R",
+                    "usage_kind": r["usage_kind"],
+                }
+            elif is_write:
+                entry["access_mode"] = "W"
+
+    result: dict[int, list[dict[str, Any]]] = {}
+    for tid, by_prog in grouped.items():
+        items = sorted(
+            by_prog.values(),
+            key=lambda x: (0 if x["access_mode"] == "W" else 1, x["program_name"].lower()),
+        )
+        result[tid] = items[:limit_per_table]
+    return result
 
 
 def _fetch_top_programs_for_links(conn, link_ids: list[int], limit_per_link: int = 4) -> dict[int, list[str]]:
@@ -729,11 +875,61 @@ def get_table_graph(
         seen_pairs.add(key)
         m_lines.append(f'  {a} }}o--|| {b} : "{lbl}"')
 
+    # Gene - Dec 19, 2026: Include top 15 linked programs using this table for Full Map view
+    usage_rows = conn.execute(
+        """
+        SELECT program_id, program_name, program_file, program_folder, access_mode, usage_kind
+        FROM schema_table_usages
+        WHERE scan_id = ? AND table_id = ?
+        """,
+        (scan_id, table_id),
+    ).fetchall()
+    prog_agg: dict[int, dict[str, Any]] = {}
+    for ur in usage_rows:
+        pid = int(ur["program_id"])
+        entry = prog_agg.get(pid)
+        if entry is None:
+            prog_agg[pid] = {
+                "program_id": pid,
+                "program_name": ur["program_name"],
+                "program_file": ur["program_file"],
+                "program_folder": ur["program_folder"],
+                "access_modes": set(),
+                "usage_kinds": set(),
+                "has_write": False,
+                "subtask_count": 0,
+            }
+            entry = prog_agg[pid]
+        if ur["access_mode"]:
+            entry["access_modes"].add(ur["access_mode"])
+            if ur["access_mode"] == "W":
+                entry["has_write"] = True
+        if ur["usage_kind"]:
+            entry["usage_kinds"].add(ur["usage_kind"])
+        entry["subtask_count"] += 1
+    linked_programs = [
+        {
+            "program_id": p["program_id"],
+            "program_name": p["program_name"],
+            "program_file": p["program_file"],
+            "program_folder": p["program_folder"],
+            "access_modes": sorted(p["access_modes"]),
+            "usage_kinds": sorted(p["usage_kinds"]),
+            "has_write": p["has_write"],
+            "subtask_count": p["subtask_count"],
+        }
+        for p in sorted(
+            prog_agg.values(),
+            key=lambda x: (-int(x["has_write"]), -x["subtask_count"], x["program_name"].lower()),
+        )[:15]
+    ]
+
     return {
         "center_table_id": center["id"],
         "nodes": sorted(nodes, key=lambda n: (0 if n["role"] == "center" else 1, n["name"])),
         "edges": edges,
         "total_matching_edges": len(raw_links),
+        "linked_programs": linked_programs,
         "mermaid": "\n".join(m_lines),
     }
 
@@ -859,9 +1055,112 @@ def get_link_usages(
     }
 
 
+# Gene - Dec 19, 2026: Preload top tables and called/caller programs for Programs list & Card Grid
+def _fetch_program_previews(
+    conn,
+    scan_id: int,
+    program_ids: list[int],
+    limit_tables: int = 4,
+    limit_programs: int = 4,
+) -> tuple[dict[int, list[dict[str, Any]]], dict[int, list[dict[str, Any]]]]:
+    if not program_ids:
+        return {}, {}
+    tables_by_prog: dict[int, dict[int, dict[str, Any]]] = {}
+    calls_by_prog: dict[int, dict[tuple[int, str], dict[str, Any]]] = {}
+    for start in range(0, len(program_ids), 200):
+        chunk = program_ids[start : start + 200]
+        ph = ",".join("?" for _ in chunk)
+        trows = conn.execute(
+            f"""
+            SELECT u.program_id, u.table_id, t.name AS table_name, u.access_mode, u.usage_kind
+            FROM schema_table_usages u
+            JOIN schema_tables t ON t.id = u.table_id
+            WHERE u.scan_id = ? AND u.program_id IN ({ph})
+            """,
+            [scan_id, *chunk],
+        ).fetchall()
+        for r in trows:
+            pid = int(r["program_id"])
+            tid = int(r["table_id"])
+            tmap = tables_by_prog.setdefault(pid, {})
+            entry = tmap.get(tid)
+            is_write = r["access_mode"] == "W"
+            if entry is None:
+                tmap[tid] = {
+                    "table_id": tid,
+                    "table_name": r["table_name"],
+                    "access_mode": "W" if is_write else "R",
+                    "usage_kind": r["usage_kind"],
+                }
+            elif is_write:
+                entry["access_mode"] = "W"
+
+        crows = conn.execute(
+            f"""
+            SELECT from_program_id, from_program_name, to_program_id, to_program_name, call_kind
+            FROM schema_program_calls
+            WHERE scan_id = ? AND (from_program_id IN ({ph}) OR to_program_id IN ({ph}))
+            """,
+            [scan_id, *chunk, *chunk],
+        ).fetchall()
+        chunk_set = set(chunk)
+        for r in crows:
+            fid = int(r["from_program_id"])
+            tid = int(r["to_program_id"])
+            if fid in chunk_set:
+                direction = "self" if fid == tid else "out"
+                cmap = calls_by_prog.setdefault(fid, {})
+                ckey = (tid, direction)
+                if ckey not in cmap:
+                    cmap[ckey] = {
+                        "program_id": tid,
+                        "program_name": r["to_program_name"],
+                        "direction": direction,
+                        "call_count": 1,
+                        "call_kind": r["call_kind"],
+                    }
+                else:
+                    cmap[ckey]["call_count"] += 1
+            if tid in chunk_set and fid != tid:
+                cmap = calls_by_prog.setdefault(tid, {})
+                ckey = (fid, "in")
+                if ckey not in cmap:
+                    cmap[ckey] = {
+                        "program_id": fid,
+                        "program_name": r["from_program_name"],
+                        "direction": "in",
+                        "call_count": 1,
+                        "call_kind": r["call_kind"],
+                    }
+                else:
+                    cmap[ckey]["call_count"] += 1
+
+    out_tables = {
+        pid: sorted(
+            tmap.values(),
+            key=lambda x: (0 if x["access_mode"] == "W" else 1, x["table_name"].lower()),
+        )[:limit_tables]
+        for pid, tmap in tables_by_prog.items()
+    }
+    out_calls = {
+        pid: sorted(
+            cmap.values(),
+            key=lambda x: (-x["call_count"], 0 if x["direction"] == "out" else 1, x["program_name"].lower()),
+        )[:limit_programs]
+        for pid, cmap in calls_by_prog.items()
+    }
+    return out_tables, out_calls
+
+
 @router.get("/programs")
 def list_schema_programs(
     q: str = Query(default="", max_length=150),
+    folder: str = Query(default=""),
+    task_type: str = Query(default="all"),
+    has_tables: str = Query(default="all"),
+    has_calls: str = Query(default="all"),
+    write_only: str = Query(default="all"),
+    sort: str = Query(default="tables"),
     page: int = Query(default=1, ge=1),
     page_size: int = Query(default=40, ge=10, le=200),
     user=Depends(require_menu("schema_map")),
@@ -874,26 +1173,66 @@ def list_schema_programs(
 
     where = ["p.scan_id = ?"]
     params: list[Any] = [scan_id]
-    if q.strip():
-        like = f"%{q.strip()}%"
-        where.append("(p.name LIKE ? OR p.filename LIKE ? OR p.folder_name LIKE ? OR p.public_name LIKE ? OR CAST(p.program_id AS TEXT) = ?)")
-        params.extend([like, like, like, like, q.strip()])
+    term = q.strip()
+    if term:
+        like = f"%{term}%"
+        where.append(
+            "(p.name LIKE ? OR p.filename LIKE ? OR p.folder_name LIKE ? OR p.public_name LIKE ? "
+            "OR CAST(p.program_id AS TEXT) = ? OR EXISTS ("
+            "SELECT 1 FROM schema_table_usages u JOIN schema_tables t ON t.id = u.table_id "
+            "WHERE u.scan_id = p.scan_id AND u.program_id = p.program_id AND (t.name LIKE ? OR t.physical_name LIKE ?)"
+            "))"
+        )
+        params.extend([like, like, like, like, term, like, like])
+
+    if folder:
+        if folder == "__root__":
+            where.append("p.folder_name = ''")
+        else:
+            where.append("p.folder_name = ?")
+            params.append(folder)
+
+    if task_type and task_type != "all":
+        where.append("p.task_type = ?")
+        params.append(task_type)
+
+    if has_tables == "yes":
+        where.append("p.table_count > 0")
+    elif has_tables == "no":
+        where.append("p.table_count = 0")
+
+    if has_calls == "yes":
+        where.append("(p.outgoing_call_count + p.incoming_call_count) > 0")
+    elif has_calls == "no":
+        where.append("(p.outgoing_call_count + p.incoming_call_count) = 0")
+
+    if write_only == "yes":
+        where.append(
+            "EXISTS (SELECT 1 FROM schema_table_usages u WHERE u.scan_id = p.scan_id AND u.program_id = p.program_id AND u.access_mode = 'W')"
+        )
+
+    order_sql = {
+        "calls": "(p.outgoing_call_count + p.incoming_call_count) DESC, p.table_count DESC, p.name ASC",
+        "links": "p.link_count DESC, p.table_count DESC, p.name ASC",
+        "name": "p.name ASC, p.program_id ASC",
+        "id": "p.program_id ASC",
+    }.get(sort, "p.table_count DESC, p.link_count DESC, p.name ASC")
 
     where_clause = " AND ".join(where)
     total = conn.execute(f"SELECT COUNT(*) FROM schema_programs p WHERE {where_clause}", params).fetchone()[0]
     offset = (page - 1) * page_size
     rows = conn.execute(
         f"""
-        SELECT p.*,
-               (SELECT COUNT(DISTINCT u.table_id) FROM schema_table_usages u WHERE u.scan_id = p.scan_id AND u.program_id = p.program_id) AS table_count,
-               (SELECT COUNT(DISTINCT lu.link_id) FROM schema_link_usages lu WHERE lu.scan_id = p.scan_id AND lu.program_id = p.program_id) AS link_count
+        SELECT p.*
         FROM schema_programs p
         WHERE {where_clause}
-        ORDER BY table_count DESC, link_count DESC, p.name ASC
+        ORDER BY {order_sql}
         LIMIT ? OFFSET ?
         """,
         [*params, page_size, offset],
     ).fetchall()
+    pids = [int(r["program_id"]) for r in rows]
+    tables_map, calls_map = _fetch_program_previews(conn, scan_id, pids)
     return {
         "items": [
             {
@@ -908,6 +1247,10 @@ def list_schema_programs(
                 "is_orphan": bool(r["is_orphan"]),
                 "table_count": r["table_count"],
                 "link_count": r["link_count"],
+                "outgoing_call_count": r["outgoing_call_count"],
+                "incoming_call_count": r["incoming_call_count"],
+                "connected_tables": tables_map.get(int(r["program_id"]), []),
+                "connected_programs": calls_map.get(int(r["program_id"]), []),
             }
             for r in rows
         ],
@@ -945,6 +1288,42 @@ def get_schema_program_detail(
         """,
         (scan_id, program_id),
     ).fetchall()
+    # Gene - Dec 19, 2026: Deduplicated summary of tables touched by this program
+    ts_map: dict[int, dict[str, Any]] = {}
+    for r in table_rows:
+        tid = int(r["table_id"])
+        entry = ts_map.get(tid)
+        if entry is None:
+            ts_map[tid] = {
+                "table_id": tid,
+                "table_name": r["table_name"],
+                "data_source": r["data_source"],
+                "usage_kinds": set(),
+                "access_modes": set(),
+                "has_write": False,
+                "subtask_count": 0,
+            }
+            entry = ts_map[tid]
+        if r["usage_kind"]:
+            entry["usage_kinds"].add(r["usage_kind"])
+        if r["access_mode"]:
+            entry["access_modes"].add(r["access_mode"])
+            if r["access_mode"] == "W":
+                entry["has_write"] = True
+        entry["subtask_count"] += 1
+    table_summary = [
+        {
+            "table_id": v["table_id"],
+            "table_name": v["table_name"],
+            "data_source": v["data_source"],
+            "usage_kinds": sorted(v["usage_kinds"]),
+            "access_modes": sorted(v["access_modes"]),
+            "has_write": v["has_write"],
+            "subtask_count": v["subtask_count"],
+        }
+        for v in sorted(ts_map.values(), key=lambda x: (-int(x["has_write"]), x["table_name"].lower()))
+    ]
+
     link_rows = conn.execute(
         """
         SELECT lu.*, l.from_table_id, l.from_col_name, l.to_table_id, l.to_col_name,
@@ -955,6 +1334,23 @@ def get_schema_program_detail(
         JOIN schema_tables tt ON tt.id = l.to_table_id
         WHERE lu.scan_id = ? AND lu.program_id = ?
         ORDER BY ft.name ASC, l.from_col_name ASC, tt.name ASC
+        """,
+        (scan_id, program_id),
+    ).fetchall()
+
+    out_call_rows = conn.execute(
+        """
+        SELECT * FROM schema_program_calls
+        WHERE scan_id = ? AND from_program_id = ?
+        ORDER BY to_program_name ASC, task_path ASC, call_kind ASC
+        """,
+        (scan_id, program_id),
+    ).fetchall()
+    in_call_rows = conn.execute(
+        """
+        SELECT * FROM schema_program_calls
+        WHERE scan_id = ? AND to_program_id = ?
+        ORDER BY from_program_name ASC, task_path ASC, call_kind ASC
         """,
         (scan_id, program_id),
     ).fetchall()
@@ -970,7 +1366,12 @@ def get_schema_program_detail(
             "last_modified": prow["last_modified"],
             "is_unused": bool(prow["is_unused"]),
             "is_orphan": bool(prow["is_orphan"]),
+            "table_count": prow["table_count"],
+            "link_count": prow["link_count"],
+            "outgoing_call_count": prow["outgoing_call_count"],
+            "incoming_call_count": prow["incoming_call_count"],
         },
+        "table_summary": table_summary,
         "tables": [
             {
                 "table_id": r["table_id"],
@@ -1003,6 +1404,312 @@ def get_schema_program_detail(
             }
             for r in link_rows
         ],
+        "outgoing_calls": [
+            {
+                "program_id": r["to_program_id"],
+                "program_name": r["to_program_name"],
+                "program_file": r["to_program_file"],
+                "program_folder": r["to_program_folder"],
+                "task_path": r["task_path"],
+                "call_kind": r["call_kind"],
+                "arg_count": r["arg_count"],
+            }
+            for r in out_call_rows
+        ],
+        "incoming_calls": [
+            {
+                "program_id": r["from_program_id"],
+                "program_name": r["from_program_name"],
+                "program_file": r["from_program_file"],
+                "program_folder": r["from_program_folder"],
+                "task_path": r["task_path"],
+                "call_kind": r["call_kind"],
+                "arg_count": r["arg_count"],
+            }
+            for r in in_call_rows
+        ],
+    }
+
+
+# Gene - Dec 19, 2026: Interactive program ego-network showing callers, linked tables, and called programs
+@router.get("/programs/{program_id}/graph")
+def get_program_graph(
+    program_id: int,
+    scope: str = Query(default="all", pattern="^(all|tables|programs)$"),
+    max_tables: int = Query(default=14, ge=4, le=30),
+    max_programs: int = Query(default=14, ge=4, le=30),
+    user=Depends(require_menu("schema_map")),
+    conn=Depends(get_db),
+):
+    scan = _get_latest_scan(conn)
+    if not scan:
+        raise HTTPException(status_code=404, detail="No schema scan available yet")
+    scan_id = scan["id"]
+
+    prow = conn.execute(
+        "SELECT * FROM schema_programs WHERE scan_id = ? AND program_id = ?",
+        (scan_id, program_id),
+    ).fetchone()
+    if not prow:
+        raise HTTPException(status_code=404, detail="Program not found")
+
+    center_key = f"prog:{program_id}"
+    nodes: list[dict[str, Any]] = [
+        {
+            "key": center_key,
+            "kind": "program",
+            "id": int(prow["program_id"]),
+            "name": prow["name"],
+            "meta": prow["filename"],
+            "role": "center",
+            "has_write": False,
+        }
+    ]
+    edges: list[dict[str, Any]] = []
+
+    # Group table usages for this program
+    table_agg: dict[int, dict[str, Any]] = {}
+    if scope in ("all", "tables"):
+        trows = conn.execute(
+            """
+            SELECT u.table_id, t.name AS table_name, t.column_count, u.access_mode, u.usage_kind, u.task_path
+            FROM schema_table_usages u
+            JOIN schema_tables t ON t.id = u.table_id
+            WHERE u.scan_id = ? AND u.program_id = ?
+            """,
+            (scan_id, program_id),
+        ).fetchall()
+        for r in trows:
+            tid = int(r["table_id"])
+            entry = table_agg.get(tid)
+            if entry is None:
+                table_agg[tid] = {
+                    "table_id": tid,
+                    "name": r["table_name"],
+                    "column_count": int(r["column_count"] or 0),
+                    "has_write": False,
+                    "usage_kinds": set(),
+                    "task_paths": set(),
+                    "count": 0,
+                }
+                entry = table_agg[tid]
+            if r["access_mode"] == "W":
+                entry["has_write"] = True
+            if r["usage_kind"]:
+                entry["usage_kinds"].add(r["usage_kind"])
+            if r["task_path"]:
+                entry["task_paths"].add(r["task_path"])
+            entry["count"] += 1
+
+        top_tables = sorted(
+            table_agg.values(),
+            key=lambda x: (-int(x["has_write"]), -x["count"], x["name"].lower()),
+        )[:max_tables]
+        for t in top_tables:
+            tkey = f"tbl:{t['table_id']}"
+            ukinds = sorted(t["usage_kinds"])
+            tpaths = sorted(t["task_paths"])[:8]
+            nodes.append(
+                {
+                    "key": tkey,
+                    "kind": "table",
+                    "id": t["table_id"],
+                    "name": t["name"],
+                    "meta": f"{'WRITE' if t['has_write'] else 'READ'} · {t['column_count']} cols",
+                    "role": "table",
+                    "has_write": t["has_write"],
+                }
+            )
+            edges.append(
+                {
+                    "id": f"tu-{t['table_id']}",
+                    "kind": "table_usage",
+                    "from_key": center_key,
+                    "to_key": tkey,
+                    "label": "WRITE" if t["has_write"] else "READ",
+                    "detail": ", ".join(ukinds) or "table",
+                    "has_write": t["has_write"],
+                    "call_kinds": [],
+                    "usage_kinds": ukinds,
+                    "task_paths": tpaths,
+                    "target_kind": "table",
+                    "target_id": t["table_id"],
+                    "target_name": t["name"],
+                }
+            )
+
+    # Group callers and callees for this program
+    callers_agg: dict[int, dict[str, Any]] = {}
+    callees_agg: dict[int, dict[str, Any]] = {}
+    if scope in ("all", "programs"):
+        in_rows = conn.execute(
+            """
+            SELECT from_program_id, from_program_name, from_program_file, call_kind, task_path
+            FROM schema_program_calls
+            WHERE scan_id = ? AND to_program_id = ?
+            """,
+            (scan_id, program_id),
+        ).fetchall()
+        for r in in_rows:
+            pid = int(r["from_program_id"])
+            entry = callers_agg.get(pid)
+            if entry is None:
+                callers_agg[pid] = {
+                    "program_id": pid,
+                    "name": r["from_program_name"],
+                    "filename": r["from_program_file"],
+                    "call_kinds": set(),
+                    "task_paths": set(),
+                    "count": 0,
+                }
+                entry = callers_agg[pid]
+            if r["call_kind"]:
+                entry["call_kinds"].add(r["call_kind"])
+            if r["task_path"]:
+                entry["task_paths"].add(r["task_path"])
+            entry["count"] += 1
+
+        out_rows = conn.execute(
+            """
+            SELECT to_program_id, to_program_name, to_program_file, call_kind, task_path
+            FROM schema_program_calls
+            WHERE scan_id = ? AND from_program_id = ?
+            """,
+            (scan_id, program_id),
+        ).fetchall()
+        for r in out_rows:
+            pid = int(r["to_program_id"])
+            entry = callees_agg.get(pid)
+            if entry is None:
+                callees_agg[pid] = {
+                    "program_id": pid,
+                    "name": r["to_program_name"],
+                    "filename": r["to_program_file"],
+                    "call_kinds": set(),
+                    "task_paths": set(),
+                    "count": 0,
+                }
+                entry = callees_agg[pid]
+            if r["call_kind"]:
+                entry["call_kinds"].add(r["call_kind"])
+            if r["task_path"]:
+                entry["task_paths"].add(r["task_path"])
+            entry["count"] += 1
+
+        half_p = max(2, max_programs // 2)
+        top_callers = sorted(callers_agg.values(), key=lambda x: (-x["count"], x["name"].lower()))[:half_p]
+        top_callees = sorted(
+            callees_agg.values(), key=lambda x: (-x["count"], x["name"].lower())
+        )[: max(2, max_programs - len(top_callers))]
+
+        node_by_key: dict[str, dict[str, Any]] = {center_key: nodes[0]}
+        for c in top_callers:
+            ckey = f"prog:{c['program_id']}"
+            ckinds = sorted(c["call_kinds"])
+            tpaths = sorted(c["task_paths"])[:8]
+            if c["program_id"] != program_id and ckey not in node_by_key:
+                n_obj = {
+                    "key": ckey,
+                    "kind": "program",
+                    "id": c["program_id"],
+                    "name": c["name"],
+                    "meta": c["filename"],
+                    "role": "caller",
+                    "has_write": False,
+                }
+                node_by_key[ckey] = n_obj
+                nodes.append(n_obj)
+            edges.append(
+                {
+                    "id": f"in-{c['program_id']}",
+                    "kind": "program_call",
+                    "from_key": ckey,
+                    "to_key": center_key,
+                    "label": f"{c['count']}x call" if c["count"] > 1 else "calls",
+                    "detail": ", ".join(ckinds) or "call_prog",
+                    "has_write": False,
+                    "call_kinds": ckinds,
+                    "usage_kinds": [],
+                    "task_paths": tpaths,
+                    "target_kind": "program",
+                    "target_id": c["program_id"],
+                    "target_name": c["name"],
+                }
+            )
+
+        for c in top_callees:
+            if c["program_id"] == program_id:
+                # Self-call already captured as caller/self loop edge if present above
+                if any(e["from_key"] == center_key and e["to_key"] == center_key for e in edges):
+                    continue
+            ckey = f"prog:{c['program_id']}"
+            ckinds = sorted(c["call_kinds"])
+            tpaths = sorted(c["task_paths"])[:8]
+            if c["program_id"] != program_id:
+                if ckey in node_by_key:
+                    node_by_key[ckey]["role"] = "both"
+                else:
+                    n_obj = {
+                        "key": ckey,
+                        "kind": "program",
+                        "id": c["program_id"],
+                        "name": c["name"],
+                        "meta": c["filename"],
+                        "role": "callee",
+                        "has_write": False,
+                    }
+                    node_by_key[ckey] = n_obj
+                    nodes.append(n_obj)
+            edges.append(
+                {
+                    "id": f"out-{c['program_id']}",
+                    "kind": "program_call",
+                    "from_key": center_key,
+                    "to_key": ckey,
+                    "label": f"{c['count']}x call" if c["count"] > 1 else "calls",
+                    "detail": ", ".join(ckinds) or "call_prog",
+                    "has_write": False,
+                    "call_kinds": ckinds,
+                    "usage_kinds": [],
+                    "task_paths": tpaths,
+                    "target_kind": "program",
+                    "target_id": c["program_id"],
+                    "target_name": c["name"],
+                }
+            )
+
+    # Build Mermaid flowchart LR snippet
+    m_lines = ["flowchart LR"]
+    center_mid = f"P_{program_id}"
+    safe_center = str(prow["name"]).replace('"', "'")
+    m_lines.append(f'  {center_mid}["{safe_center}"]')
+    for n in nodes:
+        if n["role"] == "center":
+            continue
+        safe_n = str(n["name"]).replace('"', "'")
+        if n["kind"] == "table":
+            m_lines.append(f'  T_{n["id"]}[("{safe_n}")]')
+        else:
+            m_lines.append(f'  P_{n["id"]}["{safe_n}"]')
+    for e in edges[:30]:
+        f_mid = f"P_{e['from_key'].split(':', 1)[1]}" if e["from_key"].startswith("prog:") else f"T_{e['from_key'].split(':', 1)[1]}"
+        t_mid = f"P_{e['to_key'].split(':', 1)[1]}" if e["to_key"].startswith("prog:") else f"T_{e['to_key'].split(':', 1)[1]}"
+        m_lines.append(f'  {f_mid} -->|"{e["label"]}"| {t_mid}')
+
+    return {
+        "center_program": {
+            "program_id": int(prow["program_id"]),
+            "name": prow["name"],
+            "filename": prow["filename"],
+        },
+        "nodes": nodes,
+        "edges": edges,
+        "totals": {
+            "tables": len(table_agg),
+            "callers": len(callers_agg),
+            "callees": len(callees_agg),
+        },
+        "mermaid": "\n".join(m_lines),
     }
 
 
@@ -1019,15 +1726,17 @@ def run_schema_scan(
             status_code=400,
             detail="Local Rust scanning is unavailable in serverless staging. Import a JSON snapshot instead.",
         )
-    if not settings.folder_scan_enabled:
+    if not settings.schema_scan_enabled:
         raise HTTPException(
             status_code=403,
             detail="Local server scanning is disabled in production. Import a JSON snapshot instead.",
         )
 
+    validated_src = _validate_schema_source_path(body.source_dir, settings)
+
     try:
         payload = run_rust_scanner(
-            source_dir=body.source_dir,
+            source_dir=str(validated_src),
             include_unused=body.include_unused,
             include_orphans=body.include_orphans,
         )
@@ -1052,16 +1761,82 @@ def run_schema_scan(
 
     result = ingest_scanner_payload(conn, payload, user_id=user["id"], sql_meta=sql_meta, replace_previous=True)
     # Save non-secret defaults only
-    _save_setting(conn, "schema_source_dir", body.source_dir)
+    _save_setting(conn, "schema_source_dir", str(validated_src))
     _save_setting(conn, "schema_sql_server", body.sql_server)
     _save_setting(conn, "schema_sql_database", body.sql_database)
+
+    if body.save_folder:
+        now = utc_now_iso()
+        fname = body.folder_name.strip() or validated_src.name or "Saved Folder"
+        existing = conn.execute(
+            "SELECT id FROM schema_scan_folders WHERE LOWER(source_dir) = LOWER(?)",
+            (str(validated_src),),
+        ).fetchone()
+        if existing:
+            conn.execute(
+                """
+                UPDATE schema_scan_folders
+                SET name = ?, include_unused = ?, include_orphans = ?, sync_sql = ?,
+                    sql_server = ?, sql_database = ?, sql_auth_mode = ?, sql_user = ?,
+                    last_scanned_at = ?, last_tables_count = ?, last_programs_count = ?,
+                    last_links_count = ?, updated_at = ?
+                WHERE id = ?
+                """,
+                (
+                    fname,
+                    1 if body.include_unused else 0,
+                    1 if body.include_orphans else 0,
+                    1 if body.sync_sql else 0,
+                    body.sql_server.strip(),
+                    body.sql_database.strip(),
+                    body.sql_auth_mode,
+                    body.sql_user.strip(),
+                    now,
+                    int(result["scan"].get("tables_count") or 0),
+                    int(result["scan"].get("programs_scanned") or 0),
+                    int(result["scan"].get("links_count") or 0),
+                    now,
+                    existing["id"],
+                ),
+            )
+        else:
+            has_any = conn.execute("SELECT COUNT(*) FROM schema_scan_folders").fetchone()[0] > 0
+            conn.execute(
+                """
+                INSERT INTO schema_scan_folders (
+                    name, source_dir, include_unused, include_orphans, sync_sql,
+                    sql_server, sql_database, sql_auth_mode, sql_user, is_default,
+                    last_scanned_at, last_tables_count, last_programs_count, last_links_count,
+                    created_by, created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    fname,
+                    str(validated_src),
+                    1 if body.include_unused else 0,
+                    1 if body.include_orphans else 0,
+                    1 if body.sync_sql else 0,
+                    body.sql_server.strip(),
+                    body.sql_database.strip(),
+                    body.sql_auth_mode,
+                    body.sql_user.strip(),
+                    0 if has_any else 1,
+                    now,
+                    int(result["scan"].get("tables_count") or 0),
+                    int(result["scan"].get("programs_scanned") or 0),
+                    int(result["scan"].get("links_count") or 0),
+                    user["id"],
+                    now,
+                    now,
+                ),
+            )
 
     log_audit(
         conn,
         action="schema_map.scan",
         entity_type="schema_scan",
         entity_id=str(result["scan"].get("id", "")),
-        target_label=body.source_dir,
+        target_label=str(validated_src),
         summary=(
             f"Scanned uniPaaS XML ({result['scan'].get('tables_count', 0)} tables, "
             f"{result['scan'].get('links_count', 0)} links, "
@@ -1073,6 +1848,336 @@ def run_schema_scan(
         details={"include_unused": body.include_unused, "sync_sql": bool(sql_meta), "sql_warning": sql_warning},
     )
     return {**result, "sql_warning": sql_warning}
+
+
+# Gene - Dec 19, 2026: Saved scan folder CRUD, safe folder browser, and 1-click folder rescan
+@router.get("/folders")
+def list_schema_scan_folders(
+    user=Depends(require_menu("schema_map")),
+    conn=Depends(get_db),
+):
+    settings = get_settings()
+    rows = conn.execute(
+        "SELECT * FROM schema_scan_folders ORDER BY is_default DESC, name ASC, id ASC"
+    ).fetchall()
+    return {
+        "items": [_serialize_folder_row(r, settings) for r in rows],
+        "local_scan_enabled": settings.schema_scan_enabled,
+        "scan_root_restricted": bool(settings.is_production and settings.schema_scan_allowed_root),
+    }
+
+
+@router.get("/folders/browse")
+def browse_schema_scan_folders(
+    path: str = Query(default="", max_length=500),
+    user=Depends(require_permission("schema_map.scan")),
+    conn=Depends(get_db),
+):
+    settings = get_settings()
+    if settings.is_vercel:
+        raise HTTPException(status_code=400, detail="Folder browsing is unavailable in serverless staging.")
+    if not settings.schema_scan_enabled:
+        raise HTTPException(status_code=403, detail="Local server scanning is disabled in production.")
+
+    raw = path.strip()
+    if not raw:
+        if settings.schema_scan_allowed_root:
+            current = Path(settings.schema_scan_allowed_root).expanduser().resolve()
+        else:
+            saved_default = _get_setting(conn, "schema_source_dir", "")
+            candidate = Path(saved_default).expanduser().resolve() if saved_default else None
+            if candidate and candidate.is_dir():
+                current = candidate
+            else:
+                current = Path.home().resolve()
+    else:
+        current = _validate_schema_source_path(raw, settings)
+
+    if not current.is_dir():
+        raise HTTPException(status_code=400, detail=f"Folder does not exist: {current}")
+
+    parent_path = ""
+    if current.parent != current:
+        if _is_path_allowed(current.parent, settings):
+            parent_path = str(current.parent)
+
+    entries: list[dict[str, Any]] = []
+    try:
+        children = sorted(
+            [p for p in current.iterdir() if p.is_dir() and not p.name.startswith(".")],
+            key=lambda p: p.name.lower(),
+        )
+        for child in children[:200]:
+            try:
+                has_ds = (child / "DataSources.xml").is_file()
+            except OSError:
+                has_ds = False
+            entries.append(
+                {
+                    "name": child.name,
+                    "path": str(child),
+                    "has_datasources_xml": has_ds,
+                }
+            )
+    except OSError as exc:
+        raise HTTPException(status_code=400, detail=f"Unable to read folder: {exc}")
+
+    return {
+        "current_path": str(current),
+        "parent_path": parent_path,
+        "has_datasources_xml": (current / "DataSources.xml").is_file(),
+        "entries": entries,
+    }
+
+
+@router.post("/folders")
+def create_schema_scan_folder(
+    body: SchemaScanFolderPayload,
+    request: Request,
+    user=Depends(require_permission("schema_map.scan")),
+    conn=Depends(get_db),
+):
+    settings = get_settings()
+    if settings.is_vercel:
+        raise HTTPException(status_code=400, detail="Saved local folders are unavailable in serverless staging.")
+    if not settings.schema_scan_enabled:
+        raise HTTPException(status_code=403, detail="Local server scanning is disabled in production.")
+
+    validated = _validate_schema_source_path(body.source_dir, settings)
+    now = utc_now_iso()
+    existing_count = conn.execute("SELECT COUNT(*) FROM schema_scan_folders").fetchone()[0]
+    make_default = 1 if (body.is_default or existing_count == 0) else 0
+    if make_default:
+        conn.execute("UPDATE schema_scan_folders SET is_default = 0")
+
+    cur = conn.execute(
+        """
+        INSERT INTO schema_scan_folders (
+            name, source_dir, include_unused, include_orphans, sync_sql,
+            sql_server, sql_database, sql_auth_mode, sql_user, is_default,
+            created_by, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """,
+        (
+            body.name.strip(),
+            str(validated),
+            1 if body.include_unused else 0,
+            1 if body.include_orphans else 0,
+            1 if body.sync_sql else 0,
+            body.sql_server.strip(),
+            body.sql_database.strip(),
+            body.sql_auth_mode,
+            body.sql_user.strip(),
+            make_default,
+            user["id"],
+            now,
+            now,
+        ),
+    )
+    folder_id = int(cur.lastrowid)
+    row = conn.execute("SELECT * FROM schema_scan_folders WHERE id = ?", (folder_id,)).fetchone()
+    log_audit(
+        conn,
+        action="schema_map.folder_create",
+        entity_type="schema_scan_folder",
+        entity_id=str(folder_id),
+        target_label=body.name.strip(),
+        summary=f"Added saved scan folder '{body.name.strip()}' ({validated})",
+        user=user,
+        request=request,
+    )
+    return {"folder": _serialize_folder_row(row, settings)}
+
+
+@router.put("/folders/{folder_id}")
+def update_schema_scan_folder(
+    folder_id: int,
+    body: SchemaScanFolderPayload,
+    request: Request,
+    user=Depends(require_permission("schema_map.scan")),
+    conn=Depends(get_db),
+):
+    settings = get_settings()
+    if settings.is_vercel:
+        raise HTTPException(status_code=400, detail="Saved local folders are unavailable in serverless staging.")
+    if not settings.schema_scan_enabled:
+        raise HTTPException(status_code=403, detail="Local server scanning is disabled in production.")
+
+    existing = conn.execute("SELECT * FROM schema_scan_folders WHERE id = ?", (folder_id,)).fetchone()
+    if not existing:
+        raise HTTPException(status_code=404, detail="Saved scan folder not found")
+
+    validated = _validate_schema_source_path(body.source_dir, settings)
+    now = utc_now_iso()
+    make_default = 1 if body.is_default else int(existing["is_default"])
+    if body.is_default:
+        conn.execute("UPDATE schema_scan_folders SET is_default = 0 WHERE id != ?", (folder_id,))
+
+    conn.execute(
+        """
+        UPDATE schema_scan_folders
+        SET name = ?, source_dir = ?, include_unused = ?, include_orphans = ?, sync_sql = ?,
+            sql_server = ?, sql_database = ?, sql_auth_mode = ?, sql_user = ?,
+            is_default = ?, updated_at = ?
+        WHERE id = ?
+        """,
+        (
+            body.name.strip(),
+            str(validated),
+            1 if body.include_unused else 0,
+            1 if body.include_orphans else 0,
+            1 if body.sync_sql else 0,
+            body.sql_server.strip(),
+            body.sql_database.strip(),
+            body.sql_auth_mode,
+            body.sql_user.strip(),
+            make_default,
+            now,
+            folder_id,
+        ),
+    )
+    row = conn.execute("SELECT * FROM schema_scan_folders WHERE id = ?", (folder_id,)).fetchone()
+    log_audit(
+        conn,
+        action="schema_map.folder_update",
+        entity_type="schema_scan_folder",
+        entity_id=str(folder_id),
+        target_label=body.name.strip(),
+        summary=f"Updated saved scan folder '{body.name.strip()}'",
+        user=user,
+        request=request,
+    )
+    return {"folder": _serialize_folder_row(row, settings)}
+
+
+@router.delete("/folders/{folder_id}")
+def delete_schema_scan_folder(
+    folder_id: int,
+    request: Request,
+    user=Depends(require_permission("schema_map.scan")),
+    conn=Depends(get_db),
+):
+    existing = conn.execute("SELECT * FROM schema_scan_folders WHERE id = ?", (folder_id,)).fetchone()
+    if not existing:
+        raise HTTPException(status_code=404, detail="Saved scan folder not found")
+
+    was_default = bool(existing["is_default"])
+    conn.execute("DELETE FROM schema_scan_folders WHERE id = ?", (folder_id,))
+    if was_default:
+        nxt = conn.execute("SELECT id FROM schema_scan_folders ORDER BY name ASC, id ASC LIMIT 1").fetchone()
+        if nxt:
+            conn.execute("UPDATE schema_scan_folders SET is_default = 1 WHERE id = ?", (nxt["id"],))
+
+    log_audit(
+        conn,
+        action="schema_map.folder_delete",
+        entity_type="schema_scan_folder",
+        entity_id=str(folder_id),
+        target_label=existing["name"],
+        summary=f"Removed saved scan folder '{existing['name']}'",
+        user=user,
+        request=request,
+    )
+    return {"deleted": True, "id": folder_id}
+
+
+@router.post("/folders/{folder_id}/scan")
+def scan_saved_folder(
+    folder_id: int,
+    request: Request,
+    body: FolderScanTriggerRequest | None = None,
+    user=Depends(require_permission("schema_map.scan")),
+    conn=Depends(get_db),
+):
+    settings = get_settings()
+    if settings.is_vercel:
+        raise HTTPException(
+            status_code=400,
+            detail="Local Rust scanning is unavailable in serverless staging. Import a JSON snapshot instead.",
+        )
+    if not settings.schema_scan_enabled:
+        raise HTTPException(
+            status_code=403,
+            detail="Local server scanning is disabled in production. Import a JSON snapshot instead.",
+        )
+
+    folder = conn.execute("SELECT * FROM schema_scan_folders WHERE id = ?", (folder_id,)).fetchone()
+    if not folder:
+        raise HTTPException(status_code=404, detail="Saved scan folder not found")
+
+    validated_src = _validate_schema_source_path(folder["source_dir"], settings)
+    sql_password = body.sql_password if body else ""
+
+    try:
+        payload = run_rust_scanner(
+            source_dir=str(validated_src),
+            include_unused=bool(folder["include_unused"]),
+            include_orphans=bool(folder["include_orphans"]),
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    except RuntimeError as exc:
+        raise HTTPException(status_code=500, detail=str(exc))
+
+    sql_meta = None
+    sql_warning = ""
+    if folder["sync_sql"]:
+        try:
+            sql_meta = fetch_sql_server_metadata(
+                server=folder["sql_server"],
+                database=folder["sql_database"],
+                auth_mode=folder["sql_auth_mode"],
+                sql_user=folder["sql_user"],
+                sql_password=sql_password,
+            )
+        except (ValueError, RuntimeError) as exc:
+            sql_warning = str(exc)
+
+    result = ingest_scanner_payload(conn, payload, user_id=user["id"], sql_meta=sql_meta, replace_previous=True)
+    now = utc_now_iso()
+    conn.execute(
+        """
+        UPDATE schema_scan_folders
+        SET last_scanned_at = ?, last_tables_count = ?, last_programs_count = ?,
+            last_links_count = ?, updated_at = ?
+        WHERE id = ?
+        """,
+        (
+            now,
+            int(result["scan"].get("tables_count") or 0),
+            int(result["scan"].get("programs_scanned") or 0),
+            int(result["scan"].get("links_count") or 0),
+            now,
+            folder_id,
+        ),
+    )
+    _save_setting(conn, "schema_source_dir", str(validated_src))
+    _save_setting(conn, "schema_sql_server", folder["sql_server"])
+    _save_setting(conn, "schema_sql_database", folder["sql_database"])
+
+    updated_row = conn.execute("SELECT * FROM schema_scan_folders WHERE id = ?", (folder_id,)).fetchone()
+    log_audit(
+        conn,
+        action="schema_map.folder_scan",
+        entity_type="schema_scan_folder",
+        entity_id=str(folder_id),
+        target_label=folder["name"],
+        summary=(
+            f"Scanned folder '{folder['name']}' ({result['scan'].get('tables_count', 0)} tables, "
+            f"{result['scan'].get('links_count', 0)} links, "
+            f"{result['scan'].get('programs_scanned', 0)} programs, "
+            f"{result['scan'].get('program_calls_count', 0)} program calls)"
+            + (f" + SQL {folder['sql_server']}/{folder['sql_database']}" if sql_meta else "")
+        ),
+        user=user,
+        request=request,
+        details={"sync_sql": bool(sql_meta), "sql_warning": sql_warning},
+    )
+    return {
+        **result,
+        "sql_warning": sql_warning,
+        "folder": _serialize_folder_row(updated_row, settings),
+    }
 
 
 @router.post("/sync-sql")
@@ -1088,7 +2193,7 @@ def sync_sql_metadata(
             status_code=400,
             detail="Direct SQL Server sync is unavailable in serverless staging. Import a JSON snapshot instead.",
         )
-    if not settings.folder_scan_enabled:
+    if not settings.schema_scan_enabled:
         raise HTTPException(
             status_code=403,
             detail="Direct SQL Server sync is disabled in production. Import a JSON snapshot instead.",

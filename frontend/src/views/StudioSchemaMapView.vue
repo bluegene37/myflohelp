@@ -41,30 +41,176 @@
           Export JSON
         </button>
         <template v-if="canScan">
-          <label class="myflo-btn-secondary !text-xs cursor-pointer">
-            <Upload class="h-3.5 w-3.5" />
-            Import JSON
-            <input type="file" accept=".json,application/json" class="hidden" @change="handleImportJson" />
-          </label>
           <button
-            v-if="scan && capabilities.local_scan_enabled"
+            v-if="capabilities.local_scan_enabled && defaultFolder"
             type="button"
-            @click="openModal('sql')"
-            class="myflo-btn-secondary !text-xs"
+            :disabled="scanning"
+            @click="triggerQuickScan(defaultFolder)"
+            class="myflo-btn-primary !text-xs disabled:opacity-60"
+            :title="`Rescan saved folder: ${defaultFolder.source_dir}`"
           >
-            <RefreshCw class="h-3.5 w-3.5 text-[#0A8F5C]" />
-            Sync SQL Only
+            <RefreshCw v-if="scanning" class="h-3.5 w-3.5 animate-spin" />
+            <ScanSearch v-else class="h-3.5 w-3.5" />
+            {{ scanning ? 'Scanning...' : `Scan Now` }}
           </button>
           <button
-            v-if="capabilities.local_scan_enabled"
             type="button"
-            @click="openModal('scan')"
-            class="myflo-btn-primary !text-xs"
+            @click="showUpdatePanel = !showUpdatePanel"
+            :class="capabilities.local_scan_enabled && defaultFolder ? 'myflo-btn-secondary !text-xs' : 'myflo-btn-primary !text-xs'"
           >
-            <ScanSearch class="h-3.5 w-3.5" />
-            Scan XML + SQL
+            <FolderSync class="h-3.5 w-3.5" />
+            Folders &amp; Import
           </button>
         </template>
+      </div>
+    </div>
+
+    <!-- Gene - Dec 19, 2026: 2-Way Update Panel (Way 1: Saved Folders 1-Click Scan, Way 2: Import / Export JSON) -->
+    <div
+      v-if="canScan && showUpdatePanel"
+      class="rounded-2xl border border-[#C8E9D7] bg-white p-4 shadow-sm dark:border-[#1E332B] dark:bg-[#121F1A]"
+    >
+      <div class="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-[#E2EDE7] dark:border-[#1E332B]">
+        <div>
+          <h2 class="text-sm font-extrabold text-[#10221B] dark:text-[#EDF5F0]">Update Database Map</h2>
+          <p class="text-[11px] text-[#4B6359] dark:text-[#98B3A7]">
+            Choose either a saved folder scan or a JSON snapshot import.
+          </p>
+        </div>
+        <button type="button" @click="showUpdatePanel = false" class="rounded-lg p-1 text-[#4B6359] hover:bg-[#ECF7F1] dark:text-[#98B3A7]">
+          <X class="h-4 w-4" />
+        </button>
+      </div>
+
+      <div class="mt-4 grid grid-cols-1 gap-4 lg:grid-cols-12">
+        <!-- Way 1: Saved Scan Folders -->
+        <div class="lg:col-span-7 space-y-3">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <div class="flex items-center gap-2">
+              <span class="rounded-full bg-[#ECF7F1] px-2 py-0.5 text-[10px] font-bold text-[#077349] dark:bg-[#173026] dark:text-[#72CA9B]">Way 1</span>
+              <h3 class="text-xs font-bold text-[#10221B] dark:text-[#EDF5F0]">Scan a Saved Folder</h3>
+            </div>
+            <div class="flex flex-wrap items-center gap-1.5">
+              <button
+                v-if="scan && capabilities.local_scan_enabled"
+                type="button"
+                @click="openModal('sql')"
+                class="myflo-btn-secondary !py-1 !px-2.5 !text-[11px]"
+              >
+                <RefreshCw class="h-3 w-3 text-[#0A8F5C]" />
+                Sync SQL Only
+              </button>
+              <button
+                v-if="capabilities.local_scan_enabled"
+                type="button"
+                @click="openFolderModal()"
+                class="myflo-btn-primary !py-1 !px-2.5 !text-[11px]"
+              >
+                <FolderPlus class="h-3 w-3" />
+                Add Folder
+              </button>
+            </div>
+          </div>
+
+          <div
+            v-if="!capabilities.local_scan_enabled"
+            class="rounded-xl border border-amber-200 bg-amber-50 p-3 text-[11px] text-amber-800 dark:border-amber-900 dark:bg-amber-950/40 dark:text-amber-300"
+          >
+            Direct server folder scanning is unavailable in this environment. Use Way 2 (Import JSON Snapshot) instead.
+          </div>
+          <div
+            v-else-if="!savedFolders.length"
+            class="rounded-xl border border-dashed border-[#DCEAE2] bg-[#F8FCFA] p-4 text-center text-xs text-[#4B6359] dark:border-[#1E332B] dark:bg-[#0D1714] dark:text-[#98B3A7]"
+          >
+            No saved folders yet. Add your uniPaaS source folder once, then click Scan anytime to refresh tables, programs, and links.
+          </div>
+          <div v-else class="space-y-2 max-h-60 overflow-y-auto pr-1">
+            <div
+              v-for="f in savedFolders"
+              :key="f.id"
+              class="flex flex-wrap items-center justify-between gap-2 rounded-xl border p-3 text-xs transition dark:bg-[#0D1714]"
+              :class="f.is_default ? 'border-[#0A8F5C] bg-[#F4FBF7]' : 'border-[#E2EDE7] bg-[#F8FCFA] dark:border-[#1E332B]'"
+            >
+              <div class="min-w-0 flex-1 space-y-0.5">
+                <div class="flex flex-wrap items-center gap-1.5">
+                  <span
+                    class="h-2 w-2 rounded-full shrink-0"
+                    :class="f.has_datasources_xml ? 'bg-[#0A8F5C]' : (f.path_exists ? 'bg-amber-500' : 'bg-rose-500')"
+                    :title="f.has_datasources_xml ? 'Ready (DataSources.xml found)' : (f.path_exists ? 'Missing DataSources.xml' : 'Folder not found')"
+                  ></span>
+                  <span class="font-bold text-[#10221B] dark:text-[#EDF5F0]">{{ f.name }}</span>
+                  <span v-if="f.is_default" class="rounded bg-[#0A8F5C] px-1.5 py-0.5 text-[9px] font-bold text-white">Default</span>
+                  <span class="text-[10px] font-semibold" :class="f.has_datasources_xml ? 'text-[#077349] dark:text-[#72CA9B]' : 'text-amber-700 dark:text-amber-400'">
+                    {{ f.has_datasources_xml ? 'Ready' : (f.path_exists ? 'Missing DataSources.xml' : 'Unavailable') }}
+                  </span>
+                </div>
+                <div class="truncate font-mono text-[10px] text-[#4B6359] dark:text-[#98B3A7]">{{ f.source_dir }}</div>
+                <div class="text-[10px] text-[#4B6359] dark:text-[#98B3A7]">
+                  <span v-if="f.sync_sql">SQL: {{ f.sql_server }}/{{ f.sql_database }}</span>
+                  <span v-else>XML only</span>
+                  <span v-if="f.last_scanned_at"> &bull; Last scan {{ formatDate(f.last_scanned_at) }}</span>
+                  <span v-if="f.last_tables_count"> ({{ f.last_tables_count }} tables, {{ f.last_programs_count }} progs)</span>
+                </div>
+              </div>
+              <div class="flex items-center gap-1.5 shrink-0">
+                <button
+                  v-if="capabilities.local_scan_enabled"
+                  type="button"
+                  :disabled="scanning || !f.has_datasources_xml"
+                  @click="triggerQuickScan(f)"
+                  class="myflo-btn-primary !py-1 !px-2.5 !text-[11px] disabled:opacity-45"
+                >
+                  <RefreshCw v-if="scanningFolderId === f.id" class="h-3 w-3 animate-spin" />
+                  <ScanSearch v-else class="h-3 w-3" />
+                  Scan
+                </button>
+                <button
+                  v-if="capabilities.local_scan_enabled"
+                  type="button"
+                  @click="openFolderModal(f)"
+                  class="rounded-lg border border-[#DCEAE2] bg-white p-1.5 text-[#4B6359] hover:bg-[#ECF7F1] hover:text-[#077349] dark:border-[#1E332B] dark:bg-[#121F1A] dark:text-[#98B3A7]"
+                  title="Edit folder"
+                >
+                  <Pencil class="h-3.5 w-3.5" />
+                </button>
+                <button
+                  type="button"
+                  @click="deleteSavedFolder(f)"
+                  class="rounded-lg border border-[#DCEAE2] bg-white p-1.5 text-[#4B6359] hover:bg-rose-50 hover:text-rose-700 dark:border-[#1E332B] dark:bg-[#121F1A] dark:text-[#98B3A7]"
+                  title="Remove folder"
+                >
+                  <Trash2 class="h-3.5 w-3.5" />
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Way 2: Import or Export JSON Snapshot -->
+        <div class="lg:col-span-5 space-y-3">
+          <div class="flex items-center gap-2">
+            <span class="rounded-full bg-blue-50 px-2 py-0.5 text-[10px] font-bold text-blue-700 dark:bg-blue-950/50 dark:text-blue-300">Way 2</span>
+            <h3 class="text-xs font-bold text-[#10221B] dark:text-[#EDF5F0]">Import or Export Snapshot</h3>
+          </div>
+          <label
+            @dragover.prevent="snapshotDragging = true"
+            @dragleave.prevent="snapshotDragging = false"
+            @drop.prevent="handleSnapshotDrop"
+            class="flex cursor-pointer flex-col items-center justify-center rounded-xl border-2 border-dashed p-5 text-center transition"
+            :class="snapshotDragging ? 'border-[#0A8F5C] bg-[#ECF7F1]' : 'border-[#DCEAE2] bg-[#F8FCFA] hover:border-[#0A8F5C] dark:border-[#1E332B] dark:bg-[#0D1714]'"
+          >
+            <Upload class="h-6 w-6 text-[#0A8F5C]" />
+            <span class="mt-2 text-xs font-bold text-[#10221B] dark:text-[#EDF5F0]">Drop or click to import a JSON snapshot</span>
+            <span class="mt-0.5 text-[10px] text-[#4B6359] dark:text-[#98B3A7]">Useful on cloud servers or when sharing a scan from another PC</span>
+            <input type="file" accept=".json,application/json" class="hidden" @change="handleImportJson" />
+          </label>
+          <div v-if="scan" class="flex justify-end">
+            <button type="button" @click="exportSnapshot" class="myflo-btn-secondary !py-1.5 !px-3 !text-[11px]">
+              <Download class="h-3.5 w-3.5" />
+              Export Current JSON
+            </button>
+          </div>
+        </div>
       </div>
     </div>
 
@@ -82,15 +228,15 @@
         <button
           v-if="canScan && capabilities.local_scan_enabled"
           type="button"
-          @click="openModal('scan')"
+          @click="showUpdatePanel = true; openFolderModal()"
           class="myflo-btn-primary !text-xs"
         >
-          <ScanSearch class="h-3.5 w-3.5" />
-          Run First Scan
+          <FolderPlus class="h-3.5 w-3.5" />
+          Way 1: Add &amp; Scan a Folder
         </button>
         <label v-if="canScan" class="myflo-btn-secondary !text-xs cursor-pointer">
           <Upload class="h-3.5 w-3.5" />
-          Import JSON Snapshot
+          Way 2: Import JSON Snapshot
           <input type="file" accept=".json,application/json" class="hidden" @change="handleImportJson" />
         </label>
       </div>
@@ -132,8 +278,8 @@
           </button>
         </div>
 
-        <!-- Gene - Dec 19, 2026: Switch between Split List, Card Grid, and Full Map views -->
-        <div v-if="mainTab === 'tables'" class="flex items-center gap-1 rounded-xl border border-[#DCEAE2] bg-[#F6FAF8] p-1 text-xs dark:border-[#1E332B] dark:bg-[#0D1714]">
+        <!-- Gene - Dec 19, 2026: Switch between Split List, Card Grid, and Full Map views for Tables and Programs -->
+        <div v-if="mainTab === 'tables' || mainTab === 'programs'" class="flex items-center gap-1 rounded-xl border border-[#DCEAE2] bg-[#F6FAF8] p-1 text-xs dark:border-[#1E332B] dark:bg-[#0D1714]">
           <button
             v-for="vm in [
               { id: 'split', label: 'Split List', icon: List },
@@ -142,9 +288,9 @@
             ]"
             :key="vm.id"
             type="button"
-            @click="setTableViewMode(vm.id)"
+            @click="mainTab === 'tables' ? setTableViewMode(vm.id) : setProgramViewMode(vm.id)"
             class="inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 font-semibold transition"
-            :class="tableViewMode === vm.id
+            :class="(mainTab === 'tables' ? tableViewMode : programViewMode) === vm.id
               ? 'bg-white text-[#077349] shadow-sm dark:bg-[#173026] dark:text-[#72CA9B]'
               : 'text-[#4B6359] hover:text-[#0A8F5C] dark:text-[#98B3A7]'"
           >
@@ -154,32 +300,33 @@
         </div>
       </div>
 
-      <!-- Breadcrumb Navigation Trail -->
+      <!-- Unified Cross-Entity Breadcrumb Navigation Trail (Tables + Programs) -->
       <div
-        v-if="mainTab === 'tables' && navHistory.length > 0"
+        v-if="(mainTab === 'tables' || mainTab === 'programs') && navHistory.length > 0"
         class="flex flex-wrap items-center gap-1.5 text-[11px]"
       >
         <button
           v-if="navHistory.length > 1"
           type="button"
-          @click="goBackTable"
+          @click="goBackHistory"
           class="inline-flex items-center gap-1 rounded-lg border border-[#DCEAE2] bg-white px-2.5 py-1 font-semibold text-[#4B6359] hover:bg-[#ECF7F1] hover:text-[#077349] dark:border-[#1E332B] dark:bg-[#121F1A] dark:text-[#98B3A7]"
         >
           <ArrowLeft class="h-3 w-3" />
           Back
         </button>
         <span class="text-[#4B6359] dark:text-[#98B3A7] ml-1">Trail:</span>
-        <template v-for="(item, idx) in navHistory" :key="`${item.id}-${idx}`">
+        <template v-for="(item, idx) in navHistory" :key="`${item.kind}-${item.id}-${idx}`">
           <span v-if="idx > 0" class="text-[#94A3B8]">&rsaquo;</span>
           <button
             type="button"
-            @click="selectTable(item.id, { fromTrail: true, openDrawer: tableViewMode === 'grid' })"
-            class="rounded-full px-2 py-0.5 font-mono transition"
+            @click="visitHistoryItem(item)"
+            class="inline-flex items-center gap-1 rounded-full px-2 py-0.5 transition"
             :class="idx === navHistory.length - 1
               ? 'bg-[#0A8F5C] text-white font-semibold'
               : 'bg-[#ECF7F1] text-[#077349] hover:bg-[#D4EFE0] dark:bg-[#173026] dark:text-[#72CA9B]'"
           >
-            {{ item.name }}
+            <span class="rounded bg-black/10 px-1 text-[9px] font-bold">{{ item.kind === 'program' ? 'P' : 'T' }}</span>
+            <span :class="item.kind === 'table' ? 'font-mono' : ''">{{ item.name }}</span>
           </button>
         </template>
       </div>
@@ -341,6 +488,26 @@
               </div>
             </div>
             <div v-else class="text-[10px] text-[#94A3B8]">No inferred column links yet. Click to inspect schema.</div>
+
+            <!-- Gene - Dec 19, 2026: Clickable top programs using this table -->
+            <div v-if="t.top_programs?.length" class="space-y-1 pt-0.5 border-t border-[#EEF4F1] dark:border-[#1E332B]">
+              <div class="text-[10px] font-semibold uppercase tracking-wide text-[#4B6359] dark:text-[#98B3A7]">Used By Programs</div>
+              <div class="flex flex-wrap gap-1">
+                <button
+                  v-for="tp in t.top_programs"
+                  :key="`${t.id}-tp-${tp.program_id}`"
+                  type="button"
+                  @click.stop="openProgram(tp.program_id)"
+                  class="rounded-full px-2 py-0.5 text-[10px] border transition truncate max-w-[190px]"
+                  :class="tp.access_mode === 'W'
+                    ? 'border-amber-200 bg-amber-50 text-amber-800 hover:bg-amber-100 dark:border-amber-900 dark:bg-amber-950/40 dark:text-amber-300'
+                    : 'border-purple-200 bg-purple-50 text-purple-700 hover:bg-purple-100 dark:border-purple-900/60 dark:bg-purple-950/40 dark:text-purple-300'"
+                  :title="`${tp.program_name} (${tp.access_mode === 'W' ? 'WRITE' : 'READ'})`"
+                >
+                  {{ tp.program_name }}
+                </button>
+              </div>
+            </div>
           </div>
         </div>
 
@@ -415,13 +582,13 @@
           />
         </div>
 
-        <div v-if="tableDetail" class="grid grid-cols-1 gap-4 lg:grid-cols-2">
+        <div v-if="tableDetail" class="grid grid-cols-1 gap-4 lg:grid-cols-3">
           <div class="rounded-2xl border border-[#E2EDE7] bg-white p-4 space-y-2.5 dark:border-[#1E332B] dark:bg-[#121F1A]">
             <h3 class="text-xs font-bold uppercase tracking-wide text-[#077349] dark:text-[#72CA9B]">
               Outgoing Connections ({{ tableDetail.outgoing_links.length }})
             </h3>
             <div v-if="!tableDetail.outgoing_links.length" class="text-xs text-[#4B6359]">No outgoing links.</div>
-            <div v-else class="grid grid-cols-1 gap-2 sm:grid-cols-2 max-h-[360px] overflow-y-auto">
+            <div v-else class="grid grid-cols-1 gap-2 max-h-[360px] overflow-y-auto">
               <div
                 v-for="l in tableDetail.outgoing_links"
                 :key="`mo-${l.id}`"
@@ -448,7 +615,7 @@
               Incoming Connections ({{ tableDetail.incoming_links.length }})
             </h3>
             <div v-if="!tableDetail.incoming_links.length" class="text-xs text-[#4B6359]">No incoming links.</div>
-            <div v-else class="grid grid-cols-1 gap-2 sm:grid-cols-2 max-h-[360px] overflow-y-auto">
+            <div v-else class="grid grid-cols-1 gap-2 max-h-[360px] overflow-y-auto">
               <div
                 v-for="l in tableDetail.incoming_links"
                 :key="`mi-${l.id}`"
@@ -466,6 +633,39 @@
                 <button type="button" @click="openLinkUsagesModal(l)" class="text-[10px] font-semibold text-[#0A8F5C] hover:underline">
                   {{ l.program_count }} prog{{ l.program_count === 1 ? '' : 's' }} ({{ l.via_kinds.join(', ') || 'FK' }})
                 </button>
+              </div>
+            </div>
+          </div>
+
+          <!-- Gene - Dec 19, 2026: Linked Programs (Where Used) panel on Table Full Map -->
+          <div class="rounded-2xl border border-[#E2EDE7] bg-white p-4 space-y-2.5 dark:border-[#1E332B] dark:bg-[#121F1A]">
+            <h3 class="text-xs font-bold uppercase tracking-wide text-purple-700 dark:text-purple-300">
+              Linked Programs ({{ (tableGraph?.linked_programs || []).length }})
+            </h3>
+            <div v-if="!(tableGraph?.linked_programs || []).length" class="text-xs text-[#4B6359]">No program usages recorded.</div>
+            <div v-else class="grid grid-cols-1 gap-2 max-h-[360px] overflow-y-auto">
+              <div
+                v-for="lp in tableGraph.linked_programs"
+                :key="`mlp-${lp.program_id}`"
+                class="rounded-xl border border-[#E2EDE7] bg-[#F8FCFA] p-2.5 text-xs space-y-1 dark:border-[#1E332B] dark:bg-[#0D1714]"
+              >
+                <div class="flex items-center justify-between gap-1">
+                  <button type="button" @click="openProgram(lp.program_id)" class="truncate font-bold text-purple-700 dark:text-purple-300 hover:underline text-left">
+                    {{ lp.program_name }}
+                  </button>
+                  <span
+                    class="shrink-0 rounded px-1.5 py-0.5 text-[9px] font-bold"
+                    :class="lp.has_write ? 'bg-amber-100 text-amber-800 dark:bg-amber-950/50 dark:text-amber-300' : 'bg-[#ECF7F1] text-[#077349] dark:bg-[#173026] dark:text-[#72CA9B]'"
+                  >
+                    {{ lp.has_write ? 'WRITE' : 'READ' }}
+                  </span>
+                </div>
+                <div class="text-[10px] text-[#4B6359] dark:text-[#98B3A7] truncate">
+                  <span class="font-mono">{{ lp.program_file }}</span><span v-if="lp.program_folder"> &bull; {{ lp.program_folder }}</span>
+                </div>
+                <div class="text-[10px] text-[#4B6359] dark:text-[#98B3A7]">
+                  {{ (lp.usage_kinds || []).map(usageKindLabel).join(', ') }}
+                </div>
               </div>
             </div>
           </div>
@@ -1081,114 +1281,599 @@
         </div>
       </div>
 
-      <!-- TAB 3: Programs Explorer -->
-      <div v-show="mainTab === 'programs'" class="grid grid-cols-1 gap-4 lg:grid-cols-12">
-        <div class="lg:col-span-4 space-y-3">
-          <div class="rounded-2xl border border-[#E2EDE7] bg-white p-3.5 dark:border-[#1E332B] dark:bg-[#121F1A]">
+      <!-- TAB 3A: Programs Card Grid -->
+      <div v-if="mainTab === 'programs' && programViewMode === 'grid'" class="space-y-4">
+        <div class="rounded-2xl border border-[#E2EDE7] bg-white p-4 space-y-3 text-xs dark:border-[#1E332B] dark:bg-[#121F1A]">
+          <div class="flex flex-wrap items-center gap-2.5">
             <input
-              v-model="programSearch"
+              v-model="programFilters.q"
               @input="debouncedLoadPrograms"
               type="text"
-              placeholder="Search program name, Prg_ID, or folder..."
-              class="w-full rounded-lg border border-[#DCEAE2] bg-[#F6FAF8] px-3 py-2 text-xs dark:border-[#1E332B] dark:bg-[#0B1411]"
+              placeholder="Search program name, Prg_ID, folder, or table name..."
+              class="w-full sm:w-80 rounded-lg border border-[#DCEAE2] bg-[#F6FAF8] px-3 py-2 focus:border-[#0A8F5C] focus:outline-none dark:border-[#1E332B] dark:bg-[#0B1411]"
             />
+            <button
+              type="button"
+              @click="programFilters.has_tables = programFilters.has_tables === 'yes' ? 'all' : 'yes'; resetProgramPageAndLoad()"
+              class="rounded-full px-3 py-1 text-[11px] font-semibold border transition"
+              :class="programFilters.has_tables === 'yes'
+                ? 'border-[#0A8F5C] bg-[#ECF7F1] text-[#077349] dark:bg-[#173026] dark:text-[#72CA9B]'
+                : 'border-[#DCEAE2] text-[#4B6359] dark:border-[#1E332B] dark:text-[#98B3A7]'"
+            >
+              Uses Tables
+            </button>
+            <button
+              type="button"
+              @click="programFilters.has_calls = programFilters.has_calls === 'yes' ? 'all' : 'yes'; resetProgramPageAndLoad()"
+              class="rounded-full px-3 py-1 text-[11px] font-semibold border transition"
+              :class="programFilters.has_calls === 'yes'
+                ? 'border-purple-500 bg-purple-50 text-purple-700 dark:bg-purple-950/40 dark:text-purple-300'
+                : 'border-[#DCEAE2] text-[#4B6359] dark:border-[#1E332B] dark:text-[#98B3A7]'"
+            >
+              Links Programs
+            </button>
+            <button
+              type="button"
+              @click="programFilters.write_only = programFilters.write_only === 'yes' ? 'all' : 'yes'; resetProgramPageAndLoad()"
+              class="rounded-full px-3 py-1 text-[11px] font-semibold border transition"
+              :class="programFilters.write_only === 'yes'
+                ? 'border-amber-500 bg-amber-50 text-amber-800 dark:bg-amber-950/40 dark:text-amber-300'
+                : 'border-[#DCEAE2] text-[#4B6359] dark:border-[#1E332B] dark:text-[#98B3A7]'"
+            >
+              Writes to DB
+            </button>
+            <span class="ml-auto text-[11px] text-[#4B6359] dark:text-[#98B3A7]">
+              {{ programsTotal.toLocaleString() }} program{{ programsTotal === 1 ? '' : 's' }}
+            </span>
           </div>
+          <div class="grid grid-cols-1 gap-2 sm:grid-cols-3">
+            <select v-model="programFilters.folder" @change="resetProgramPageAndLoad" class="rounded-lg border border-[#DCEAE2] bg-[#F6FAF8] px-2.5 py-1.5 text-[11px] dark:border-[#1E332B] dark:bg-[#0B1411]">
+              <option value="">All Folders</option>
+              <option v-for="f in facets.program_folders" :key="f.raw || '__root__'" :value="f.raw || '__root__'">{{ f.name }} ({{ f.count }})</option>
+            </select>
+            <select v-model="programFilters.task_type" @change="resetProgramPageAndLoad" class="rounded-lg border border-[#DCEAE2] bg-[#F6FAF8] px-2.5 py-1.5 text-[11px] dark:border-[#1E332B] dark:bg-[#0B1411]">
+              <option value="all">All Task Types</option>
+              <option value="B">Batch (B)</option>
+              <option value="O">Online (O)</option>
+              <option value="R">Rich Client (R)</option>
+              <option value="W">Browser (W)</option>
+            </select>
+            <select v-model="programFilters.sort" @change="resetProgramPageAndLoad" class="rounded-lg border border-[#DCEAE2] bg-[#F6FAF8] px-2.5 py-1.5 text-[11px] dark:border-[#1E332B] dark:bg-[#0B1411]">
+              <option value="tables">Most Tables</option>
+              <option value="calls">Most Program Calls</option>
+              <option value="links">Most Column Links</option>
+              <option value="name">Name (A-Z)</option>
+              <option value="id">Program ID</option>
+            </select>
+          </div>
+        </div>
+
+        <div v-if="loadingPrograms" class="rounded-2xl border border-[#E2EDE7] bg-white p-10 text-center text-xs text-[#4B6359] dark:border-[#1E332B] dark:bg-[#121F1A]">
+          Loading programs...
+        </div>
+        <div v-else-if="!programsList.length" class="rounded-2xl border border-[#E2EDE7] bg-white p-10 text-center text-xs text-[#4B6359] dark:border-[#1E332B] dark:bg-[#121F1A]">
+          No programs match the current filter.
+        </div>
+        <div v-else class="grid grid-cols-1 gap-3.5 md:grid-cols-2 xl:grid-cols-3">
+          <div
+            v-for="p in programsList"
+            :key="`pcard-${p.program_id}`"
+            @click="selectProgram(p.program_id, { openDrawer: true })"
+            class="cursor-pointer rounded-2xl border bg-white p-4 space-y-3 transition hover:border-[#0A8F5C] hover:shadow-md dark:bg-[#121F1A]"
+            :class="selectedProgramId === p.program_id && programDrawerOpen
+              ? 'border-[#0A8F5C] ring-2 ring-[#0A8F5C]/20'
+              : 'border-[#E2EDE7] dark:border-[#1E332B]'"
+          >
+            <div class="flex items-start justify-between gap-2">
+              <div class="min-w-0">
+                <h3 class="truncate text-sm font-extrabold text-[#10221B] dark:text-[#EDF5F0]">{{ p.name }}</h3>
+                <p class="truncate text-[10px] text-[#4B6359] dark:text-[#98B3A7]">
+                  <span class="font-mono">{{ p.filename }}</span><span v-if="p.folder_name"> &bull; {{ p.folder_name }}</span>
+                </p>
+              </div>
+              <span v-if="p.task_type" class="shrink-0 rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-bold text-slate-700 dark:bg-slate-800 dark:text-slate-300">
+                {{ taskTypeLabel(p.task_type) }}
+              </span>
+            </div>
+
+            <div class="grid grid-cols-4 gap-1.5 text-center text-[10px]">
+              <div class="rounded-lg bg-[#F6FAF8] py-1.5 dark:bg-[#0D1714]">
+                <div class="font-bold text-[#077349] dark:text-[#72CA9B]">{{ p.table_count }}</div>
+                <div class="text-[#4B6359] dark:text-[#98B3A7]">Tables</div>
+              </div>
+              <div class="rounded-lg bg-[#F6FAF8] py-1.5 dark:bg-[#0D1714]">
+                <div class="font-bold text-[#10221B] dark:text-[#EDF5F0]">{{ p.link_count }}</div>
+                <div class="text-[#4B6359] dark:text-[#98B3A7]">Col Links</div>
+              </div>
+              <div class="rounded-lg bg-[#F6FAF8] py-1.5 dark:bg-[#0D1714]">
+                <div class="font-bold text-purple-700 dark:text-purple-300">{{ p.outgoing_call_count }}</div>
+                <div class="text-[#4B6359] dark:text-[#98B3A7]">Calls</div>
+              </div>
+              <div class="rounded-lg bg-[#F6FAF8] py-1.5 dark:bg-[#0D1714]">
+                <div class="font-bold text-blue-700 dark:text-blue-300">{{ p.incoming_call_count }}</div>
+                <div class="text-[#4B6359] dark:text-[#98B3A7]">Called By</div>
+              </div>
+            </div>
+
+            <div v-if="p.connected_tables?.length" class="space-y-1">
+              <div class="text-[10px] font-semibold uppercase tracking-wide text-[#4B6359] dark:text-[#98B3A7]">Linked Tables</div>
+              <div class="flex flex-wrap gap-1">
+                <button
+                  v-for="ct in p.connected_tables"
+                  :key="`${p.program_id}-ct-${ct.table_id}`"
+                  type="button"
+                  @click.stop="jumpToTable(ct.table_id)"
+                  class="rounded-full px-2 py-0.5 font-mono text-[10px] border transition"
+                  :class="ct.access_mode === 'W'
+                    ? 'border-amber-200 bg-amber-50 text-amber-800 hover:bg-amber-100 dark:border-amber-900 dark:bg-amber-950/40 dark:text-amber-300'
+                    : 'border-[#C8E9D7] bg-[#ECF7F1] text-[#077349] hover:bg-[#D4EFE0] dark:border-[#1E332B] dark:bg-[#173026] dark:text-[#72CA9B]'"
+                >
+                  {{ ct.table_name }}
+                </button>
+              </div>
+            </div>
+
+            <div v-if="p.connected_programs?.length" class="space-y-1 pt-0.5 border-t border-[#EEF4F1] dark:border-[#1E332B]">
+              <div class="text-[10px] font-semibold uppercase tracking-wide text-[#4B6359] dark:text-[#98B3A7]">Linked Programs</div>
+              <div class="flex flex-wrap gap-1">
+                <button
+                  v-for="cp in p.connected_programs"
+                  :key="`${p.program_id}-cp-${cp.program_id}-${cp.direction}`"
+                  type="button"
+                  @click.stop="selectProgram(cp.program_id, { openDrawer: true })"
+                  class="rounded-full px-2 py-0.5 text-[10px] border transition truncate max-w-[190px]"
+                  :class="cp.direction === 'in'
+                    ? 'border-blue-200 bg-blue-50 text-blue-700 hover:bg-blue-100 dark:border-blue-900/60 dark:bg-blue-950/40 dark:text-blue-300'
+                    : 'border-purple-200 bg-purple-50 text-purple-700 hover:bg-purple-100 dark:border-purple-900/60 dark:bg-purple-950/40 dark:text-purple-300'"
+                >
+                  {{ cp.direction === 'in' ? '←' : (cp.direction === 'self' ? '↻' : '→') }} {{ cp.program_name }}
+                </button>
+              </div>
+            </div>
+            <div v-else-if="!p.connected_tables?.length" class="text-[10px] text-[#94A3B8]">No table or program links detected.</div>
+          </div>
+        </div>
+
+        <div class="flex items-center justify-between rounded-2xl border border-[#E2EDE7] bg-white px-4 py-2.5 text-xs dark:border-[#1E332B] dark:bg-[#121F1A]">
+          <button
+            type="button"
+            :disabled="programPage <= 1"
+            @click="programPage -= 1; loadPrograms()"
+            class="myflo-btn-secondary !py-1 !px-3 !text-xs disabled:opacity-40"
+          >
+            Prev
+          </button>
+          <span class="text-[#4B6359] dark:text-[#98B3A7]">
+            Page {{ programPage }} / {{ Math.max(1, Math.ceil(programsTotal / 40)) }} ({{ programsTotal.toLocaleString() }} programs)
+          </span>
+          <button
+            type="button"
+            :disabled="programPage * 40 >= programsTotal"
+            @click="programPage += 1; loadPrograms()"
+            class="myflo-btn-secondary !py-1 !px-3 !text-xs disabled:opacity-40"
+          >
+            Next
+          </button>
+        </div>
+      </div>
+
+      <!-- TAB 3B: Programs Full Map -->
+      <div v-if="mainTab === 'programs' && programViewMode === 'map'" class="space-y-4">
+        <div class="flex flex-wrap items-center gap-3 rounded-2xl border border-[#E2EDE7] bg-white p-4 text-xs dark:border-[#1E332B] dark:bg-[#121F1A]">
+          <input
+            v-model="programFilters.q"
+            @input="debouncedLoadPrograms"
+            type="text"
+            placeholder="Filter programs in dropdown..."
+            class="w-full sm:w-56 rounded-lg border border-[#DCEAE2] bg-[#F6FAF8] px-3 py-2 focus:border-[#0A8F5C] focus:outline-none dark:border-[#1E332B] dark:bg-[#0B1411]"
+          />
+          <select
+            :value="selectedProgramId || ''"
+            @change="selectProgram(Number($event.target.value))"
+            class="min-w-[240px] rounded-lg border border-[#DCEAE2] bg-[#F6FAF8] px-3 py-2 font-semibold dark:border-[#1E332B] dark:bg-[#0B1411]"
+          >
+            <option v-for="p in programsList" :key="`popt-${p.program_id}`" :value="p.program_id">
+              {{ p.name }} ({{ p.table_count }} tbl, {{ p.outgoing_call_count + p.incoming_call_count }} calls)
+            </option>
+          </select>
+          <div v-if="programDetail" class="flex flex-wrap items-center gap-2 ml-auto text-[11px]">
+            <span class="rounded-full bg-[#ECF7F1] px-2.5 py-0.5 font-semibold text-[#077349] dark:bg-[#173026] dark:text-[#72CA9B]">
+              {{ programDetail.table_summary.length }} tables
+            </span>
+            <span class="rounded-full bg-purple-50 px-2.5 py-0.5 font-semibold text-purple-700 dark:bg-purple-950/40 dark:text-purple-300">
+              {{ programDetail.outgoing_calls.length }} calls
+            </span>
+            <span class="rounded-full bg-blue-50 px-2.5 py-0.5 font-semibold text-blue-700 dark:bg-blue-950/40 dark:text-blue-300">
+              {{ programDetail.incoming_calls.length }} called by
+            </span>
+            <button
+              type="button"
+              @click="programViewMode = 'split'; programDetailTab = 'tables'"
+              class="myflo-btn-secondary !py-1 !px-2.5 !text-[11px]"
+            >
+              Inspect Program Details
+            </button>
+          </div>
+        </div>
+
+        <div class="rounded-2xl border border-[#E2EDE7] bg-white p-4 dark:border-[#1E332B] dark:bg-[#121F1A]">
+          <ProgramGraphCanvas
+            :graph="programGraph"
+            :loading="loadingProgramGraph"
+            :scope="programGraphScope"
+            :expanded="true"
+            @update:scope="programGraphScope = $event; loadProgramGraph(selectedProgramId)"
+            @select-table="jumpToTable"
+            @select-program="selectProgram"
+          />
+        </div>
+
+        <div v-if="programDetail" class="grid grid-cols-1 gap-4 lg:grid-cols-3">
+          <div class="rounded-2xl border border-[#E2EDE7] bg-white p-4 space-y-2.5 dark:border-[#1E332B] dark:bg-[#121F1A]">
+            <h3 class="text-xs font-bold uppercase tracking-wide text-[#077349] dark:text-[#72CA9B]">
+              Linked Tables ({{ programDetail.table_summary.length }})
+            </h3>
+            <div v-if="!programDetail.table_summary.length" class="text-xs text-[#4B6359]">No tables used.</div>
+            <div v-else class="space-y-1.5 max-h-[340px] overflow-y-auto">
+              <div v-for="ts in programDetail.table_summary" :key="`pmt-${ts.table_id}`" class="flex items-center justify-between gap-2 rounded-xl border border-[#E2EDE7] bg-[#F8FCFA] px-3 py-2 text-xs dark:border-[#1E332B] dark:bg-[#0D1714]">
+                <button type="button" @click="jumpToTable(ts.table_id)" class="truncate font-mono font-bold text-[#0A8F5C] hover:underline">{{ ts.table_name }}</button>
+                <span class="rounded px-1.5 py-0.5 text-[9px] font-bold shrink-0" :class="ts.has_write ? 'bg-amber-100 text-amber-800 dark:bg-amber-950/50 dark:text-amber-300' : 'bg-[#ECF7F1] text-[#077349] dark:bg-[#173026] dark:text-[#72CA9B]'">
+                  {{ ts.has_write ? 'WRITE' : 'READ' }}
+                </span>
+              </div>
+            </div>
+          </div>
+          <div class="rounded-2xl border border-[#E2EDE7] bg-white p-4 space-y-2.5 dark:border-[#1E332B] dark:bg-[#121F1A]">
+            <h3 class="text-xs font-bold uppercase tracking-wide text-purple-700 dark:text-purple-300">
+              Calls Programs ({{ programDetail.outgoing_calls.length }})
+            </h3>
+            <div v-if="!programDetail.outgoing_calls.length" class="text-xs text-[#4B6359]">Does not call other programs.</div>
+            <div v-else class="space-y-1.5 max-h-[340px] overflow-y-auto">
+              <div v-for="(c, idx) in programDetail.outgoing_calls" :key="`pmo-${idx}`" class="rounded-xl border border-[#E2EDE7] bg-[#F8FCFA] px-3 py-2 text-xs dark:border-[#1E332B] dark:bg-[#0D1714]">
+                <button type="button" @click="selectProgram(c.program_id)" class="font-bold text-purple-700 dark:text-purple-300 hover:underline text-left">&rarr; {{ c.program_name }}</button>
+                <div class="text-[10px] text-[#4B6359] dark:text-[#98B3A7] truncate">{{ callKindLabel(c.call_kind) }} &bull; {{ c.task_path }}</div>
+              </div>
+            </div>
+          </div>
+          <div class="rounded-2xl border border-[#E2EDE7] bg-white p-4 space-y-2.5 dark:border-[#1E332B] dark:bg-[#121F1A]">
+            <h3 class="text-xs font-bold uppercase tracking-wide text-blue-700 dark:text-blue-300">
+              Called By Programs ({{ programDetail.incoming_calls.length }})
+            </h3>
+            <div v-if="!programDetail.incoming_calls.length" class="text-xs text-[#4B6359]">No callers found.</div>
+            <div v-else class="space-y-1.5 max-h-[340px] overflow-y-auto">
+              <div v-for="(c, idx) in programDetail.incoming_calls" :key="`pmi-${idx}`" class="rounded-xl border border-[#E2EDE7] bg-[#F8FCFA] px-3 py-2 text-xs dark:border-[#1E332B] dark:bg-[#0D1714]">
+                <button type="button" @click="selectProgram(c.program_id)" class="font-bold text-blue-700 dark:text-blue-300 hover:underline text-left">&larr; {{ c.program_name }}</button>
+                <div class="text-[10px] text-[#4B6359] dark:text-[#98B3A7] truncate">{{ callKindLabel(c.call_kind) }} &bull; {{ c.task_path }}</div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- TAB 3C: Programs Split List (+ shared Slide-Over Drawer for Card Grid) -->
+      <div v-show="mainTab === 'programs' && (programViewMode === 'split' || (programViewMode === 'grid' && programDrawerOpen))" class="grid grid-cols-1 gap-4 lg:grid-cols-12">
+        <div v-show="programViewMode === 'split'" class="lg:col-span-4 space-y-3">
+          <div class="rounded-2xl border border-[#E2EDE7] bg-white p-3.5 space-y-2.5 text-xs dark:border-[#1E332B] dark:bg-[#121F1A]">
+            <input
+              v-model="programFilters.q"
+              @input="debouncedLoadPrograms"
+              type="text"
+              placeholder="Search program name, Prg_ID, folder, or table..."
+              class="w-full rounded-lg border border-[#DCEAE2] bg-[#F6FAF8] px-3 py-2 focus:border-[#0A8F5C] focus:outline-none dark:border-[#1E332B] dark:bg-[#0B1411]"
+            />
+            <div class="flex flex-wrap gap-1.5">
+              <button
+                type="button"
+                @click="programFilters.has_tables = programFilters.has_tables === 'yes' ? 'all' : 'yes'; resetProgramPageAndLoad()"
+                class="rounded-full px-2.5 py-0.5 text-[11px] font-semibold border transition"
+                :class="programFilters.has_tables === 'yes'
+                  ? 'border-[#0A8F5C] bg-[#ECF7F1] text-[#077349] dark:bg-[#173026] dark:text-[#72CA9B]'
+                  : 'border-[#DCEAE2] text-[#4B6359] dark:border-[#1E332B] dark:text-[#98B3A7]'"
+              >
+                Uses Tables
+              </button>
+              <button
+                type="button"
+                @click="programFilters.has_calls = programFilters.has_calls === 'yes' ? 'all' : 'yes'; resetProgramPageAndLoad()"
+                class="rounded-full px-2.5 py-0.5 text-[11px] font-semibold border transition"
+                :class="programFilters.has_calls === 'yes'
+                  ? 'border-purple-500 bg-purple-50 text-purple-700 dark:bg-purple-950/40 dark:text-purple-300'
+                  : 'border-[#DCEAE2] text-[#4B6359] dark:border-[#1E332B] dark:text-[#98B3A7]'"
+              >
+                Links Programs
+              </button>
+              <button
+                type="button"
+                @click="programFilters.write_only = programFilters.write_only === 'yes' ? 'all' : 'yes'; resetProgramPageAndLoad()"
+                class="rounded-full px-2.5 py-0.5 text-[11px] font-semibold border transition"
+                :class="programFilters.write_only === 'yes'
+                  ? 'border-amber-500 bg-amber-50 text-amber-800 dark:bg-amber-950/40 dark:text-amber-300'
+                  : 'border-[#DCEAE2] text-[#4B6359] dark:border-[#1E332B] dark:text-[#98B3A7]'"
+              >
+                Writes DB
+              </button>
+            </div>
+            <div class="grid grid-cols-2 gap-2">
+              <select v-model="programFilters.folder" @change="resetProgramPageAndLoad" class="rounded-lg border border-[#DCEAE2] bg-[#F6FAF8] px-2 py-1.5 text-[11px] dark:border-[#1E332B] dark:bg-[#0B1411]">
+                <option value="">All Folders</option>
+                <option v-for="f in facets.program_folders" :key="f.raw || '__root__'" :value="f.raw || '__root__'">{{ f.name }} ({{ f.count }})</option>
+              </select>
+              <select v-model="programFilters.task_type" @change="resetProgramPageAndLoad" class="rounded-lg border border-[#DCEAE2] bg-[#F6FAF8] px-2 py-1.5 text-[11px] dark:border-[#1E332B] dark:bg-[#0B1411]">
+                <option value="all">All Types</option>
+                <option value="B">Batch (B)</option>
+                <option value="O">Online (O)</option>
+                <option value="R">Rich Client (R)</option>
+                <option value="W">Browser (W)</option>
+              </select>
+            </div>
+            <select v-model="programFilters.sort" @change="resetProgramPageAndLoad" class="w-full rounded-lg border border-[#DCEAE2] bg-[#F6FAF8] px-2 py-1.5 text-[11px] dark:border-[#1E332B] dark:bg-[#0B1411]">
+              <option value="tables">Sort: Most Tables</option>
+              <option value="calls">Sort: Most Program Calls</option>
+              <option value="links">Sort: Most Column Links</option>
+              <option value="name">Sort: Name (A-Z)</option>
+              <option value="id">Sort: Program ID</option>
+            </select>
+          </div>
+
           <div class="rounded-2xl border border-[#E2EDE7] bg-white overflow-hidden dark:border-[#1E332B] dark:bg-[#121F1A]">
-            <div class="divide-y divide-[#EEF4F1] max-h-[560px] overflow-y-auto dark:divide-[#1E332B]">
+            <div class="flex items-center justify-between border-b border-[#E2EDE7] px-3.5 py-2 text-[11px] text-[#4B6359] dark:border-[#1E332B] dark:text-[#98B3A7]">
+              <span>{{ programsTotal.toLocaleString() }} program{{ programsTotal === 1 ? '' : 's' }}</span>
+              <span>Page {{ programPage }} / {{ Math.max(1, Math.ceil(programsTotal / 40)) }}</span>
+            </div>
+            <div v-if="loadingPrograms" class="p-6 text-center text-xs text-[#4B6359]">Loading programs...</div>
+            <div v-else-if="!programsList.length" class="p-6 text-center text-xs text-[#4B6359]">No programs match the current filter.</div>
+            <div v-else class="divide-y divide-[#EEF4F1] max-h-[580px] overflow-y-auto dark:divide-[#1E332B]">
               <button
                 v-for="p in programsList"
                 :key="p.program_id"
                 type="button"
-                @click="loadProgramDetail(p.program_id)"
+                @click="selectProgram(p.program_id)"
                 class="w-full px-3.5 py-2.5 text-left transition hover:bg-[#F6FAF8] dark:hover:bg-[#172821]"
                 :class="selectedProgramId === p.program_id ? 'bg-[#ECF7F1] border-l-4 border-l-[#0A8F5C] dark:bg-[#173026]' : ''"
               >
-                <div class="truncate text-xs font-bold text-[#10221B] dark:text-[#EDF5F0]">{{ p.name }}</div>
-                <div class="text-[10px] text-[#4B6359] dark:text-[#98B3A7]">
-                  {{ p.filename }} &bull; {{ p.table_count }} tables &bull; {{ p.link_count }} links
-                  <span v-if="p.folder_name"> &bull; {{ p.folder_name }}</span>
+                <div class="flex items-center justify-between gap-2">
+                  <span class="truncate text-xs font-bold text-[#10221B] dark:text-[#EDF5F0]">{{ p.name }}</span>
+                  <span v-if="p.task_type" class="shrink-0 rounded bg-slate-100 px-1.5 py-0.5 text-[9px] font-bold text-slate-600 dark:bg-slate-800 dark:text-slate-300">{{ p.task_type }}</span>
+                </div>
+                <div class="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[10px] text-[#4B6359] dark:text-[#98B3A7]">
+                  <span class="font-mono">{{ p.filename }}</span>
+                  <span>&bull; {{ p.table_count }} tbl</span>
+                  <span>&bull; {{ p.outgoing_call_count }} calls</span>
+                  <span>&bull; {{ p.incoming_call_count }} in</span>
+                  <span v-if="p.folder_name">&bull; {{ p.folder_name }}</span>
                 </div>
               </button>
             </div>
             <div class="flex items-center justify-between border-t border-[#E2EDE7] px-3 py-2 text-[11px] dark:border-[#1E332B]">
               <button type="button" :disabled="programPage <= 1" @click="programPage -= 1; loadPrograms()" class="myflo-btn-secondary !py-1 !px-2.5 !text-[11px] disabled:opacity-40">Prev</button>
-              <span>{{ programsTotal.toLocaleString() }} progs</span>
               <button type="button" :disabled="programPage * 40 >= programsTotal" @click="programPage += 1; loadPrograms()" class="myflo-btn-secondary !py-1 !px-2.5 !text-[11px] disabled:opacity-40">Next</button>
             </div>
           </div>
         </div>
 
-        <div class="lg:col-span-8">
-          <div v-if="!programDetail" class="rounded-2xl border border-[#E2EDE7] bg-white p-10 text-center text-xs text-[#4B6359] dark:border-[#1E332B] dark:bg-[#121F1A]">
-            Select a program on the left to inspect every table and Range/Locate connection it uses.
-          </div>
-          <div v-else class="rounded-2xl border border-[#E2EDE7] bg-white p-4 space-y-5 dark:border-[#1E332B] dark:bg-[#121F1A]">
-            <div>
-              <h2 class="text-lg font-extrabold text-[#10221B] dark:text-[#EDF5F0]">{{ programDetail.program.name }}</h2>
-              <p class="text-[11px] text-[#4B6359] dark:text-[#98B3A7]">
-                <code class="font-mono">{{ programDetail.program.filename }}</code>
-                <span v-if="programDetail.program.folder_name"> &bull; Folder: {{ programDetail.program.folder_name }}</span>
-                <span v-if="programDetail.program.public_name"> &bull; Public: {{ programDetail.program.public_name }}</span>
-                <span v-if="programDetail.program.last_modified"> &bull; Modified: {{ programDetail.program.last_modified }}</span>
-              </p>
+        <!-- Program Inspector (inline in Split List, slide-over drawer in Card Grid) -->
+        <div
+          :class="programViewMode === 'grid'
+            ? 'fixed inset-0 z-40 flex justify-end bg-black/45 p-0 sm:p-4'
+            : 'lg:col-span-8'"
+          @click.self="programViewMode === 'grid' && (programDrawerOpen = false)"
+        >
+          <div
+            :class="programViewMode === 'grid'
+              ? 'w-full max-w-4xl h-full overflow-y-auto rounded-none sm:rounded-2xl shadow-2xl bg-white dark:bg-[#121F1A] border border-[#E2EDE7] dark:border-[#1E332B]'
+              : ''"
+          >
+            <div v-if="loadingProgramDetail" class="rounded-2xl border border-[#E2EDE7] bg-white p-10 text-center text-xs text-[#4B6359] dark:border-[#1E332B] dark:bg-[#121F1A]">
+              Loading program details and links...
             </div>
+            <div v-else-if="!programDetail" class="rounded-2xl border border-[#E2EDE7] bg-white p-10 text-center text-xs text-[#4B6359] dark:border-[#1E332B] dark:bg-[#121F1A]">
+              Select a program on the left to inspect its visual map, tables, program calls, and column links.
+            </div>
+            <div v-else class="rounded-2xl border border-[#E2EDE7] bg-white overflow-hidden dark:border-[#1E332B] dark:bg-[#121F1A]" :class="programViewMode === 'grid' ? '!border-0' : ''">
+              <!-- Header -->
+              <div class="border-b border-[#E2EDE7] p-4 space-y-2 dark:border-[#1E332B]">
+                <div class="flex flex-wrap items-start justify-between gap-2">
+                  <div>
+                    <h2 class="text-lg font-extrabold text-[#10221B] dark:text-[#EDF5F0]">{{ programDetail.program.name }}</h2>
+                    <p class="text-[11px] text-[#4B6359] dark:text-[#98B3A7]">
+                      <code class="font-mono">{{ programDetail.program.filename }}</code>
+                      <span v-if="programDetail.program.task_type"> &bull; {{ taskTypeLabel(programDetail.program.task_type) }}</span>
+                      <span v-if="programDetail.program.folder_name"> &bull; Folder: {{ programDetail.program.folder_name }}</span>
+                      <span v-if="programDetail.program.public_name"> &bull; Public: {{ programDetail.program.public_name }}</span>
+                      <span v-if="programDetail.program.last_modified"> &bull; Modified: {{ programDetail.program.last_modified }}</span>
+                    </p>
+                  </div>
+                  <button
+                    v-if="programViewMode === 'grid'"
+                    type="button"
+                    @click="programDrawerOpen = false"
+                    class="rounded-lg p-1.5 text-[#4B6359] hover:bg-[#ECF7F1] dark:text-[#98B3A7]"
+                    title="Close drawer"
+                  >
+                    <X class="h-4 w-4" />
+                  </button>
+                </div>
 
-            <div>
-              <h3 class="mb-2 text-xs font-bold uppercase tracking-wide text-[#077349] dark:text-[#72CA9B]">
-                Column Links Used ({{ programDetail.links.length }})
-              </h3>
-              <div v-if="!programDetail.links.length" class="text-xs text-[#4B6359]">No inferred column links in this program.</div>
-              <div v-else class="overflow-x-auto max-h-[300px] overflow-y-auto">
-                <table class="w-full text-left text-xs">
-                  <thead class="border-b border-[#E2EDE7] text-[11px] text-[#4B6359] dark:border-[#1E332B]">
-                    <tr>
-                      <th class="py-1.5 pr-2">From &rarr; To</th>
-                      <th class="py-1.5 pr-2">Subtask</th>
-                      <th class="py-1.5 pr-2">Via / Mode</th>
-                      <th class="py-1.5">Expression</th>
-                    </tr>
-                  </thead>
-                  <tbody class="divide-y divide-[#EEF4F1] dark:divide-[#1E332B]">
-                    <tr v-for="(l, idx) in programDetail.links" :key="idx">
-                      <td class="py-2 pr-2 font-mono text-[11px]">
-                        <button type="button" @click="jumpToTable(l.from_table_id)" class="text-[#0A8F5C] hover:underline">{{ l.from_table }}</button>.{{ l.from_column }}
-                        &rarr;
-                        <button type="button" @click="jumpToTable(l.to_table_id)" class="text-[#0A8F5C] hover:underline">{{ l.to_table }}</button>.{{ l.to_column }}
-                      </td>
-                      <td class="py-2 pr-2 text-[11px] text-[#4B6359] dark:text-[#98B3A7]">{{ l.task_path }}</td>
-                      <td class="py-2 pr-2 text-[11px]">{{ l.via }} / {{ l.link_mode }} ({{ l.match_kind }})</td>
-                      <td class="py-2 font-mono text-[10px] text-[#4B6359] dark:text-[#98B3A7] max-w-[200px] truncate">{{ l.expression_snippet }}</td>
-                    </tr>
-                  </tbody>
-                </table>
+                <!-- Sub-tabs -->
+                <div class="flex flex-wrap gap-1.5 pt-1 text-xs">
+                  <button
+                    v-for="pst in [
+                      { id: 'map', label: 'Map' },
+                      { id: 'tables', label: `Tables Touched (${programDetail.table_summary.length})` },
+                      { id: 'calls', label: `Program Calls (${programDetail.outgoing_calls.length + programDetail.incoming_calls.length})` },
+                      { id: 'links', label: `Column Links (${programDetail.links.length})` }
+                    ]"
+                    :key="pst.id"
+                    type="button"
+                    @click="programDetailTab = pst.id"
+                    class="rounded-lg px-3 py-1.5 font-semibold transition"
+                    :class="programDetailTab === pst.id
+                      ? 'bg-[#ECF7F1] text-[#077349] dark:bg-[#173026] dark:text-[#72CA9B]'
+                      : 'text-[#4B6359] hover:bg-[#F6FAF8] dark:text-[#98B3A7] dark:hover:bg-[#172821]'"
+                  >
+                    {{ pst.label }}
+                  </button>
+                </div>
               </div>
-            </div>
 
-            <div>
-              <h3 class="mb-2 text-xs font-bold uppercase tracking-wide text-blue-700 dark:text-blue-300">
-                Tables Touched ({{ programDetail.tables.length }})
-              </h3>
-              <div class="overflow-x-auto max-h-[300px] overflow-y-auto">
-                <table class="w-full text-left text-xs">
-                  <thead class="border-b border-[#E2EDE7] text-[11px] text-[#4B6359] dark:border-[#1E332B]">
-                    <tr>
-                      <th class="py-1.5 pr-2">Table</th>
-                      <th class="py-1.5 pr-2">Subtask</th>
-                      <th class="py-1.5 pr-2">Usage</th>
-                      <th class="py-1.5">Access</th>
-                    </tr>
-                  </thead>
-                  <tbody class="divide-y divide-[#EEF4F1] dark:divide-[#1E332B]">
-                    <tr v-for="(t, idx) in programDetail.tables" :key="idx">
-                      <td class="py-2 pr-2">
-                        <button type="button" @click="jumpToTable(t.table_id)" class="font-semibold text-[#0A8F5C] hover:underline">{{ t.table_name }}</button>
-                      </td>
-                      <td class="py-2 pr-2 text-[11px] text-[#4B6359] dark:text-[#98B3A7]">{{ t.task_path }}</td>
-                      <td class="py-2 pr-2 text-[11px]">{{ usageKindLabel(t.usage_kind) }}</td>
-                      <td class="py-2 text-[10px] font-bold">{{ t.access_mode === 'W' ? 'WRITE' : 'READ' }}</td>
-                    </tr>
-                  </tbody>
-                </table>
+              <div class="p-4">
+                <!-- SUB-TAB: Map -->
+                <div v-if="programDetailTab === 'map'">
+                  <ProgramGraphCanvas
+                    :graph="programGraph"
+                    :loading="loadingProgramGraph"
+                    :scope="programGraphScope"
+                    @update:scope="programGraphScope = $event; loadProgramGraph(selectedProgramId)"
+                    @select-table="jumpToTable"
+                    @select-program="selectProgram"
+                  />
+                </div>
+
+                <!-- SUB-TAB: Tables Touched -->
+                <div v-else-if="programDetailTab === 'tables'" class="space-y-4">
+                  <div v-if="programDetail.table_summary.length" class="flex flex-wrap gap-1.5">
+                    <button
+                      v-for="ts in programDetail.table_summary"
+                      :key="`sum-${ts.table_id}`"
+                      type="button"
+                      @click="jumpToTable(ts.table_id)"
+                      class="rounded-full border px-2.5 py-0.5 font-mono text-[10px] font-semibold transition"
+                      :class="ts.has_write
+                        ? 'border-amber-200 bg-amber-50 text-amber-800 hover:bg-amber-100 dark:border-amber-900 dark:bg-amber-950/40 dark:text-amber-300'
+                        : 'border-[#C8E9D7] bg-[#ECF7F1] text-[#077349] hover:bg-[#D4EFE0] dark:border-[#1E332B] dark:bg-[#173026] dark:text-[#72CA9B]'"
+                    >
+                      {{ ts.table_name }} ({{ ts.has_write ? 'W' : 'R' }})
+                    </button>
+                  </div>
+                  <div v-if="!programDetail.tables.length" class="text-xs text-[#4B6359]">No tables used in this program.</div>
+                  <div v-else class="overflow-x-auto max-h-[460px] overflow-y-auto">
+                    <table class="w-full text-left text-xs">
+                      <thead class="border-b border-[#E2EDE7] text-[11px] text-[#4B6359] dark:border-[#1E332B]">
+                        <tr>
+                          <th class="py-1.5 pr-2">Table</th>
+                          <th class="py-1.5 pr-2">Subtask</th>
+                          <th class="py-1.5 pr-2">Usage</th>
+                          <th class="py-1.5">Access</th>
+                        </tr>
+                      </thead>
+                      <tbody class="divide-y divide-[#EEF4F1] dark:divide-[#1E332B]">
+                        <tr v-for="(t, idx) in programDetail.tables" :key="idx">
+                          <td class="py-2 pr-2">
+                            <button type="button" @click="jumpToTable(t.table_id)" class="font-mono font-semibold text-[#0A8F5C] hover:underline">{{ t.table_name }}</button>
+                          </td>
+                          <td class="py-2 pr-2 text-[11px] text-[#4B6359] dark:text-[#98B3A7]">{{ t.task_path }}</td>
+                          <td class="py-2 pr-2 text-[11px]">{{ usageKindLabel(t.usage_kind) }}</td>
+                          <td class="py-2">
+                            <span
+                              class="rounded px-1.5 py-0.5 text-[10px] font-bold"
+                              :class="t.access_mode === 'W'
+                                ? 'bg-amber-100 text-amber-800 dark:bg-amber-950/50 dark:text-amber-300'
+                                : 'bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-300'"
+                            >
+                              {{ t.access_mode === 'W' ? 'WRITE' : 'READ' }}
+                            </span>
+                          </td>
+                        </tr>
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+
+                <!-- SUB-TAB: Program Calls -->
+                <div v-else-if="programDetailTab === 'calls'" class="space-y-5">
+                  <div>
+                    <h3 class="mb-2 text-xs font-bold uppercase tracking-wide text-purple-700 dark:text-purple-300">
+                      Calls &rarr; ({{ programDetail.outgoing_calls.length }})
+                    </h3>
+                    <div v-if="!programDetail.outgoing_calls.length" class="text-xs text-[#4B6359] dark:text-[#98B3A7]">This program does not call other active programs.</div>
+                    <div v-else class="overflow-x-auto max-h-[300px] overflow-y-auto">
+                      <table class="w-full text-left text-xs">
+                        <thead class="border-b border-[#E2EDE7] text-[11px] text-[#4B6359] dark:border-[#1E332B]">
+                          <tr>
+                            <th class="py-1.5 pr-2">Target Program</th>
+                            <th class="py-1.5 pr-2">Subtask</th>
+                            <th class="py-1.5 pr-2">Kind</th>
+                            <th class="py-1.5">Args</th>
+                          </tr>
+                        </thead>
+                        <tbody class="divide-y divide-[#EEF4F1] dark:divide-[#1E332B]">
+                          <tr v-for="(c, idx) in programDetail.outgoing_calls" :key="`oc-${idx}`">
+                            <td class="py-2 pr-2">
+                              <button type="button" @click="selectProgram(c.program_id)" class="font-semibold text-purple-700 dark:text-purple-300 hover:underline text-left">{{ c.program_name }}</button>
+                              <div class="font-mono text-[10px] text-[#4B6359] dark:text-[#98B3A7]">{{ c.program_file }}<span v-if="c.program_folder"> &bull; {{ c.program_folder }}</span></div>
+                            </td>
+                            <td class="py-2 pr-2 text-[11px] text-[#4B6359] dark:text-[#98B3A7]">{{ c.task_path }}</td>
+                            <td class="py-2 pr-2">
+                              <span class="rounded bg-purple-50 px-1.5 py-0.5 text-[10px] font-semibold text-purple-700 dark:bg-purple-950/40 dark:text-purple-300">{{ callKindLabel(c.call_kind) }}</span>
+                            </td>
+                            <td class="py-2 font-mono text-[11px]">{{ c.arg_count }}</td>
+                          </tr>
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
+
+                  <div>
+                    <h3 class="mb-2 text-xs font-bold uppercase tracking-wide text-blue-700 dark:text-blue-300">
+                      &larr; Called By ({{ programDetail.incoming_calls.length }})
+                    </h3>
+                    <div v-if="!programDetail.incoming_calls.length" class="text-xs text-[#4B6359] dark:text-[#98B3A7]">No active programs call this program.</div>
+                    <div v-else class="overflow-x-auto max-h-[300px] overflow-y-auto">
+                      <table class="w-full text-left text-xs">
+                        <thead class="border-b border-[#E2EDE7] text-[11px] text-[#4B6359] dark:border-[#1E332B]">
+                          <tr>
+                            <th class="py-1.5 pr-2">Caller Program</th>
+                            <th class="py-1.5 pr-2">Caller Subtask</th>
+                            <th class="py-1.5 pr-2">Kind</th>
+                            <th class="py-1.5">Args</th>
+                          </tr>
+                        </thead>
+                        <tbody class="divide-y divide-[#EEF4F1] dark:divide-[#1E332B]">
+                          <tr v-for="(c, idx) in programDetail.incoming_calls" :key="`ic-${idx}`">
+                            <td class="py-2 pr-2">
+                              <button type="button" @click="selectProgram(c.program_id)" class="font-semibold text-blue-700 dark:text-blue-300 hover:underline text-left">{{ c.program_name }}</button>
+                              <div class="font-mono text-[10px] text-[#4B6359] dark:text-[#98B3A7]">{{ c.program_file }}<span v-if="c.program_folder"> &bull; {{ c.program_folder }}</span></div>
+                            </td>
+                            <td class="py-2 pr-2 text-[11px] text-[#4B6359] dark:text-[#98B3A7]">{{ c.task_path }}</td>
+                            <td class="py-2 pr-2">
+                              <span class="rounded bg-blue-50 px-1.5 py-0.5 text-[10px] font-semibold text-blue-700 dark:bg-blue-950/40 dark:text-blue-300">{{ callKindLabel(c.call_kind) }}</span>
+                            </td>
+                            <td class="py-2 font-mono text-[11px]">{{ c.arg_count }}</td>
+                          </tr>
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
+                </div>
+
+                <!-- SUB-TAB: Column Links -->
+                <div v-else-if="programDetailTab === 'links'">
+                  <div v-if="!programDetail.links.length" class="text-xs text-[#4B6359]">No inferred column links in this program.</div>
+                  <div v-else class="overflow-x-auto max-h-[460px] overflow-y-auto">
+                    <table class="w-full text-left text-xs">
+                      <thead class="border-b border-[#E2EDE7] text-[11px] text-[#4B6359] dark:border-[#1E332B]">
+                        <tr>
+                          <th class="py-1.5 pr-2">From &rarr; To</th>
+                          <th class="py-1.5 pr-2">Subtask</th>
+                          <th class="py-1.5 pr-2">Via / Mode</th>
+                          <th class="py-1.5">Expression</th>
+                        </tr>
+                      </thead>
+                      <tbody class="divide-y divide-[#EEF4F1] dark:divide-[#1E332B]">
+                        <tr v-for="(l, idx) in programDetail.links" :key="idx">
+                          <td class="py-2 pr-2 font-mono text-[11px]">
+                            <button type="button" @click="jumpToTable(l.from_table_id)" class="text-[#0A8F5C] hover:underline">{{ l.from_table }}</button>.{{ l.from_column }}
+                            &rarr;
+                            <button type="button" @click="jumpToTable(l.to_table_id)" class="text-[#0A8F5C] hover:underline">{{ l.to_table }}</button>.{{ l.to_column }}
+                          </td>
+                          <td class="py-2 pr-2 text-[11px] text-[#4B6359] dark:text-[#98B3A7]">{{ l.task_path }}</td>
+                          <td class="py-2 pr-2 text-[11px]">{{ l.via }} / {{ l.link_mode }} ({{ l.match_kind }})</td>
+                          <td class="py-2 font-mono text-[10px] text-[#4B6359] dark:text-[#98B3A7] max-w-[200px] truncate">{{ l.expression_snippet }}</td>
+                        </tr>
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
               </div>
             </div>
           </div>
@@ -1247,6 +1932,143 @@
             </tbody>
           </table>
         </div>
+      </div>
+    </div>
+
+    <!-- Gene - Dec 19, 2026: Add / Edit Saved Scan Folder Modal with Server Folder Browser -->
+    <div v-if="folderModalOpen" class="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4" @click.self="!savingFolder && (folderModalOpen = false)">
+      <div class="w-full max-w-xl max-h-[90vh] overflow-y-auto rounded-2xl bg-white p-5 shadow-2xl space-y-4 border border-[#E2EDE7] dark:bg-[#121F1A] dark:border-[#1E332B]">
+        <div class="flex items-center justify-between">
+          <h3 class="text-base font-extrabold text-[#10221B] dark:text-[#EDF5F0]">
+            {{ editingFolderId ? 'Edit Saved Folder' : 'Add Saved Scan Folder' }}
+          </h3>
+          <button type="button" :disabled="savingFolder" @click="folderModalOpen = false" class="rounded-lg p-1 text-[#4B6359] hover:bg-[#ECF7F1]">
+            <X class="h-4 w-4" />
+          </button>
+        </div>
+
+        <form @submit.prevent="saveFolder" class="space-y-3 text-xs">
+          <div>
+            <label class="block font-semibold mb-1">Display Name</label>
+            <input v-model="folderForm.name" required type="text" placeholder="MyFlo Source XML" class="w-full rounded-lg border border-[#DCEAE2] bg-[#F6FAF8] px-3 py-2 dark:border-[#1E332B] dark:bg-[#0B1411]" />
+          </div>
+          <div>
+            <div class="flex items-center justify-between mb-1">
+              <label class="font-semibold">uniPaaS Source Folder Path</label>
+              <button type="button" @click="toggleFolderBrowser" class="inline-flex items-center gap-1 text-[11px] font-semibold text-[#0A8F5C] hover:underline">
+                <FolderOpen class="h-3.5 w-3.5" />
+                {{ browserOpen ? 'Hide Browser' : 'Browse' }}
+              </button>
+            </div>
+            <input v-model="folderForm.source_dir" required type="text" placeholder="C:\Data\MV101Apps\MyFlo\source" class="w-full rounded-lg border border-[#DCEAE2] bg-[#F6FAF8] px-3 py-2 font-mono dark:border-[#1E332B] dark:bg-[#0B1411]" />
+          </div>
+
+          <!-- Inline Safe Server Folder Browser -->
+          <div v-if="browserOpen" class="rounded-xl border border-[#DCEAE2] bg-[#F8FCFA] p-3 space-y-2 dark:border-[#1E332B] dark:bg-[#0D1714]">
+            <div class="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+              <div class="font-mono truncate flex-1">{{ browserState.current_path || 'Loading...' }}</div>
+              <div class="flex items-center gap-1.5 shrink-0">
+                <button v-if="browserState.parent_path" type="button" @click="loadBrowserPath(browserState.parent_path)" class="rounded border border-[#DCEAE2] bg-white px-2 py-0.5 font-semibold hover:bg-[#ECF7F1] dark:border-[#1E332B] dark:bg-[#121F1A]">Up</button>
+                <button
+                  type="button"
+                  @click="folderForm.source_dir = browserState.current_path; browserOpen = false"
+                  class="myflo-btn-primary !py-0.5 !px-2 !text-[10px]"
+                >
+                  Use This Folder
+                </button>
+              </div>
+            </div>
+            <div v-if="browserState.has_datasources_xml" class="text-[10px] font-semibold text-[#077349] dark:text-[#72CA9B]">
+              DataSources.xml detected in this folder.
+            </div>
+            <div v-if="browserLoading" class="py-3 text-center text-[11px] text-[#4B6359]">Loading folders...</div>
+            <div v-else-if="!browserState.entries.length" class="py-2 text-[11px] text-[#4B6359]">No subfolders here.</div>
+            <div v-else class="max-h-40 overflow-y-auto divide-y divide-[#EEF4F1] rounded-lg border border-[#E2EDE7] bg-white dark:divide-[#1E332B] dark:border-[#1E332B] dark:bg-[#121F1A]">
+              <button
+                v-for="entry in browserState.entries"
+                :key="entry.path"
+                type="button"
+                @click="loadBrowserPath(entry.path)"
+                class="flex w-full items-center justify-between gap-2 px-2.5 py-1.5 text-left hover:bg-[#ECF7F1] dark:hover:bg-[#172821]"
+              >
+                <span class="inline-flex items-center gap-1.5 truncate font-mono text-[11px]">
+                  <FolderOpen class="h-3 w-3 shrink-0 text-[#0A8F5C]" />
+                  {{ entry.name }}
+                </span>
+                <span v-if="entry.has_datasources_xml" class="shrink-0 rounded bg-[#ECF7F1] px-1.5 py-0.5 text-[9px] font-bold text-[#077349] dark:bg-[#173026] dark:text-[#72CA9B]">
+                  DataSources.xml
+                </span>
+              </button>
+            </div>
+          </div>
+
+          <div class="space-y-1.5 pt-1">
+            <label class="flex items-center gap-2 cursor-pointer">
+              <input v-model="folderForm.skip_unused" type="checkbox" class="rounded accent-[#0A8F5C]" />
+              <span>Skip NU / BU / Backup programs and subtasks</span>
+            </label>
+            <label class="flex items-center gap-2 cursor-pointer">
+              <input v-model="folderForm.include_orphans" type="checkbox" class="rounded accent-[#0A8F5C]" />
+              <span>Include orphan Prg_*.xml files not listed in Progs.xml</span>
+            </label>
+            <label class="flex items-center gap-2 cursor-pointer">
+              <input v-model="folderForm.sync_sql" type="checkbox" class="rounded accent-[#0A8F5C]" />
+              <span>Also sync SQL Server indexes, primary keys &amp; foreign keys</span>
+            </label>
+            <label class="flex items-center gap-2 cursor-pointer">
+              <input v-model="folderForm.is_default" type="checkbox" class="rounded accent-[#0A8F5C]" />
+              <span>Set as default folder for the header Scan Now button</span>
+            </label>
+          </div>
+
+          <div v-if="folderForm.sync_sql" class="space-y-2 rounded-xl border border-[#DCEAE2] bg-[#F8FCFA] p-3 dark:border-[#1E332B] dark:bg-[#0D1714]">
+            <div class="grid grid-cols-2 gap-2.5">
+              <div>
+                <label class="block font-semibold mb-1">SQL Server</label>
+                <input v-model="folderForm.sql_server" type="text" required class="w-full rounded-lg border border-[#DCEAE2] bg-white px-2.5 py-1.5 font-mono dark:border-[#1E332B] dark:bg-[#0B1411]" />
+              </div>
+              <div>
+                <label class="block font-semibold mb-1">Database</label>
+                <input v-model="folderForm.sql_database" type="text" required class="w-full rounded-lg border border-[#DCEAE2] bg-white px-2.5 py-1.5 font-mono dark:border-[#1E332B] dark:bg-[#0B1411]" />
+              </div>
+            </div>
+            <div>
+              <label class="block font-semibold mb-1">Authentication</label>
+              <select v-model="folderForm.sql_auth_mode" class="w-full rounded-lg border border-[#DCEAE2] bg-white px-2.5 py-1.5 dark:border-[#1E332B] dark:bg-[#0B1411]">
+                <option value="windows">Windows Integrated Auth (-E)</option>
+                <option value="sql">SQL Server Login (asks for password on scan)</option>
+              </select>
+            </div>
+            <div v-if="folderForm.sql_auth_mode === 'sql'">
+              <label class="block font-semibold mb-1">Username</label>
+              <input v-model="folderForm.sql_user" type="text" autocomplete="off" class="w-full rounded-lg border border-[#DCEAE2] bg-white px-2.5 py-1.5 dark:border-[#1E332B] dark:bg-[#0B1411]" />
+            </div>
+          </div>
+
+          <div class="flex justify-end gap-2 pt-2">
+            <button type="button" :disabled="savingFolder" @click="folderModalOpen = false" class="myflo-btn-secondary !text-xs">Cancel</button>
+            <button type="submit" :disabled="savingFolder" class="myflo-btn-primary !text-xs disabled:opacity-60">
+              {{ savingFolder ? 'Saving...' : (editingFolderId ? 'Save Changes' : 'Add Folder') }}
+            </button>
+          </div>
+        </form>
+      </div>
+    </div>
+
+    <!-- Gene - Dec 19, 2026: Optional SQL password prompt for saved folders using SQL Login auth -->
+    <div v-if="passwordPromptFolder" class="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4" @click.self="!scanning && (passwordPromptFolder = null)">
+      <div class="w-full max-w-sm rounded-2xl bg-white p-5 shadow-2xl space-y-3 border border-[#E2EDE7] dark:bg-[#121F1A] dark:border-[#1E332B]">
+        <h3 class="text-sm font-extrabold text-[#10221B] dark:text-[#EDF5F0]">SQL Password for "{{ passwordPromptFolder.name }}"</h3>
+        <p class="text-[11px] text-[#4B6359] dark:text-[#98B3A7]">
+          Enter the password for <span class="font-mono">{{ passwordPromptFolder.sql_user || 'SQL user' }}</span> on <span class="font-mono">{{ passwordPromptFolder.sql_server }}/{{ passwordPromptFolder.sql_database }}</span>. It is not saved.
+        </p>
+        <form @submit.prevent="runSavedFolderScan(passwordPromptFolder, sqlPromptPassword)" class="space-y-3 text-xs">
+          <input v-model="sqlPromptPassword" type="password" autocomplete="new-password" required class="w-full rounded-lg border border-[#DCEAE2] bg-[#F6FAF8] px-3 py-2 dark:border-[#1E332B] dark:bg-[#0B1411]" />
+          <div class="flex justify-end gap-2">
+            <button type="button" :disabled="scanning" @click="passwordPromptFolder = null" class="myflo-btn-secondary !text-xs">Cancel</button>
+            <button type="submit" :disabled="scanning" class="myflo-btn-primary !text-xs">Scan Now</button>
+          </div>
+        </form>
       </div>
     </div>
 
@@ -1341,16 +2163,22 @@ import {
   Database,
   Download,
   FileCode2,
+  FolderOpen,
+  FolderPlus,
+  FolderSync,
   LayoutGrid,
   Link2,
   List,
   Network,
+  Pencil,
   RefreshCw,
   ScanSearch,
   Table2,
+  Trash2,
   Upload,
   X
 } from 'lucide-vue-next'
+import ProgramGraphCanvas from '@/components/studio/ProgramGraphCanvas.vue'
 import SchemaGraphCanvas from '@/components/studio/SchemaGraphCanvas.vue'
 import { apiRequest } from '@/services/api'
 import { useAuthStore } from '@/stores/auth'
@@ -1363,15 +2191,45 @@ const canScan = computed(() => auth.hasPermission('schema_map.scan'))
 
 const loadingSummary = ref(true)
 const scan = ref(null)
-const facets = reactive({ data_sources: [], folders: [] })
-const capabilities = reactive({ local_scan_enabled: false, rust_scanner_available: false, sqlcmd_available: false })
+const facets = reactive({ data_sources: [], folders: [], program_folders: [] })
+const capabilities = reactive({ local_scan_enabled: false, scan_root_restricted: false, rust_scanner_available: false, sqlcmd_available: false })
 
 const mainTab = ref('tables')
 const detailTab = ref('map')
-// Gene - Dec 19, 2026: Table view mode (split list, card grid, full map), slide-over drawer, and navigation trail
+// Gene - Dec 19, 2026: Table & Program view modes (split list, card grid, full map), drawers, and unified cross-entity trail
 const tableViewMode = ref('split')
 const drawerOpen = ref(false)
+const programViewMode = ref('split')
+const programDrawerOpen = ref(false)
+const programDetailTab = ref('map')
 const navHistory = ref([])
+
+// Gene - Dec 19, 2026: 2-Way Update Panel & Saved Scan Folders state
+const showUpdatePanel = ref(false)
+const savedFolders = ref([])
+const scanningFolderId = ref(null)
+const snapshotDragging = ref(false)
+const folderModalOpen = ref(false)
+const editingFolderId = ref(null)
+const savingFolder = ref(false)
+const folderForm = reactive({
+  name: '',
+  source_dir: '',
+  skip_unused: true,
+  include_orphans: false,
+  sync_sql: true,
+  sql_server: 'localhost',
+  sql_database: 'myFLODemo',
+  sql_auth_mode: 'windows',
+  sql_user: '',
+  is_default: false
+})
+const browserOpen = ref(false)
+const browserLoading = ref(false)
+const browserState = reactive({ current_path: '', parent_path: '', has_datasources_xml: false, entries: [] })
+const passwordPromptFolder = ref(null)
+const sqlPromptPassword = ref('')
+const defaultFolder = computed(() => savedFolders.value.find((f) => f.is_default) || savedFolders.value[0] || null)
 
 // Tables master-detail
 const tableFilters = reactive({
@@ -1408,12 +2266,25 @@ const linkPage = ref(1)
 const loadingLinks = ref(false)
 
 // Programs tab
-const programSearch = ref('')
+const programFilters = reactive({
+  q: '',
+  folder: '',
+  task_type: 'all',
+  has_tables: 'all',
+  has_calls: 'all',
+  write_only: 'all',
+  sort: 'tables'
+})
 const programsList = ref([])
 const programsTotal = ref(0)
 const programPage = ref(1)
+const loadingPrograms = ref(false)
 const selectedProgramId = ref(null)
 const programDetail = ref(null)
+const loadingProgramDetail = ref(false)
+const programGraph = ref(null)
+const loadingProgramGraph = ref(false)
+const programGraphScope = ref('all')
 
 // Modals
 const usagesModalLink = ref(null)
@@ -1438,9 +2309,9 @@ const kpiCards = computed(() => {
   return [
     { label: 'Tables', value: Number(scan.value.tables_count || 0).toLocaleString(), sub: `${scan.value.pk_tables_count || 0} with PK` },
     { label: 'Columns', value: Number(scan.value.columns_count || 0).toLocaleString(), sub: 'XML + SQL merged' },
-    { label: 'Column Links', value: Number(scan.value.links_count || 0).toLocaleString(), sub: `${scan.value.sql_fk_count || 0} SQL FKs` },
+    { label: 'Table Links', value: Number(scan.value.links_count || 0).toLocaleString(), sub: `${scan.value.sql_fk_count || 0} SQL FKs` },
+    { label: 'Program Links', value: Number(scan.value.program_calls_count || 0).toLocaleString(), sub: 'Calls & Call By Name' },
     { label: 'Indexes', value: Number(scan.value.indexes_count || 0).toLocaleString(), sub: `${scan.value.sql_indexes_count || 0} in SQL Server` },
-    { label: 'Link Usages', value: Number(scan.value.link_usages_count || 0).toLocaleString(), sub: 'Locate / Range refs' },
     { label: 'Programs', value: Number(scan.value.programs_scanned || 0).toLocaleString(), sub: `${scan.value.programs_skipped_unused || 0} unused skipped` }
   ]
 })
@@ -1517,6 +2388,18 @@ function usageKindLabel(kind) {
   }[kind] || kind
 }
 
+function taskTypeLabel(t) {
+  return { B: 'Batch', O: 'Online', R: 'Rich Client', W: 'Browser' }[t] || t
+}
+
+function callKindLabel(k) {
+  return {
+    call_prog: 'Call Program',
+    call_by_name: 'Call By Name',
+    call_prog_expr: 'CallProg()'
+  }[k] || k
+}
+
 function debounce(fn, ms = 250) {
   let timer = null
   return () => {
@@ -1537,6 +2420,7 @@ async function loadSummary() {
     scan.value = res.scan
     facets.data_sources = res.facets?.data_sources || []
     facets.folders = res.facets?.folders || []
+    facets.program_folders = res.facets?.program_folders || []
     Object.assign(capabilities, res.capabilities || {})
     if (res.defaults?.source_dir) scanForm.source_dir = res.defaults.source_dir
     if (res.defaults?.sql_server) scanForm.sql_server = res.defaults.sql_server
@@ -1581,14 +2465,14 @@ async function loadTables() {
   }
 }
 
-function pushNavHistory(id, name) {
-  if (!id || !name) return
-  const existingIdx = navHistory.value.findIndex((item) => item.id === id)
+function pushNavHistory(kind, id, name) {
+  if (!kind || !id || !name) return
+  const existingIdx = navHistory.value.findIndex((item) => item.kind === kind && item.id === id)
   if (existingIdx !== -1) {
     navHistory.value = navHistory.value.slice(0, existingIdx + 1)
     return
   }
-  const next = [...navHistory.value, { id, name }]
+  const next = [...navHistory.value, { kind, id, name }]
   navHistory.value = next.length > 8 ? next.slice(next.length - 8) : next
 }
 
@@ -1602,11 +2486,32 @@ function setTableViewMode(mode) {
   }
 }
 
-function goBackTable() {
+function setProgramViewMode(mode) {
+  programViewMode.value = mode
+  if (mode !== 'grid') {
+    programDrawerOpen.value = false
+  }
+  if (mode === 'map' && selectedProgramId.value) {
+    loadProgramGraph(selectedProgramId.value)
+  }
+}
+
+function visitHistoryItem(item) {
+  if (item.kind === 'program') {
+    mainTab.value = 'programs'
+    drawerOpen.value = false
+    selectProgram(item.id, { fromTrail: true, openDrawer: programViewMode.value === 'grid' })
+  } else {
+    mainTab.value = 'tables'
+    programDrawerOpen.value = false
+    selectTable(item.id, { fromTrail: true, openDrawer: tableViewMode.value === 'grid' })
+  }
+}
+
+function goBackHistory() {
   if (navHistory.value.length <= 1) return
   navHistory.value = navHistory.value.slice(0, -1)
-  const prev = navHistory.value[navHistory.value.length - 1]
-  selectTable(prev.id, { fromTrail: true, openDrawer: tableViewMode.value === 'grid' })
+  visitHistoryItem(navHistory.value[navHistory.value.length - 1])
 }
 
 async function selectTable(id, opts = {}) {
@@ -1620,7 +2525,7 @@ async function selectTable(id, opts = {}) {
   await Promise.all([loadTableDetail(id), loadTableGraph(id)])
   const resolvedName = tableDetail.value?.table?.name
   if (!opts.fromTrail && resolvedName) {
-    pushNavHistory(id, resolvedName)
+    pushNavHistory('table', id, resolvedName)
   }
 }
 
@@ -1674,46 +2579,261 @@ async function loadLinks() {
   }
 }
 
+function resetProgramPageAndLoad() {
+  programPage.value = 1
+  loadPrograms()
+}
+
 async function loadPrograms() {
   if (!scan.value) return
+  loadingPrograms.value = true
   try {
     const qs = new URLSearchParams({
-      q: programSearch.value,
+      q: programFilters.q,
+      folder: programFilters.folder,
+      task_type: programFilters.task_type,
+      has_tables: programFilters.has_tables,
+      has_calls: programFilters.has_calls,
+      write_only: programFilters.write_only,
+      sort: programFilters.sort,
       page: String(programPage.value),
       page_size: '40'
     })
     const res = await apiRequest(`/api/v1/schema-map/programs?${qs.toString()}`)
     programsList.value = res.items || []
     programsTotal.value = res.total || 0
+    if (!selectedProgramId.value && programsList.value.length > 0) {
+      selectProgram(programsList.value[0].program_id)
+    }
   } catch (err) {
     ui.notify(err.message || 'Failed to load programs', 'error')
+  } finally {
+    loadingPrograms.value = false
+  }
+}
+
+async function selectProgram(programId, opts = {}) {
+  if (!programId) return
+  selectedProgramId.value = programId
+  if (opts.openDrawer && programViewMode.value === 'grid') {
+    programDrawerOpen.value = true
+  }
+  await Promise.all([loadProgramDetail(programId), loadProgramGraph(programId)])
+  const resolvedName = programDetail.value?.program?.name
+  if (!opts.fromTrail && resolvedName) {
+    pushNavHistory('program', programId, resolvedName)
   }
 }
 
 async function loadProgramDetail(programId) {
-  selectedProgramId.value = programId
+  loadingProgramDetail.value = true
   try {
     programDetail.value = await apiRequest(`/api/v1/schema-map/programs/${programId}`)
   } catch (err) {
     ui.notify(err.message || 'Failed to load program details', 'error')
+  } finally {
+    loadingProgramDetail.value = false
+  }
+}
+
+async function loadProgramGraph(programId) {
+  if (!programId) return
+  loadingProgramGraph.value = true
+  try {
+    const maxItems = programViewMode.value === 'map' ? 20 : 14
+    const qs = new URLSearchParams({
+      scope: programGraphScope.value,
+      max_tables: String(maxItems),
+      max_programs: String(maxItems)
+    })
+    programGraph.value = await apiRequest(`/api/v1/schema-map/programs/${programId}/graph?${qs.toString()}`)
+  } catch {
+    programGraph.value = null
+  } finally {
+    loadingProgramGraph.value = false
   }
 }
 
 function switchMainTab(tab) {
   mainTab.value = tab
+  drawerOpen.value = false
+  programDrawerOpen.value = false
   if (tab === 'links' && !linksList.value.length) loadLinks()
   if (tab === 'programs' && !programsList.value.length) loadPrograms()
 }
 
 function jumpToTable(tableId) {
+  programDrawerOpen.value = false
   mainTab.value = 'tables'
-  selectTable(tableId)
+  selectTable(tableId, { openDrawer: tableViewMode.value === 'grid' })
 }
 
 function openProgram(programId) {
+  drawerOpen.value = false
   mainTab.value = 'programs'
   if (!programsList.value.length) loadPrograms()
-  loadProgramDetail(programId)
+  selectProgram(programId, { openDrawer: programViewMode.value === 'grid' })
+}
+
+// Gene - Dec 19, 2026: Saved scan folder CRUD, browser navigation, and 1-click scan actions
+async function loadFolders() {
+  try {
+    const res = await apiRequest('/api/v1/schema-map/folders')
+    savedFolders.value = res.items || []
+  } catch {
+    savedFolders.value = []
+  }
+}
+
+function openFolderModal(folder = null) {
+  browserOpen.value = false
+  if (folder) {
+    editingFolderId.value = folder.id
+    folderForm.name = folder.name
+    folderForm.source_dir = folder.source_dir
+    folderForm.skip_unused = !folder.include_unused
+    folderForm.include_orphans = !!folder.include_orphans
+    folderForm.sync_sql = !!folder.sync_sql
+    folderForm.sql_server = folder.sql_server || 'localhost'
+    folderForm.sql_database = folder.sql_database || 'myFLODemo'
+    folderForm.sql_auth_mode = folder.sql_auth_mode || 'windows'
+    folderForm.sql_user = folder.sql_user || ''
+    folderForm.is_default = !!folder.is_default
+  } else {
+    editingFolderId.value = null
+    folderForm.name = ''
+    folderForm.source_dir = scanForm.source_dir || ''
+    folderForm.skip_unused = true
+    folderForm.include_orphans = false
+    folderForm.sync_sql = true
+    folderForm.sql_server = scanForm.sql_server || 'localhost'
+    folderForm.sql_database = scanForm.sql_database || 'myFLODemo'
+    folderForm.sql_auth_mode = 'windows'
+    folderForm.sql_user = ''
+    folderForm.is_default = savedFolders.value.length === 0
+  }
+  folderModalOpen.value = true
+}
+
+async function toggleFolderBrowser() {
+  browserOpen.value = !browserOpen.value
+  if (browserOpen.value) {
+    await loadBrowserPath(folderForm.source_dir || '')
+  }
+}
+
+async function loadBrowserPath(path) {
+  browserLoading.value = true
+  try {
+    const qs = path ? `?path=${encodeURIComponent(path)}` : ''
+    const res = await apiRequest(`/api/v1/schema-map/folders/browse${qs}`)
+    browserState.current_path = res.current_path || ''
+    browserState.parent_path = res.parent_path || ''
+    browserState.has_datasources_xml = !!res.has_datasources_xml
+    browserState.entries = res.entries || []
+  } catch (err) {
+    ui.notify(err.message || 'Unable to browse folder', 'error')
+  } finally {
+    browserLoading.value = false
+  }
+}
+
+async function saveFolder() {
+  savingFolder.value = true
+  try {
+    const body = {
+      name: folderForm.name.trim(),
+      source_dir: folderForm.source_dir.trim(),
+      include_unused: !folderForm.skip_unused,
+      include_orphans: folderForm.include_orphans,
+      sync_sql: folderForm.sync_sql,
+      sql_server: folderForm.sql_server.trim(),
+      sql_database: folderForm.sql_database.trim(),
+      sql_auth_mode: folderForm.sql_auth_mode,
+      sql_user: folderForm.sql_user.trim(),
+      is_default: folderForm.is_default
+    }
+    if (editingFolderId.value) {
+      await apiRequest(`/api/v1/schema-map/folders/${editingFolderId.value}`, { method: 'PUT', body })
+      ui.notify('Saved folder updated.', 'success')
+    } else {
+      await apiRequest('/api/v1/schema-map/folders', { method: 'POST', body })
+      ui.notify('Saved folder added.', 'success')
+    }
+    folderModalOpen.value = false
+    await loadFolders()
+  } catch (err) {
+    ui.notify(err.message || 'Failed to save folder', 'error')
+  } finally {
+    savingFolder.value = false
+  }
+}
+
+async function deleteSavedFolder(folder) {
+  try {
+    await apiRequest(`/api/v1/schema-map/folders/${folder.id}`, { method: 'DELETE' })
+    ui.notify(`Removed "${folder.name}".`, 'success')
+    await loadFolders()
+  } catch (err) {
+    ui.notify(err.message || 'Failed to remove folder', 'error')
+  }
+}
+
+function triggerQuickScan(folder) {
+  if (!folder) return
+  if (folder.sync_sql && folder.sql_auth_mode === 'sql') {
+    sqlPromptPassword.value = ''
+    passwordPromptFolder.value = folder
+    return
+  }
+  runSavedFolderScan(folder, '')
+}
+
+async function resetAfterSchemaUpdate() {
+  selectedTableId.value = null
+  tableDetail.value = null
+  tableGraph.value = null
+  selectedProgramId.value = null
+  programDetail.value = null
+  programGraph.value = null
+  linksList.value = []
+  programsList.value = []
+  navHistory.value = []
+  await Promise.all([loadSummary(), loadFolders()])
+  await loadTables()
+  if (mainTab.value === 'programs') await loadPrograms()
+  if (mainTab.value === 'links') await loadLinks()
+}
+
+async function runSavedFolderScan(folder, sqlPassword = '') {
+  scanning.value = true
+  scanningFolderId.value = folder.id
+  passwordPromptFolder.value = null
+  sqlPromptPassword.value = ''
+  try {
+    const res = await apiRequest(`/api/v1/schema-map/folders/${folder.id}/scan`, {
+      method: 'POST',
+      timeoutMs: 240000,
+      body: { sql_password: sqlPassword }
+    })
+    if (res.sql_warning) {
+      ui.notify(`XML scanned, SQL sync warning: ${res.sql_warning}`, 'error')
+    } else {
+      ui.notify(`Scanned "${folder.name}".`, 'success')
+    }
+    await resetAfterSchemaUpdate()
+  } catch (err) {
+    ui.notify(err.message || 'Folder scan failed', 'error')
+  } finally {
+    scanning.value = false
+    scanningFolderId.value = null
+  }
+}
+
+function handleSnapshotDrop(event) {
+  snapshotDragging.value = false
+  const file = event.dataTransfer?.files?.[0]
+  if (file) importSnapshotFile(file)
 }
 
 async function openLinkUsagesModal(linkObj) {
@@ -1775,12 +2895,7 @@ async function submitScanOrSync() {
     }
     scanForm.sql_password = ''
     modalMode.value = null
-    selectedTableId.value = null
-    tableDetail.value = null
-    linksList.value = []
-    programsList.value = []
-    await loadSummary()
-    await loadTables()
+    await resetAfterSchemaUpdate()
   } catch (err) {
     ui.notify(err.message || 'Scan failed', 'error')
   } finally {
@@ -1796,6 +2911,10 @@ async function handleImportJson(event) {
   const file = event.target.files?.[0]
   event.target.value = ''
   if (!file) return
+  await importSnapshotFile(file)
+}
+
+async function importSnapshotFile(file) {
   const fd = new FormData()
   fd.append('file', file)
   try {
@@ -1806,19 +2925,14 @@ async function handleImportJson(event) {
       timeoutMs: 120000
     })
     ui.notify('Schema snapshot imported.', 'success')
-    selectedTableId.value = null
-    tableDetail.value = null
-    linksList.value = []
-    programsList.value = []
-    await loadSummary()
-    await loadTables()
+    await resetAfterSchemaUpdate()
   } catch (err) {
     ui.notify(err.message || 'Snapshot import failed', 'error')
   }
 }
 
 onMounted(async () => {
-  await loadSummary()
+  await Promise.all([loadSummary(), loadFolders()])
   if (scan.value) {
     await loadTables()
   }

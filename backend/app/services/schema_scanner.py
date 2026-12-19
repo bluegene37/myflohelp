@@ -359,6 +359,37 @@ def ingest_scanner_payload(
             usage_rows,
         )
 
+    # Gene - Dec 19, 2026: Bulk insert program-to-program call links
+    prog_call_rows = [
+        (
+            scan_id,
+            int(pc.get("from_program_id") or 0),
+            str(pc.get("from_program_name") or ""),
+            str(pc.get("from_program_file") or ""),
+            str(pc.get("from_program_folder") or ""),
+            int(pc.get("to_program_id") or 0),
+            str(pc.get("to_program_name") or ""),
+            str(pc.get("to_program_file") or ""),
+            str(pc.get("to_program_folder") or ""),
+            str(pc.get("task_path") or ""),
+            str(pc.get("call_kind") or "call_prog"),
+            int(pc.get("arg_count") or 0),
+            1 if pc.get("is_unused") else 0,
+        )
+        for pc in (payload.get("program_calls") or [])
+    ]
+    if prog_call_rows:
+        conn.executemany(
+            """
+            INSERT INTO schema_program_calls (
+                scan_id, from_program_id, from_program_name, from_program_file,
+                from_program_folder, to_program_id, to_program_name, to_program_file,
+                to_program_folder, task_path, call_kind, arg_count, is_unused
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            prog_call_rows,
+        )
+
     sql_summary = None
     if sql_meta is not None:
         sql_summary = merge_sql_metadata_into_scan(conn, scan_id, sql_meta)
@@ -562,6 +593,28 @@ def export_scan_snapshot(conn: sqlite3.Connection, scan_id: int) -> dict[str, An
             }
         )
 
+    # Gene - Dec 19, 2026: Include program_calls in portable JSON snapshot exports
+    program_calls_out = [
+        {
+            "from_program_id": pc["from_program_id"],
+            "from_program_name": pc["from_program_name"],
+            "from_program_file": pc["from_program_file"],
+            "from_program_folder": pc["from_program_folder"],
+            "to_program_id": pc["to_program_id"],
+            "to_program_name": pc["to_program_name"],
+            "to_program_file": pc["to_program_file"],
+            "to_program_folder": pc["to_program_folder"],
+            "task_path": pc["task_path"],
+            "call_kind": pc["call_kind"],
+            "arg_count": pc["arg_count"],
+            "is_unused": bool(pc["is_unused"]),
+        }
+        for pc in conn.execute(
+            "SELECT * FROM schema_program_calls WHERE scan_id = ? ORDER BY id ASC",
+            (scan_id,),
+        ).fetchall()
+    ]
+
     return {
         "scanner_version": scan["scanner_version"],
         "source_dir": scan["source_dir"],
@@ -582,10 +635,12 @@ def export_scan_snapshot(conn: sqlite3.Connection, scan_id: int) -> dict[str, An
             "links_total": scan["links_count"],
             "link_usages_total": scan["link_usages_count"],
             "table_usages_total": scan["table_usages_count"],
+            "program_calls_total": scan["program_calls_count"],
         },
         "warnings": json.loads(scan["warnings_json"] or "[]"),
         "tables": tables_out,
         "programs": programs_out,
         "links": links_out,
         "table_usages": table_usages_out,
+        "program_calls": program_calls_out,
     }
