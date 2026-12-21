@@ -403,6 +403,12 @@ def test_schema_map_import_sql_merge_and_query_endpoints(isolated_env):
     assert usages["items"][0]["program_file"] == "Prg_3380.xml"
 
     # Programs filtering by table name, folder, calls, write_only, and sort
+    # Gene - Dec 21, 2026: verify default sort is ascending program_id and sort=tables still ranks by table_count
+    default_progs = client.get("/api/v1/schema-map/programs").json()
+    assert [p["program_id"] for p in default_progs["items"]] == [100, 3380]
+    tables_sorted_progs = client.get("/api/v1/schema-map/programs?sort=tables").json()
+    assert [p["program_id"] for p in tables_sorted_progs["items"]] == [3380, 100]
+
     progs = client.get("/api/v1/schema-map/programs?q=Invoice").json()
     assert progs["total"] == 1
     assert progs["items"][0]["incoming_call_count"] == 1

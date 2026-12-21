@@ -1182,7 +1182,8 @@ def list_schema_programs(
     # Gene - Dec, 19, 2026: filter programs by whether they have converted SQL tasks
     has_sql: str = Query(default="all"),
     write_only: str = Query(default="all"),
-    sort: str = Query(default="tables"),
+    # Gene - Dec 21, 2026: default program list sort to ascending program ID
+    sort: str = Query(default="id"),
     page: int = Query(default=1, ge=1),
     page_size: int = Query(default=40, ge=10, le=200),
     user=Depends(require_menu("schema_map")),
@@ -1242,13 +1243,14 @@ def list_schema_programs(
         )
 
     order_sql = {
-        # Gene - Dec 21, 2026: allow sorting programs by SQL task count
+        # Gene - Dec 21, 2026: allow sorting programs by SQL task count and default fallback to program ID
         "sql": "p.sql_task_count DESC, p.table_count DESC, p.name ASC",
+        "tables": "p.table_count DESC, p.link_count DESC, p.name ASC",
         "calls": "(p.outgoing_call_count + p.incoming_call_count) DESC, p.table_count DESC, p.name ASC",
         "links": "p.link_count DESC, p.table_count DESC, p.name ASC",
         "name": "p.name ASC, p.program_id ASC",
         "id": "p.program_id ASC",
-    }.get(sort, "p.table_count DESC, p.link_count DESC, p.name ASC")
+    }.get(sort, "p.program_id ASC")
 
     where_clause = " AND ".join(where)
     total = conn.execute(f"SELECT COUNT(*) FROM schema_programs p WHERE {where_clause}", params).fetchone()[0]
