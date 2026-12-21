@@ -1408,6 +1408,13 @@ watch(sqlSearch, () => {
   }
 })
 
+// Gene - Dec 21, 2026: reset task selection to All Tasks if SQL Only hides the currently selected logic task
+watch(hideLogicOnly, (hidden) => {
+  if (hidden && selectedTask.value && !selectedTask.value.has_data_source && selectedTask.value.task_kind === 'logic_only') {
+    selectedTaskKey.value = 'all'
+  }
+})
+
 watch(
   () => [props.sqlData?.program?.program_id, props.initialCallerId],
   () => {

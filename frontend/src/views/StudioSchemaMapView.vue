@@ -3269,6 +3269,8 @@ function openSqlWorkbench(programId, callerProgramId = null) {
   drawerOpen.value = false
   programDrawerOpen.value = false
   mainTab.value = 'sql'
+  // Gene - Dec 21, 2026: always expand inline child tasks when jumping straight to SQL Converter
+  sqlActiveProgramExpanded.value = true
   if (!programsList.value.length) loadPrograms()
   selectProgram(programId, { tab: 'sql', callerProgramId })
 }
