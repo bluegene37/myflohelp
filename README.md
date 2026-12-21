@@ -10,6 +10,7 @@ Standalone, **100% portable** User Manual, Help Screen, and Knowledge Base appli
 - **Ultra-Fast `Ctrl+K` Search & Optional AI:** Two-tier search combining client-side `MiniSearch` (0ms fuzzy autocomplete) and SQLite FTS5 BM25 highlighted snippets, plus optional Google Gemini AI (`AI Standardize` & grounded `Ask myFLO AI`).
 - **Branded Exports:** Download any guide as branded **Word (`.docx`)** (using the official myFLO letterhead template) or **PDF**.
 - **Future `Chips` Integration Hooks:** Built-in `/help?screen=...`, `/help?legacyDocId=...`, chromeless `/embed?screen=...` (with `postMessage` resize), and `GET /api/v1/context`.
+- **Database Map & uniPaaS SQL Converter:** Scans uniPaaS XML (and optional SQL Server metadata) to map table connections (`locate`, `range`, `link_write_init`, SQL FKs), Where Used program usages, program call graphs, and converted T-SQL with inline child tasks.
 
 ---
 
