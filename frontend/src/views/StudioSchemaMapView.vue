@@ -1167,9 +1167,21 @@
                     <tbody class="divide-y divide-[#EEF4F1] dark:divide-[#1E332B]">
                       <tr v-for="(u, i) in tableDetail.usages" :key="i">
                         <td class="py-2 pr-3">
-                          <button type="button" @click="openProgram(u.program_id)" class="font-semibold text-[#0A8F5C] hover:underline text-left">
-                            {{ u.program_name }}
-                          </button>
+                          <!-- Gene - Dec, 19, 2026: add quick View SQL button on table usages -->
+                          <div class="flex flex-wrap items-center gap-1.5">
+                            <button type="button" @click="openProgram(u.program_id)" class="font-semibold text-[#0A8F5C] hover:underline text-left">
+                              {{ u.program_name }}
+                            </button>
+                            <button
+                              type="button"
+                              @click="openProgram(u.program_id, { tab: 'sql' })"
+                              class="inline-flex items-center gap-0.5 rounded border border-[#C8E9D7] bg-[#ECF7F1] px-1.5 py-0.5 text-[10px] font-semibold text-[#077349] transition hover:bg-[#D4EFE0] dark:border-[#1E332B] dark:bg-[#173026] dark:text-[#72CA9B]"
+                              title="View SQL conversion"
+                            >
+                              <Code2 class="h-2.5 w-2.5" />
+                              SQL
+                            </button>
+                          </div>
                           <div class="font-mono text-[10px] text-[#4B6359] dark:text-[#98B3A7]">
                             {{ u.program_file }}<span v-if="u.program_folder"> &bull; {{ u.program_folder }}</span>
                           </div>
@@ -1322,6 +1334,17 @@
             >
               Writes to DB
             </button>
+            <!-- Gene - Dec, 19, 2026: filter programs with generated SQL -->
+            <button
+              type="button"
+              @click="programFilters.has_sql = programFilters.has_sql === 'yes' ? 'all' : 'yes'; resetProgramPageAndLoad()"
+              class="rounded-full px-3 py-1 text-[11px] font-semibold border transition"
+              :class="programFilters.has_sql === 'yes'
+                ? 'border-sky-500 bg-sky-50 text-sky-700 dark:bg-sky-950/40 dark:text-sky-300'
+                : 'border-[#DCEAE2] text-[#4B6359] dark:border-[#1E332B] dark:text-[#98B3A7]'"
+            >
+              Has SQL
+            </button>
             <span class="ml-auto text-[11px] text-[#4B6359] dark:text-[#98B3A7]">
               {{ programsTotal.toLocaleString() }} program{{ programsTotal === 1 ? '' : 's' }}
             </span>
@@ -1371,9 +1394,21 @@
                   <span class="font-mono">{{ p.filename }}</span><span v-if="p.folder_name"> &bull; {{ p.folder_name }}</span>
                 </p>
               </div>
-              <span v-if="p.task_type" class="shrink-0 rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-bold text-slate-700 dark:bg-slate-800 dark:text-slate-300">
-                {{ taskTypeLabel(p.task_type) }}
-              </span>
+              <div class="flex shrink-0 items-center gap-1">
+                <!-- Gene - Dec, 19, 2026: open card directly on SQL tab -->
+                <button
+                  type="button"
+                  @click.stop="selectProgram(p.program_id, { openDrawer: true, tab: 'sql' })"
+                  class="inline-flex items-center gap-1 rounded border border-sky-200 bg-sky-50 px-1.5 py-0.5 text-[10px] font-semibold text-sky-700 transition hover:bg-sky-100 dark:border-sky-900/60 dark:bg-sky-950/40 dark:text-sky-300"
+                  title="View SQL conversion"
+                >
+                  <Code2 class="h-3 w-3" />
+                  <span>{{ p.sql_task_count > 0 ? `SQL (${p.sql_task_count})` : 'View SQL' }}</span>
+                </button>
+                <span v-if="p.task_type" class="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-bold text-slate-700 dark:bg-slate-800 dark:text-slate-300">
+                  {{ taskTypeLabel(p.task_type) }}
+                </span>
+              </div>
             </div>
 
             <div class="grid grid-cols-4 gap-1.5 text-center text-[10px]">
@@ -1486,6 +1521,15 @@
             <span class="rounded-full bg-blue-50 px-2.5 py-0.5 font-semibold text-blue-700 dark:bg-blue-950/40 dark:text-blue-300">
               {{ programDetail.incoming_calls.length }} called by
             </span>
+            <!-- Gene - Dec, 19, 2026: jump straight to SQL tab from full map toolbar -->
+            <button
+              type="button"
+              @click="programViewMode = 'split'; selectProgramDetailTab('sql')"
+              class="inline-flex items-center gap-1 rounded-lg border border-sky-200 bg-sky-50 px-2.5 py-1 text-[11px] font-semibold text-sky-700 transition hover:bg-sky-100 dark:border-sky-900/60 dark:bg-sky-950/40 dark:text-sky-300"
+            >
+              <Code2 class="h-3.5 w-3.5" />
+              View SQL{{ programDetail.sql_summary ? ` (${programDetail.sql_summary.sql_tasks})` : '' }}
+            </button>
             <button
               type="button"
               @click="programViewMode = 'split'; programDetailTab = 'tables'"
@@ -1592,6 +1636,17 @@
               >
                 Writes DB
               </button>
+              <!-- Gene - Dec, 19, 2026: filter split list to programs with SQL tasks -->
+              <button
+                type="button"
+                @click="programFilters.has_sql = programFilters.has_sql === 'yes' ? 'all' : 'yes'; resetProgramPageAndLoad()"
+                class="rounded-full px-2.5 py-0.5 text-[11px] font-semibold border transition"
+                :class="programFilters.has_sql === 'yes'
+                  ? 'border-sky-500 bg-sky-50 text-sky-700 dark:bg-sky-950/40 dark:text-sky-300'
+                  : 'border-[#DCEAE2] text-[#4B6359] dark:border-[#1E332B] dark:text-[#98B3A7]'"
+              >
+                Has SQL
+              </button>
             </div>
             <div class="grid grid-cols-2 gap-2">
               <select v-model="programFilters.folder" @change="resetProgramPageAndLoad" class="rounded-lg border border-[#DCEAE2] bg-[#F6FAF8] px-2 py-1.5 text-[11px] dark:border-[#1E332B] dark:bg-[#0B1411]">
@@ -1638,6 +1693,8 @@
                 <div class="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[10px] text-[#4B6359] dark:text-[#98B3A7]">
                   <span class="font-mono">{{ p.filename }}</span>
                   <span>&bull; {{ p.table_count }} tbl</span>
+                  <!-- Gene - Dec, 19, 2026: show SQL task count in split list rows -->
+                  <span v-if="p.sql_task_count > 0" class="font-semibold text-sky-700 dark:text-sky-300">&bull; {{ p.sql_task_count }} SQL</span>
                   <span>&bull; {{ p.outgoing_call_count }} calls</span>
                   <span>&bull; {{ p.incoming_call_count }} in</span>
                   <span v-if="p.folder_name">&bull; {{ p.folder_name }}</span>
@@ -1695,6 +1752,8 @@
                 </div>
 
                 <!-- Sub-tabs -->
+                <!-- Gene - Dec, 19, 2026: add SQL conversion sub-tab -->
+                <!--
                 <div class="flex flex-wrap gap-1.5 pt-1 text-xs">
                   <button
                     v-for="pst in [
@@ -1706,6 +1765,27 @@
                     :key="pst.id"
                     type="button"
                     @click="programDetailTab = pst.id"
+                    class="rounded-lg px-3 py-1.5 font-semibold transition"
+                    :class="programDetailTab === pst.id
+                      ? 'bg-[#ECF7F1] text-[#077349] dark:bg-[#173026] dark:text-[#72CA9B]'
+                      : 'text-[#4B6359] hover:bg-[#F6FAF8] dark:text-[#98B3A7] dark:hover:bg-[#172821]'"
+                  >
+                    {{ pst.label }}
+                  </button>
+                </div>
+                -->
+                <div class="flex flex-wrap gap-1.5 pt-1 text-xs">
+                  <button
+                    v-for="pst in [
+                      { id: 'map', label: 'Map' },
+                      { id: 'sql', label: programDetail.sql_summary ? `SQL (${programDetail.sql_summary.sql_tasks})` : 'SQL' },
+                      { id: 'tables', label: `Tables Touched (${programDetail.table_summary.length})` },
+                      { id: 'calls', label: `Program Calls (${programDetail.outgoing_calls.length + programDetail.incoming_calls.length})` },
+                      { id: 'links', label: `Column Links (${programDetail.links.length})` }
+                    ]"
+                    :key="pst.id"
+                    type="button"
+                    @click="selectProgramDetailTab(pst.id)"
                     class="rounded-lg px-3 py-1.5 font-semibold transition"
                     :class="programDetailTab === pst.id
                       ? 'bg-[#ECF7F1] text-[#077349] dark:bg-[#173026] dark:text-[#72CA9B]'
@@ -1726,6 +1806,17 @@
                     @update:scope="programGraphScope = $event; loadProgramGraph(selectedProgramId)"
                     @select-table="jumpToTable"
                     @select-program="selectProgram"
+                  />
+                </div>
+
+                <!-- SUB-TAB: SQL -->
+                <!-- Gene - Dec, 19, 2026: render per-program T-SQL viewer -->
+                <div v-else-if="programDetailTab === 'sql'">
+                  <ProgramSqlPanel
+                    :sql-data="programSqlData"
+                    :loading="loadingProgramSql"
+                    :initial-caller-id="pendingCallerId"
+                    @open-program="handleSqlOpenProgram"
                   />
                 </div>
 
@@ -1799,8 +1890,27 @@
                         <tbody class="divide-y divide-[#EEF4F1] dark:divide-[#1E332B]">
                           <tr v-for="(c, idx) in programDetail.outgoing_calls" :key="`oc-${idx}`">
                             <td class="py-2 pr-2">
-                              <button type="button" @click="selectProgram(c.program_id)" class="font-semibold text-purple-700 dark:text-purple-300 hover:underline text-left">{{ c.program_name }}</button>
+                              <div class="flex flex-wrap items-center gap-1.5">
+                                <button type="button" @click="selectProgram(c.program_id)" class="font-semibold text-purple-700 dark:text-purple-300 hover:underline text-left">{{ c.program_name }}</button>
+                                <!-- Gene - Dec, 19, 2026: open callee SQL with current program preselected as caller -->
+                                <button
+                                  type="button"
+                                  @click="selectProgram(c.program_id, { tab: 'sql', callerProgramId: selectedProgramId })"
+                                  class="rounded border border-sky-200 bg-sky-50 px-1.5 py-0.5 text-[10px] font-semibold text-sky-700 hover:bg-sky-100 dark:border-sky-900/60 dark:bg-sky-950/40 dark:text-sky-300"
+                                >
+                                  SQL
+                                </button>
+                              </div>
                               <div class="font-mono text-[10px] text-[#4B6359] dark:text-[#98B3A7]">{{ c.program_file }}<span v-if="c.program_folder"> &bull; {{ c.program_folder }}</span></div>
+                              <div v-if="c.arg_bindings?.length" class="mt-1 flex flex-wrap gap-1">
+                                <span
+                                  v-for="(b, bi) in c.arg_bindings"
+                                  :key="bi"
+                                  class="rounded border border-[#D4E6DC] bg-[#F8FBFA] px-1.5 py-0.5 font-mono text-[9px] text-[#182922] dark:border-[#233A31] dark:bg-[#111D18] dark:text-[#DCEAE4]"
+                                >
+                                  @{{ b.param_name || `arg${b.arg_index}` }} &lt;- {{ b.caller_expr || '(empty)' }}
+                                </span>
+                              </div>
                             </td>
                             <td class="py-2 pr-2 text-[11px] text-[#4B6359] dark:text-[#98B3A7]">{{ c.task_path }}</td>
                             <td class="py-2 pr-2">
@@ -1831,8 +1941,27 @@
                         <tbody class="divide-y divide-[#EEF4F1] dark:divide-[#1E332B]">
                           <tr v-for="(c, idx) in programDetail.incoming_calls" :key="`ic-${idx}`">
                             <td class="py-2 pr-2">
-                              <button type="button" @click="selectProgram(c.program_id)" class="font-semibold text-blue-700 dark:text-blue-300 hover:underline text-left">{{ c.program_name }}</button>
+                              <div class="flex flex-wrap items-center gap-1.5">
+                                <button type="button" @click="selectProgram(c.program_id)" class="font-semibold text-blue-700 dark:text-blue-300 hover:underline text-left">{{ c.program_name }}</button>
+                                <!-- Gene - Dec, 19, 2026: quick button to inspect caller SQL -->
+                                <button
+                                  type="button"
+                                  @click="selectProgram(c.program_id, { tab: 'sql' })"
+                                  class="rounded border border-sky-200 bg-sky-50 px-1.5 py-0.5 text-[10px] font-semibold text-sky-700 hover:bg-sky-100 dark:border-sky-900/60 dark:bg-sky-950/40 dark:text-sky-300"
+                                >
+                                  SQL
+                                </button>
+                              </div>
                               <div class="font-mono text-[10px] text-[#4B6359] dark:text-[#98B3A7]">{{ c.program_file }}<span v-if="c.program_folder"> &bull; {{ c.program_folder }}</span></div>
+                              <div v-if="c.arg_bindings?.length" class="mt-1 flex flex-wrap gap-1">
+                                <span
+                                  v-for="(b, bi) in c.arg_bindings"
+                                  :key="bi"
+                                  class="rounded border border-[#D4E6DC] bg-[#F8FBFA] px-1.5 py-0.5 font-mono text-[9px] text-[#182922] dark:border-[#233A31] dark:bg-[#111D18] dark:text-[#DCEAE4]"
+                                >
+                                  @{{ b.param_name || `arg${b.arg_index}` }} &lt;- {{ b.caller_expr || '(empty)' }}
+                                </span>
+                              </div>
                             </td>
                             <td class="py-2 pr-2 text-[11px] text-[#4B6359] dark:text-[#98B3A7]">{{ c.task_path }}</td>
                             <td class="py-2 pr-2">
@@ -2160,6 +2289,8 @@
 import { computed, onMounted, reactive, ref } from 'vue'
 import {
   ArrowLeft,
+  // Gene - Dec, 19, 2026: icon for View SQL buttons
+  Code2,
   Database,
   Download,
   FileCode2,
@@ -2179,6 +2310,8 @@ import {
   X
 } from 'lucide-vue-next'
 import ProgramGraphCanvas from '@/components/studio/ProgramGraphCanvas.vue'
+// Gene - Dec, 19, 2026: SQL viewer panel inside Database Map program details
+import ProgramSqlPanel from '@/components/studio/ProgramSqlPanel.vue'
 import SchemaGraphCanvas from '@/components/studio/SchemaGraphCanvas.vue'
 import { apiRequest } from '@/services/api'
 import { useAuthStore } from '@/stores/auth'
@@ -2272,6 +2405,8 @@ const programFilters = reactive({
   task_type: 'all',
   has_tables: 'all',
   has_calls: 'all',
+  // Gene - Dec, 19, 2026: filter by converted SQL presence
+  has_sql: 'all',
   write_only: 'all',
   sort: 'tables'
 })
@@ -2285,6 +2420,10 @@ const loadingProgramDetail = ref(false)
 const programGraph = ref(null)
 const loadingProgramGraph = ref(false)
 const programGraphScope = ref('all')
+// Gene - Dec, 19, 2026: state for program SQL viewer and caller binding preview
+const programSqlData = ref(null)
+const loadingProgramSql = ref(false)
+const pendingCallerId = ref(null)
 
 // Modals
 const usagesModalLink = ref(null)
@@ -2594,6 +2733,8 @@ async function loadPrograms() {
       task_type: programFilters.task_type,
       has_tables: programFilters.has_tables,
       has_calls: programFilters.has_calls,
+      // Gene - Dec, 19, 2026: forward has_sql filter
+      has_sql: programFilters.has_sql,
       write_only: programFilters.write_only,
       sort: programFilters.sort,
       page: String(programPage.value),
@@ -2612,17 +2753,81 @@ async function loadPrograms() {
   }
 }
 
+// async function selectProgram(programId, opts = {}) {
+//   if (!programId) return
+//   selectedProgramId.value = programId
+//   if (opts.openDrawer && programViewMode.value === 'grid') {
+//     programDrawerOpen.value = true
+//   }
+//   await Promise.all([loadProgramDetail(programId), loadProgramGraph(programId)])
+//   const resolvedName = programDetail.value?.program?.name
+//   if (!opts.fromTrail && resolvedName) {
+//     pushNavHistory('program', programId, resolvedName)
+//   }
+// }
+// Gene - Dec, 19, 2026: support opening straight to SQL tab and preloading caller bindings
 async function selectProgram(programId, opts = {}) {
   if (!programId) return
+  const switchingProgram = selectedProgramId.value !== programId
   selectedProgramId.value = programId
+  if (switchingProgram) {
+    programSqlData.value = null
+  }
+  if (opts.tab) {
+    programDetailTab.value = opts.tab
+  }
+  if (opts.callerProgramId !== undefined) {
+    pendingCallerId.value = opts.callerProgramId
+  } else if (switchingProgram) {
+    pendingCallerId.value = null
+  }
   if (opts.openDrawer && programViewMode.value === 'grid') {
     programDrawerOpen.value = true
   }
-  await Promise.all([loadProgramDetail(programId), loadProgramGraph(programId)])
+  const tasks = [loadProgramDetail(programId), loadProgramGraph(programId)]
+  if (programDetailTab.value === 'sql') {
+    tasks.push(ensureProgramSqlLoaded(programId))
+  }
+  await Promise.all(tasks)
   const resolvedName = programDetail.value?.program?.name
   if (!opts.fromTrail && resolvedName) {
     pushNavHistory('program', programId, resolvedName)
   }
+}
+
+async function selectProgramDetailTab(tab) {
+  programDetailTab.value = tab
+  if (tab === 'sql' && selectedProgramId.value) {
+    await ensureProgramSqlLoaded(selectedProgramId.value)
+  }
+}
+
+async function ensureProgramSqlLoaded(programId) {
+  if (!programId) return
+  if (programSqlData.value?.program?.program_id === programId) return
+  await loadProgramSql(programId)
+}
+
+async function loadProgramSql(programId) {
+  if (!programId) return
+  loadingProgramSql.value = true
+  try {
+    programSqlData.value = await apiRequest(`/api/v1/schema-map/programs/${programId}/sql`)
+  } catch (err) {
+    programSqlData.value = null
+    ui.notify(err.message || 'Failed to load program SQL', 'error')
+  } finally {
+    loadingProgramSql.value = false
+  }
+}
+
+function handleSqlOpenProgram(payload) {
+  if (!payload?.programId) return
+  selectProgram(payload.programId, {
+    openDrawer: programViewMode.value === 'grid',
+    tab: payload.tab || 'sql',
+    callerProgramId: payload.callerProgramId ?? null
+  })
 }
 
 async function loadProgramDetail(programId) {
@@ -2668,11 +2873,18 @@ function jumpToTable(tableId) {
   selectTable(tableId, { openDrawer: tableViewMode.value === 'grid' })
 }
 
-function openProgram(programId) {
+// function openProgram(programId) {
+//   drawerOpen.value = false
+//   mainTab.value = 'programs'
+//   if (!programsList.value.length) loadPrograms()
+//   selectProgram(programId, { openDrawer: programViewMode.value === 'grid' })
+// }
+// Gene - Dec, 19, 2026: allow passing target tab or caller id when jumping to a program
+function openProgram(programId, opts = {}) {
   drawerOpen.value = false
   mainTab.value = 'programs'
   if (!programsList.value.length) loadPrograms()
-  selectProgram(programId, { openDrawer: programViewMode.value === 'grid' })
+  selectProgram(programId, { openDrawer: programViewMode.value === 'grid', ...opts })
 }
 
 // Gene - Dec 19, 2026: Saved scan folder CRUD, browser navigation, and 1-click scan actions
@@ -2796,6 +3008,9 @@ async function resetAfterSchemaUpdate() {
   selectedProgramId.value = null
   programDetail.value = null
   programGraph.value = null
+  // Gene - Dec, 19, 2026: clear cached SQL viewer data after scan or import
+  programSqlData.value = null
+  pendingCallerId.value = null
   linksList.value = []
   programsList.value = []
   navHistory.value = []

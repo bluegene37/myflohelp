@@ -360,6 +360,36 @@ def ingest_scanner_payload(
         )
 
     # Gene - Dec 19, 2026: Bulk insert program-to-program call links
+    # prog_call_rows = [
+    #     (
+    #         scan_id,
+    #         int(pc.get("from_program_id") or 0),
+    #         str(pc.get("from_program_name") or ""),
+    #         str(pc.get("from_program_file") or ""),
+    #         str(pc.get("from_program_folder") or ""),
+    #         int(pc.get("to_program_id") or 0),
+    #         str(pc.get("to_program_name") or ""),
+    #         str(pc.get("to_program_file") or ""),
+    #         str(pc.get("to_program_folder") or ""),
+    #         str(pc.get("task_path") or ""),
+    #         str(pc.get("call_kind") or "call_prog"),
+    #         int(pc.get("arg_count") or 0),
+    #         1 if pc.get("is_unused") else 0,
+    #     )
+    #     for pc in (payload.get("program_calls") or [])
+    # ]
+    # if prog_call_rows:
+    #     conn.executemany(
+    #         """
+    #         INSERT INTO schema_program_calls (
+    #             scan_id, from_program_id, from_program_name, from_program_file,
+    #             from_program_folder, to_program_id, to_program_name, to_program_file,
+    #             to_program_folder, task_path, call_kind, arg_count, is_unused
+    #         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    #         """,
+    #         prog_call_rows,
+    #     )
+    # Gene - Dec, 19, 2026: include caller arg bindings with program calls
     prog_call_rows = [
         (
             scan_id,
@@ -374,6 +404,7 @@ def ingest_scanner_payload(
             str(pc.get("task_path") or ""),
             str(pc.get("call_kind") or "call_prog"),
             int(pc.get("arg_count") or 0),
+            json.dumps(pc.get("arg_bindings") or []),
             1 if pc.get("is_unused") else 0,
         )
         for pc in (payload.get("program_calls") or [])
@@ -384,10 +415,47 @@ def ingest_scanner_payload(
             INSERT INTO schema_program_calls (
                 scan_id, from_program_id, from_program_name, from_program_file,
                 from_program_folder, to_program_id, to_program_name, to_program_file,
-                to_program_folder, task_path, call_kind, arg_count, is_unused
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                to_program_folder, task_path, call_kind, arg_count, arg_bindings_json, is_unused
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             prog_call_rows,
+        )
+
+    # Gene - Dec, 19, 2026: store per-program and subtask SQL rows from scanner output
+    prog_task_rows = [
+        (
+            scan_id,
+            int(pt.get("program_id") or 0),
+            int(pt.get("task_isn") or 0),
+            int(pt.get("level") or 0),
+            int(pt.get("sort_order") or idx),
+            str(pt.get("hierarchy_path") or ""),
+            str(pt.get("task_path") or ""),
+            str(pt.get("description") or ""),
+            str(pt.get("main_table") or ""),
+            str(pt.get("data_source") or ""),
+            str(pt.get("initial_mode") or ""),
+            str(pt.get("task_kind") or "logic_only"),
+            1 if pt.get("has_data_source") else 0,
+            1 if pt.get("is_direct_sql") else 0,
+            1 if pt.get("is_unused") else 0,
+            str(pt.get("sql_text") or ""),
+            json.dumps(pt.get("params") or []),
+            json.dumps(pt.get("direct_sql_args") or []),
+        )
+        for idx, pt in enumerate(payload.get("program_tasks") or [])
+    ]
+    if prog_task_rows:
+        conn.executemany(
+            """
+            INSERT INTO schema_program_tasks (
+                scan_id, program_id, task_isn, level, sort_order,
+                hierarchy_path, task_path, description, main_table, data_source,
+                initial_mode, task_kind, has_data_source, is_direct_sql, is_unused,
+                sql_text, params_json, direct_sql_args_json
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            prog_task_rows,
         )
 
     sql_summary = None
@@ -594,6 +662,27 @@ def export_scan_snapshot(conn: sqlite3.Connection, scan_id: int) -> dict[str, An
         )
 
     # Gene - Dec 19, 2026: Include program_calls in portable JSON snapshot exports
+    # program_calls_out = [
+    #     {
+    #         "from_program_id": pc["from_program_id"],
+    #         "from_program_name": pc["from_program_name"],
+    #         "from_program_file": pc["from_program_file"],
+    #         "from_program_folder": pc["from_program_folder"],
+    #         "to_program_id": pc["to_program_id"],
+    #         "to_program_name": pc["to_program_name"],
+    #         "to_program_file": pc["to_program_file"],
+    #         "to_program_folder": pc["to_program_folder"],
+    #         "task_path": pc["task_path"],
+    #         "call_kind": pc["call_kind"],
+    #         "arg_count": pc["arg_count"],
+    #         "is_unused": bool(pc["is_unused"]),
+    #     }
+    #     for pc in conn.execute(
+    #         "SELECT * FROM schema_program_calls WHERE scan_id = ? ORDER BY id ASC",
+    #         (scan_id,),
+    #     ).fetchall()
+    # ]
+    # Gene - Dec, 19, 2026: include arg_bindings and program_tasks in snapshot export
     program_calls_out = [
         {
             "from_program_id": pc["from_program_id"],
@@ -607,10 +696,37 @@ def export_scan_snapshot(conn: sqlite3.Connection, scan_id: int) -> dict[str, An
             "task_path": pc["task_path"],
             "call_kind": pc["call_kind"],
             "arg_count": pc["arg_count"],
+            "arg_bindings": json.loads(pc["arg_bindings_json"] or "[]"),
             "is_unused": bool(pc["is_unused"]),
         }
         for pc in conn.execute(
             "SELECT * FROM schema_program_calls WHERE scan_id = ? ORDER BY id ASC",
+            (scan_id,),
+        ).fetchall()
+    ]
+
+    program_tasks_out = [
+        {
+            "program_id": pt["program_id"],
+            "task_isn": pt["task_isn"],
+            "level": pt["level"],
+            "sort_order": pt["sort_order"],
+            "hierarchy_path": pt["hierarchy_path"],
+            "task_path": pt["task_path"],
+            "description": pt["description"],
+            "main_table": pt["main_table"],
+            "data_source": pt["data_source"],
+            "initial_mode": pt["initial_mode"],
+            "task_kind": pt["task_kind"],
+            "has_data_source": bool(pt["has_data_source"]),
+            "is_direct_sql": bool(pt["is_direct_sql"]),
+            "is_unused": bool(pt["is_unused"]),
+            "sql_text": pt["sql_text"],
+            "params": json.loads(pt["params_json"] or "[]"),
+            "direct_sql_args": json.loads(pt["direct_sql_args_json"] or "[]"),
+        }
+        for pt in conn.execute(
+            "SELECT * FROM schema_program_tasks WHERE scan_id = ? ORDER BY program_id ASC, sort_order ASC",
             (scan_id,),
         ).fetchall()
     ]
@@ -636,6 +752,7 @@ def export_scan_snapshot(conn: sqlite3.Connection, scan_id: int) -> dict[str, An
             "link_usages_total": scan["link_usages_count"],
             "table_usages_total": scan["table_usages_count"],
             "program_calls_total": scan["program_calls_count"],
+            "sql_tasks_total": scan["sql_tasks_count"],
         },
         "warnings": json.loads(scan["warnings_json"] or "[]"),
         "tables": tables_out,
@@ -643,4 +760,5 @@ def export_scan_snapshot(conn: sqlite3.Connection, scan_id: int) -> dict[str, An
         "links": links_out,
         "table_usages": table_usages_out,
         "program_calls": program_calls_out,
+        "program_tasks": program_tasks_out,
     }

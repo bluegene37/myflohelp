@@ -169,10 +169,56 @@ jobs:
           include-hidden-files: true
           if-no-files-found: error
 
-  deploy-web20:
-    name: Deploy to web20 (Production)
+  # Gene - Dec, 19, 2026: build Windows unipaas-scanner.exe on GitHub Actions so web20 stays current
+  build-scanner-windows:
+    name: Build Windows Rust Scanner
     needs:
       - ci
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.ci.outputs.deploy_sha }}
+
+      - name: Cache Cargo registry and target
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+            ~/.cargo/git/db/
+            tools/unipaas-scanner/target/
+          key: ${{ runner.os }}-cargo-${{ hashFiles('tools/unipaas-scanner/Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-cargo-
+
+      - name: Test and build unipaas-scanner.exe
+        shell: pwsh
+        working-directory: tools/unipaas-scanner
+        run: |
+          cargo test --locked
+          cargo build --release --locked
+          if (-not (Test-Path "target\release\unipaas-scanner.exe")) {
+            throw "Missing built binary: target\release\unipaas-scanner.exe"
+          }
+
+      - name: Upload Windows scanner binary artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: myflohelp-scanner-win-${{ needs.ci.outputs.deploy_sha }}
+          path: tools/unipaas-scanner/target/release/unipaas-scanner.exe
+          retention-days: 14
+          if-no-files-found: error
+
+  deploy-web20:
+    name: Deploy to web20 (Production)
+    # needs:
+    #   - ci
+    # Gene - Dec, 19, 2026: wait for both CI bundle and Windows Rust scanner binary
+    needs:
+      - ci
+      - build-scanner-windows
     # Gene - Dec 16, 2026: Never deploy on pull_request; only after Auto Release Version succeeds on main or explicit workflow_dispatch
     if: >-
       (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_branch == 'main') ||
@@ -207,6 +253,13 @@ jobs:
           name: myflohelp-release-${{ needs.ci.outputs.deploy_sha }}
           path: ${{ runner.temp }}\myflohelp-release
 
+      # Gene - Dec, 19, 2026: include compiled Windows scanner exe in the staged release folder
+      - name: Download Windows Rust scanner binary
+        uses: actions/download-artifact@v4
+        with:
+          name: myflohelp-scanner-win-${{ needs.ci.outputs.deploy_sha }}
+          path: ${{ runner.temp }}\myflohelp-release\tools\unipaas-scanner\target\release
+
       - name: Deploy release bundle to web20
         env:
           WEB20_INSTALL_DIR: ${{ vars.WEB20_INSTALL_DIR }}
@@ -230,6 +283,11 @@ jobs:
           $deployScript = Join-Path $stageDir "deploy\deploy-web20.ps1"
           if (-not (Test-Path $deployScript)) {
             throw "Deploy script missing from downloaded artifact: $deployScript"
+          }
+          # Gene - Dec, 19, 2026: stop before syncing if the Windows scanner binary is missing
+          $scannerExe = Join-Path $stageDir "tools\unipaas-scanner\target\release\unipaas-scanner.exe"
+          if (-not (Test-Path $scannerExe)) {
+            throw "Windows scanner binary missing from downloaded artifact: $scannerExe"
           }
 
           $serviceName = "MyFloHelpCenter"

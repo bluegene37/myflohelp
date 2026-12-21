@@ -1,8 +1,11 @@
 // Gene - Dec 19, 2026: CLI entrypoint for the native Rust uniPaaS XML schema and link scanner
+// Gene - Dec, 19, 2026: wire Comps.xml loader and T-SQL generator modules
+mod comps;
 mod datasources;
 mod models;
 mod output;
 mod programs;
+mod sql_gen;
 mod unused;
 
 use clap::Parser;
@@ -42,17 +45,28 @@ fn main() {
     }
 
     let models = models::load_models(&args.source);
-    let ds = match datasources::load_datasources(&args.source, &models) {
+    let mut ds = match datasources::load_datasources(&args.source, &models) {
         Ok(c) => c,
         Err(e) => {
             eprintln!("Error: {e}");
             std::process::exit(1);
         }
     };
+    // Gene - Dec, 19, 2026: load Comps.xml external schemas and Main Program globals for SQL conversion
+    comps::load_components(&args.source, &mut ds);
+    let main_globals = sql_gen::load_main_program_globals(&args.source, &models);
 
     let (catalog, programs_listed, mut warnings) =
         programs::load_program_catalog(&args.source, args.include_orphans);
-    let agg = programs::scan_programs_parallel(&args.source, catalog, args.include_unused, &ds);
+    // let agg = programs::scan_programs_parallel(&args.source, catalog, args.include_unused, &ds);
+    let agg = programs::scan_programs_parallel(
+        &args.source,
+        catalog,
+        args.include_unused,
+        &ds,
+        &models,
+        &main_globals,
+    );
     warnings.extend(agg.warnings);
 
     let columns_total: usize = ds.tables.iter().map(|t| t.columns.len()).sum();
@@ -83,12 +97,15 @@ fn main() {
             table_usages_total: agg.table_usages.len(),
             // Gene - Dec 19, 2026: Include extracted program-to-program call total
             program_calls_total: agg.program_calls.len(),
+            // Gene - Dec, 19, 2026: count SQL-producing tasks across scanned programs
+            sql_tasks_total: agg.program_tasks.iter().filter(|t| t.has_data_source).count(),
         },
         tables: ds.tables,
         programs: agg.programs_out,
         links: agg.links,
         table_usages: agg.table_usages,
         program_calls: agg.program_calls,
+        program_tasks: agg.program_tasks,
         warnings,
     };
 

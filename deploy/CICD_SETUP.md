@@ -14,10 +14,13 @@ GitHub-Hosted CI (ubuntu-latest)
   ├─ 3. Node 20 + npm ci + npm run build (Vue 3 SPA with bumped version.json)
   └─ 4. Package portable release artifact (myflohelp-release-<sha>, incl. version.json)
         │
+        ├─ Windows Runner (windows-latest): build-scanner-windows
+        │   └─ cargo test --locked && cargo build --release --locked -> unipaas-scanner.exe
+        │
         │ (after Auto Release Version on main or manual workflow_dispatch — NEVER on PRs)
         ▼
 Self-Hosted CD Runner on web20 ([self-hosted, windows, web20])
-  ├─ 1. Download verified CI release bundle
+  ├─ 1. Download verified CI release bundle + Windows scanner binary (unipaas-scanner.exe)
   ├─ 2. Create hot SQLite + media backup (deploy\backup.ps1 -> backups\)
   ├─ 3. Snapshot current code for rollback (_releases\rollback-<timestamp>)
   ├─ 4. Stop MyFloHelpCenter (auto-detects NSSM, Windows Service, or Scheduled Task)

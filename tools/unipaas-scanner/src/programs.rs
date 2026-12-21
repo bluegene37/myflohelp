@@ -1,6 +1,13 @@
 // Gene - Dec 19, 2026: Parallel parser for uniPaaS Progs.xml, ProgramHeaders.xml, and Prg_*.xml
 use crate::datasources::DataSourcesCatalog;
-use crate::output::{OutLink, OutLinkUsage, OutProgram, OutProgramCall, OutTableUsage};
+// use crate::output::{OutLink, OutLinkUsage, OutProgram, OutProgramCall, OutTableUsage};
+// Gene - Dec, 19, 2026: integrate sql_gen output types and caller argument bindings
+use crate::models::ModelDef;
+use crate::output::{
+    OutCallArgBinding, OutLink, OutLinkUsage, OutProgram, OutProgramCall, OutProgramTask,
+    OutTableUsage,
+};
+use crate::sql_gen::{self, GlobalVarInfo, ResolvedProgCallArgs};
 use crate::unused::is_unused_name;
 use quick_xml::events::{BytesStart, Event};
 use quick_xml::Reader;
@@ -469,6 +476,8 @@ struct FileScanResult {
     prog_calls: Vec<PendingProgCall>,
     subtasks_skipped_unused: usize,
     warning: Option<String>,
+    // Gene - Dec, 19, 2026: store SQL generation results from parallel pass
+    sql_result: Option<sql_gen::ProgramSqlResult>,
     parsed_program_name: Option<String>,
 }
 
@@ -503,6 +512,13 @@ fn parse_prg_xml(xml: &str) -> Result<Vec<RawTask>, String> {
     let mut in_logic_unit = false;
     let mut lu_level = String::new();
     let mut lu_type = String::new();
+    // Gene - Dec, 19, 2026: skip disabled/false LogicUnits, BLOCKs, and parent-targeted Updates
+    let mut lu_disabled = false;
+    let mut lu_always_false = false;
+    let mut skipped_block_depth: usize = 0;
+    let mut cur_block: Option<bool> = None;
+    let mut cur_sel_disabled = false;
+    let mut cur_upd_has_parent = false;
 
     // Inside Record Main (Level=R, Type=M)
     let mut link_stack: Vec<RawLink> = Vec::new();
@@ -570,6 +586,12 @@ fn parse_prg_xml(xml: &str) -> Result<Vec<RawTask>, String> {
                         in_logic_unit = true;
                         lu_level.clear();
                         lu_type.clear();
+                        lu_disabled = attr_val(e, b"Disabled")
+                            .as_deref()
+                            .is_some_and(|v| v == "1" || v.eq_ignore_ascii_case("Y"));
+                        lu_always_false = false;
+                        skipped_block_depth = 0;
+                        cur_block = None;
                         link_stack.clear();
                     }
                     b"LNK" if in_logic_unit && lu_level == "R" && lu_type == "M" => {
@@ -582,6 +604,9 @@ fn parse_prg_xml(xml: &str) -> Result<Vec<RawTask>, String> {
                     }
                     b"Select" if in_logic_unit && lu_level == "R" && lu_type == "M" => {
                         let fid = attr_val(e, b"FieldID").and_then(|s| s.parse().ok()).unwrap_or(0);
+                        cur_sel_disabled = attr_val(e, b"Disabled")
+                            .as_deref()
+                            .is_some_and(|v| v == "1" || v.eq_ignore_ascii_case("Y"));
                         let active_link = link_stack.last();
                         let t_main = stack.last().and_then(|t| t.main_table_id);
                         let (table_id, link_mode, in_link) = match active_link {
@@ -599,14 +624,30 @@ fn parse_prg_xml(xml: &str) -> Result<Vec<RawTask>, String> {
                             ..Default::default()
                         });
                     }
+                    b"BLOCK" if in_logic_unit => {
+                        let d = attr_val(e, b"Disabled")
+                            .as_deref()
+                            .is_some_and(|v| v == "1" || v.eq_ignore_ascii_case("Y"));
+                        cur_block = Some(d);
+                    }
                     b"Update" if in_logic_unit => {
-                        cur_update = Some((None, None, false));
+                        cur_upd_has_parent = false;
+                        let d = attr_val(e, b"Disabled")
+                            .as_deref()
+                            .is_some_and(|v| v == "1" || v.eq_ignore_ascii_case("Y"));
+                        cur_update = Some((None, None, d));
                     }
                     b"CallTask" if in_logic_unit => {
-                        cur_call = Some((String::new(), None, Vec::new(), false));
+                        let d = attr_val(e, b"Disabled")
+                            .as_deref()
+                            .is_some_and(|v| v == "1" || v.eq_ignore_ascii_case("Y"));
+                        cur_call = Some((String::new(), None, Vec::new(), d));
                     }
                     b"Invoke" if in_logic_unit => {
-                        cur_invoke = Some((String::new(), None, None, 0, false));
+                        let d = attr_val(e, b"Disabled")
+                            .as_deref()
+                            .is_some_and(|v| v == "1" || v.eq_ignore_ascii_case("Y"));
+                        cur_invoke = Some((String::new(), None, None, 0, d));
                     }
                     b"Argument" if cur_call.is_some() => {
                         cur_arg = Some(RawCallArg::default());
@@ -629,6 +670,11 @@ fn parse_prg_xml(xml: &str) -> Result<Vec<RawTask>, String> {
                         in_logic_unit,
                         &mut lu_level,
                         &mut lu_type,
+                        &mut lu_disabled,
+                        &mut lu_always_false,
+                        &mut cur_block,
+                        &mut cur_sel_disabled,
+                        &mut cur_upd_has_parent,
                         in_pending_link,
                         &mut pending_link,
                         &mut cur_select,
@@ -655,6 +701,19 @@ fn parse_prg_xml(xml: &str) -> Result<Vec<RawTask>, String> {
                     b"END_LINK" if in_logic_unit && lu_level == "R" && lu_type == "M" => {
                         link_stack.pop();
                     }
+                    b"BLOCK" if in_logic_unit => {
+                        let d = attr_val(e, b"Disabled")
+                            .as_deref()
+                            .is_some_and(|v| v == "1" || v.eq_ignore_ascii_case("Y"));
+                        if skipped_block_depth > 0 || d {
+                            skipped_block_depth += 1;
+                        }
+                    }
+                    b"END_BLK" if in_logic_unit => {
+                        if skipped_block_depth > 0 {
+                            skipped_block_depth -= 1;
+                        }
+                    }
                     b"Argument" if cur_call.is_none() && cur_invoke.is_some() => {
                         if let Some(ref mut inv) = cur_invoke {
                             inv.3 += 1;
@@ -673,6 +732,11 @@ fn parse_prg_xml(xml: &str) -> Result<Vec<RawTask>, String> {
                         in_logic_unit,
                         &mut lu_level,
                         &mut lu_type,
+                        &mut lu_disabled,
+                        &mut lu_always_false,
+                        &mut cur_block,
+                        &mut cur_sel_disabled,
+                        &mut cur_upd_has_parent,
                         in_pending_link,
                         &mut pending_link,
                         &mut cur_select,
@@ -714,20 +778,43 @@ fn parse_prg_xml(xml: &str) -> Result<Vec<RawTask>, String> {
                         link_stack.push(lnk);
                     }
                 }
+                b"BLOCK" if cur_block.is_some() => {
+                    if let Some(skip_blk) = cur_block.take() {
+                        if skipped_block_depth > 0 || skip_blk {
+                            skipped_block_depth += 1;
+                        }
+                    }
+                }
+                b"END_BLK" if in_logic_unit => {
+                    if skipped_block_depth > 0 {
+                        skipped_block_depth -= 1;
+                    }
+                }
                 b"Select" if cur_select.is_some() => {
                     if let (Some(t), Some(sel)) = (stack.last_mut(), cur_select.take()) {
-                        t.selects.push(sel);
+                        // t.selects.push(sel);
+                        if !lu_disabled && !lu_always_false && !cur_sel_disabled {
+                            t.selects.push(sel);
+                        }
                     }
+                    cur_sel_disabled = false;
                 }
                 b"Update" if cur_update.is_some() => {
                     if let (Some(t), Some((Some(fid), Some(exp), false))) =
                         (stack.last_mut(), cur_update.take())
                     {
-                        t.updates.push(RawUpdate {
-                            field_id: fid,
-                            with_exp: exp,
-                        });
+                        if !lu_disabled
+                            && !lu_always_false
+                            && skipped_block_depth == 0
+                            && !cur_upd_has_parent
+                        {
+                            t.updates.push(RawUpdate {
+                                field_id: fid,
+                                with_exp: exp,
+                            });
+                        }
                     }
+                    cur_upd_has_parent = false;
                 }
                 b"Argument" if cur_arg.is_some() => {
                     if let (Some((_, _, args, _)), Some(arg)) = (&mut cur_call, cur_arg.take()) {
@@ -738,20 +825,22 @@ fn parse_prg_xml(xml: &str) -> Result<Vec<RawTask>, String> {
                     if let (Some(t), Some((op_type, Some(tid), args, false))) =
                         (stack.last_mut(), cur_call.take())
                     {
-                        if op_type == "T" {
-                            t.subtask_calls.push(RawSubtaskCall {
-                                target_isn2: tid,
-                                args,
-                            });
-                        } else if op_type == "P" {
-                            // Gene - Dec 19, 2026: Record active CallTask(P) external program call
-                            t.prog_calls.push(RawProgCall {
-                                target_program_id: Some(tid),
-                                public_name_literal: None,
-                                public_name_exp: None,
-                                call_kind: "call_prog".to_string(),
-                                arg_count: args.len(),
-                            });
+                        if !lu_disabled && !lu_always_false && skipped_block_depth == 0 {
+                            if op_type == "T" {
+                                t.subtask_calls.push(RawSubtaskCall {
+                                    target_isn2: tid,
+                                    args,
+                                });
+                            } else if op_type == "P" {
+                                // Gene - Dec 19, 2026: Record active CallTask(P) external program call
+                                t.prog_calls.push(RawProgCall {
+                                    target_program_id: Some(tid),
+                                    public_name_literal: None,
+                                    public_name_exp: None,
+                                    call_kind: "call_prog".to_string(),
+                                    arg_count: args.len(),
+                                });
+                            }
                         }
                     }
                 }
@@ -759,7 +848,12 @@ fn parse_prg_xml(xml: &str) -> Result<Vec<RawTask>, String> {
                     if let (Some(t), Some((op_type, static_name, name_exp, arg_count, false))) =
                         (stack.last_mut(), cur_invoke.take())
                     {
-                        if op_type == "B" && (static_name.is_some() || name_exp.is_some()) {
+                        if !lu_disabled
+                            && !lu_always_false
+                            && skipped_block_depth == 0
+                            && op_type == "B"
+                            && (static_name.is_some() || name_exp.is_some())
+                        {
                             // Gene - Dec 19, 2026: Record active Invoke(B) Call By Name program call
                             t.prog_calls.push(RawProgCall {
                                 target_program_id: None,
@@ -773,6 +867,10 @@ fn parse_prg_xml(xml: &str) -> Result<Vec<RawTask>, String> {
                 }
                 b"LogicUnit" if in_logic_unit => {
                     in_logic_unit = false;
+                    lu_disabled = false;
+                    lu_always_false = false;
+                    skipped_block_depth = 0;
+                    cur_block = None;
                     link_stack.clear();
                 }
                 b"Task" => {
@@ -810,6 +908,11 @@ fn handle_inner_tag(
     in_logic_unit: bool,
     lu_level: &mut String,
     lu_type: &mut String,
+    lu_disabled: &mut bool,
+    lu_always_false: &mut bool,
+    cur_block: &mut Option<bool>,
+    cur_sel_disabled: &mut bool,
+    cur_upd_has_parent: &mut bool,
     in_pending_link: bool,
     pending_link: &mut Option<RawLink>,
     cur_select: &mut Option<RawSelect>,
@@ -892,6 +995,57 @@ fn handle_inner_tag(
             *lu_type = attr_val(e, b"val").unwrap_or_default();
             return;
         }
+        if !in_pending_link
+            && cur_select.is_none()
+            && cur_update.is_none()
+            && cur_call.is_none()
+            && cur_invoke.is_none()
+            && cur_block.is_none()
+        {
+            match tag.as_ref() {
+                b"Disabled" => {
+                    if attr_val(e, b"val")
+                        .as_deref()
+                        .is_some_and(|v| v == "1" || v.eq_ignore_ascii_case("Y"))
+                    {
+                        *lu_disabled = true;
+                    }
+                    return;
+                }
+                b"Condition" => {
+                    if attr_val(e, b"val")
+                        .as_deref()
+                        .is_some_and(|v| v.eq_ignore_ascii_case("N") || v == "78")
+                    {
+                        *lu_always_false = true;
+                    }
+                    return;
+                }
+                _ => {}
+            }
+        }
+        if let Some(ref mut skip_blk) = cur_block {
+            match tag.as_ref() {
+                b"Condition" => {
+                    if attr_val(e, b"val")
+                        .as_deref()
+                        .is_some_and(|v| v.eq_ignore_ascii_case("N") || v == "78")
+                    {
+                        *skip_blk = true;
+                    }
+                }
+                b"Disabled" => {
+                    if attr_val(e, b"val")
+                        .as_deref()
+                        .is_some_and(|v| v == "1" || v.eq_ignore_ascii_case("Y"))
+                    {
+                        *skip_blk = true;
+                    }
+                }
+                _ => {}
+            }
+            return;
+        }
         if in_pending_link {
             if let Some(ref mut lnk) = pending_link {
                 match tag.as_ref() {
@@ -902,12 +1056,18 @@ fn handle_inner_tag(
                         }
                     }
                     b"Condition" => {
-                        if attr_val(e, b"val").as_deref() == Some("N") {
+                        if attr_val(e, b"val")
+                            .as_deref()
+                            .is_some_and(|v| v.eq_ignore_ascii_case("N") || v == "78")
+                        {
                             lnk.disabled = true;
                         }
                     }
                     b"Disabled" => {
-                        if attr_val(e, b"val").as_deref() == Some("1") {
+                        if attr_val(e, b"val")
+                            .as_deref()
+                            .is_some_and(|v| v == "1" || v.eq_ignore_ascii_case("Y"))
+                        {
                             lnk.disabled = true;
                         }
                     }
@@ -926,6 +1086,14 @@ fn handle_inner_tag(
                 }
                 b"IsParameter" => {
                     sel.is_parameter = attr_val(e, b"val").as_deref() == Some("Y");
+                }
+                b"Disabled" => {
+                    if attr_val(e, b"val")
+                        .as_deref()
+                        .is_some_and(|v| v == "1" || v.eq_ignore_ascii_case("Y"))
+                    {
+                        *cur_sel_disabled = true;
+                    }
                 }
                 b"Locate" => {
                     sel.locate_min = attr_val(e, b"MIN").and_then(|s| s.parse().ok());
@@ -946,13 +1114,25 @@ fn handle_inner_tag(
             match tag.as_ref() {
                 b"FieldID" => upd.0 = attr_val(e, b"val").and_then(|s| s.parse().ok()),
                 b"WithValue" => upd.1 = attr_val(e, b"val").and_then(|s| s.parse().ok()),
+                b"Parent" => {
+                    let pv = attr_val(e, b"val").unwrap_or_default();
+                    if !pv.is_empty() && pv != "0" {
+                        *cur_upd_has_parent = true;
+                    }
+                }
                 b"Condition" => {
-                    if attr_val(e, b"val").as_deref() == Some("N") {
+                    if attr_val(e, b"val")
+                        .as_deref()
+                        .is_some_and(|v| v.eq_ignore_ascii_case("N") || v == "78")
+                    {
                         upd.2 = true;
                     }
                 }
                 b"Disabled" => {
-                    if attr_val(e, b"val").as_deref() == Some("1") {
+                    if attr_val(e, b"val")
+                        .as_deref()
+                        .is_some_and(|v| v == "1" || v.eq_ignore_ascii_case("Y"))
+                    {
                         upd.2 = true;
                     }
                 }
@@ -977,12 +1157,18 @@ fn handle_inner_tag(
                     }
                 }
                 b"Condition" => {
-                    if attr_val(e, b"val").as_deref() == Some("N") {
+                    if attr_val(e, b"val")
+                        .as_deref()
+                        .is_some_and(|v| v.eq_ignore_ascii_case("N") || v == "78")
+                    {
                         call.3 = true;
                     }
                 }
                 b"Disabled" => {
-                    if attr_val(e, b"val").as_deref() == Some("1") {
+                    if attr_val(e, b"val")
+                        .as_deref()
+                        .is_some_and(|v| v == "1" || v.eq_ignore_ascii_case("Y"))
+                    {
                         call.3 = true;
                     }
                 }
@@ -1006,12 +1192,18 @@ fn handle_inner_tag(
                     }
                 }
                 b"Condition" => {
-                    if attr_val(e, b"val").as_deref() == Some("N") {
+                    if attr_val(e, b"val")
+                        .as_deref()
+                        .is_some_and(|v| v.eq_ignore_ascii_case("N") || v == "78")
+                    {
                         inv.4 = true;
                     }
                 }
                 b"Disabled" => {
-                    if attr_val(e, b"val").as_deref() == Some("1") {
+                    if attr_val(e, b"val")
+                        .as_deref()
+                        .is_some_and(|v| v == "1" || v.eq_ignore_ascii_case("Y"))
+                    {
                         inv.4 = true;
                     }
                 }
@@ -1509,14 +1701,25 @@ pub struct ProgramScanAggregate {
     pub links: Vec<OutLink>,
     pub table_usages: Vec<OutTableUsage>,
     pub program_calls: Vec<OutProgramCall>,
+    // Gene - Dec, 19, 2026: carry generated per-task SQL records
+    pub program_tasks: Vec<OutProgramTask>,
     pub warnings: Vec<String>,
 }
 
+// pub fn scan_programs_parallel(
+//     source_dir: &Path,
+//     catalog: Vec<ProgramMeta>,
+//     include_unused: bool,
+//     ds: &DataSourcesCatalog,
+// ) -> ProgramScanAggregate {
+// Gene - Dec, 19, 2026: accept Models.xml and Main Program globals for SQL conversion
 pub fn scan_programs_parallel(
     source_dir: &Path,
     catalog: Vec<ProgramMeta>,
     include_unused: bool,
     ds: &DataSourcesCatalog,
+    models: &HashMap<i64, ModelDef>,
+    main_globals: &HashMap<i64, GlobalVarInfo>,
 ) -> ProgramScanAggregate {
     let mut to_scan = Vec::new();
     let mut skipped_unused = 0usize;
@@ -1542,7 +1745,18 @@ pub fn scan_programs_parallel(
             let mut file_res = match fs::read(&path) {
                 Ok(bytes) => {
                     let text = String::from_utf8_lossy(&bytes);
-                    scan_prg_str(&text, meta.is_unused, include_unused, ds)
+                    // scan_prg_str(&text, meta.is_unused, include_unused, ds)
+                    let mut scanned = scan_prg_str(&text, meta.is_unused, include_unused, ds);
+                    scanned.sql_result = Some(sql_gen::parse_program_for_sql(
+                        meta.program_id,
+                        &text,
+                        meta.is_unused,
+                        include_unused,
+                        ds,
+                        models,
+                        main_globals,
+                    ));
+                    scanned
                 }
                 Err(e) => FileScanResult {
                     warning: Some(format!("Failed reading {}: {e}", meta.filename)),
@@ -1590,8 +1804,19 @@ pub fn scan_programs_parallel(
         }
     }
     let mut call_map: HashMap<(i64, i64, String, String), OutProgramCall> = HashMap::new();
+    // Gene - Dec, 19, 2026: collect root params and SQL tasks across scanned programs
+    let mut root_params_by_prog: HashMap<i64, Vec<(String, String)>> = HashMap::new();
+    let mut all_prog_tasks: Vec<OutProgramTask> = Vec::new();
+    let mut pending_call_args: Vec<(i64, ResolvedProgCallArgs)> = Vec::new();
 
     for (meta, file_res) in &results {
+        if let Some(ref sql_res) = file_res.sql_result {
+            root_params_by_prog.insert(meta.program_id, sql_res.root_params.clone());
+            all_prog_tasks.extend(sql_res.tasks.clone());
+            for rca in &sql_res.resolved_calls {
+                pending_call_args.push((meta.program_id, rca.clone()));
+            }
+        }
         if let Some(ref w) = file_res.warning {
             agg_warnings.push(w.clone());
         }
@@ -1642,6 +1867,7 @@ pub fn scan_programs_parallel(
                     call_kind: pc.call_kind.clone(),
                     arg_count: pc.arg_count,
                     is_unused: pc.is_unused,
+                    arg_bindings: Vec::new(),
                 });
         }
 
@@ -1771,6 +1997,47 @@ pub fn scan_programs_parallel(
             .then_with(|| a.usage_kind.cmp(&b.usage_kind))
     });
     programs_out.sort_by(|a, b| a.name.cmp(&b.name).then_with(|| a.program_id.cmp(&b.program_id)));
+    // Gene - Dec, 19, 2026: zip caller arguments with target program root parameters before consuming call_map
+    for (from_pid, rca) in pending_call_args {
+        let target_id = rca.target_program_id.or_else(|| {
+            rca.public_name_lower
+                .as_ref()
+                .and_then(|pn| public_to_id.get(pn).copied())
+        });
+        let Some(tid) = target_id else {
+            continue;
+        };
+        let ckey = (from_pid, tid, rca.task_path, rca.call_kind);
+        let Some(entry) = call_map.get_mut(&ckey) else {
+            continue;
+        };
+        if rca.args.len() > entry.arg_count {
+            entry.arg_count = rca.args.len();
+        }
+        if rca.args.is_empty() || !entry.arg_bindings.is_empty() {
+            continue;
+        }
+        let target_params = root_params_by_prog.get(&tid);
+        entry.arg_bindings = rca
+            .args
+            .into_iter()
+            .enumerate()
+            .map(|(idx, arg)| {
+                let (param_name, param_type) = target_params
+                    .and_then(|ps| ps.get(idx))
+                    .cloned()
+                    .unwrap_or_else(|| (format!("Arg{}", arg.arg_index), String::new()));
+                OutCallArgBinding {
+                    arg_index: arg.arg_index,
+                    param_name,
+                    param_type,
+                    caller_expr: arg.caller_expr,
+                    source_table: arg.source_table,
+                    source_column: arg.source_column,
+                }
+            })
+            .collect();
+    }
     let mut program_calls: Vec<OutProgramCall> = call_map.into_values().collect();
     program_calls.sort_by(|a, b| {
         a.from_program_name
@@ -1779,6 +2046,7 @@ pub fn scan_programs_parallel(
             .then_with(|| a.task_path.cmp(&b.task_path))
             .then_with(|| a.call_kind.cmp(&b.call_kind))
     });
+    all_prog_tasks.sort_by(|a, b| a.program_id.cmp(&b.program_id).then_with(|| a.sort_order.cmp(&b.sort_order)));
 
     let programs_scanned = programs_out.len();
     ProgramScanAggregate {
@@ -1790,6 +2058,7 @@ pub fn scan_programs_parallel(
         links,
         table_usages,
         program_calls,
+        program_tasks: all_prog_tasks,
         warnings: agg_warnings,
     }
 }
@@ -1899,14 +2168,15 @@ mod tests {
     // Gene - Dec 19, 2026: Verify CallTask(P), Disabled filter, Invoke(B), CallProg, and BU subtask exclusion
     #[test]
     fn extracts_program_calls_and_ignores_disabled_or_unused() {
-        let ds = DataSourcesCatalog {
-            tables: Vec::new(),
-            unnamed_placeholders_skipped: 0,
-            table_by_id: HashMap::new(),
-            table_id_by_lower_name: HashMap::new(),
-            col_by_isn: HashMap::new(),
-            pk_cols_by_table: HashMap::new(),
-        };
+        // let ds = DataSourcesCatalog {
+        //     tables: Vec::new(),
+        //     unnamed_placeholders_skipped: 0,
+        //     table_by_id: HashMap::new(),
+        //     table_id_by_lower_name: HashMap::new(),
+        //     col_by_isn: HashMap::new(),
+        //     pk_cols_by_table: HashMap::new(),
+        // };
+        let ds = DataSourcesCatalog::default();
         let prg_xml = r#"
         <Application>
           <ProgramsRepository>

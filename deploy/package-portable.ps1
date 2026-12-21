@@ -50,6 +50,14 @@ $StageDist = Join-Path $StageDir "frontend\dist"
 New-Item -ItemType Directory -Force -Path (Split-Path $StageDist) | Out-Null
 Copy-Item -Recurse (Join-Path $Root "frontend\dist") $StageDist
 
+# Gene - Dec, 19, 2026: include compiled Windows scanner exe when present
+$ScannerExe = Join-Path $Root "tools\unipaas-scanner\target\release\unipaas-scanner.exe"
+if (Test-Path $ScannerExe) {
+    $StageScannerDir = Join-Path $StageDir "tools\unipaas-scanner\target\release"
+    New-Item -ItemType Directory -Force -Path $StageScannerDir | Out-Null
+    Copy-Item $ScannerExe (Join-Path $StageScannerDir "unipaas-scanner.exe") -Force
+}
+
 if ($IncludeData -and (Test-Path (Join-Path $Root "data"))) {
     Write-Host "Including SQLite DB & media folder in portable bundle..."
     Copy-Item -Recurse (Join-Path $Root "data") (Join-Path $StageDir "data")

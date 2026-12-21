@@ -131,7 +131,10 @@ function Sync-ReleasePayload {
         "README.md",
         "requirements.txt",
         "version.json",
-        "release-manifest.json"
+        # "release-manifest.json"
+        # Gene - Dec, 19, 2026: sync compiled Windows scanner binary with each deploy
+        "release-manifest.json",
+        "tools\unipaas-scanner\target\release\unipaas-scanner.exe"
     )
     foreach ($relPath in $filesToCopy) {
         $srcFile = Join-Path $FromDir $relPath
@@ -175,7 +178,10 @@ function Save-RollbackSnapshot {
         "README.md",
         "requirements.txt",
         "version.json",
-        "release-manifest.json"
+        # "release-manifest.json"
+        # Gene - Dec, 19, 2026: keep previous scanner binary in rollback snapshots
+        "release-manifest.json",
+        "tools\unipaas-scanner\target\release\unipaas-scanner.exe"
     )
     foreach ($relPath in $filesToSave) {
         $srcFile = Join-Path $CurrentInstallDir $relPath

@@ -617,6 +617,45 @@ def recompute_scan_counters(conn: sqlite3.Connection, scan_id: int) -> None:
         [(json.dumps(names), tid) for tid, names in pk_by_table.items()],
     )
 
+    # counts = conn.execute(
+    #     """
+    #     SELECT
+    #         (SELECT COUNT(*) FROM schema_tables WHERE scan_id = ?) AS tables_count,
+    #         (SELECT COUNT(*) FROM schema_columns WHERE scan_id = ?) AS columns_count,
+    #         (SELECT COUNT(*) FROM schema_indexes WHERE scan_id = ?) AS indexes_count,
+    #         (SELECT COUNT(*) FROM schema_indexes WHERE scan_id = ? AND source IN ('sql_only','both')) AS sql_indexes_count,
+    #         (SELECT COUNT(*) FROM schema_tables WHERE scan_id = ? AND pk_columns_json != '[]') AS pk_tables_count,
+    #         (SELECT COUNT(*) FROM schema_links WHERE scan_id = ? AND link_origin IN ('sql_fk','both')) AS sql_fk_count,
+    #         (SELECT COUNT(*) FROM schema_links WHERE scan_id = ?) AS links_count,
+    #         (SELECT COUNT(*) FROM schema_link_usages WHERE scan_id = ?) AS link_usages_count,
+    #         (SELECT COUNT(*) FROM schema_table_usages WHERE scan_id = ?) AS table_usages_count,
+    #         (SELECT COUNT(*) FROM schema_program_calls WHERE scan_id = ?) AS program_calls_count
+    #     """,
+    #     (scan_id,) * 10,
+    # ).fetchone()
+    # conn.execute(
+    #     """
+    #     UPDATE schema_scans
+    #     SET tables_count = ?, columns_count = ?, indexes_count = ?, sql_indexes_count = ?,
+    #         pk_tables_count = ?, sql_fk_count = ?, links_count = ?,
+    #         link_usages_count = ?, table_usages_count = ?, program_calls_count = ?
+    #     WHERE id = ?
+    #     """,
+    #     (
+    #         counts["tables_count"],
+    #         counts["columns_count"],
+    #         counts["indexes_count"],
+    #         counts["sql_indexes_count"],
+    #         counts["pk_tables_count"],
+    #         counts["sql_fk_count"],
+    #         counts["links_count"],
+    #         counts["link_usages_count"],
+    #         counts["table_usages_count"],
+    #         counts["program_calls_count"],
+    #         scan_id,
+    #     ),
+    # )
+    # Gene - Dec, 19, 2026: include sql_tasks_count in scan-level counters
     counts = conn.execute(
         """
         SELECT
@@ -629,16 +668,18 @@ def recompute_scan_counters(conn: sqlite3.Connection, scan_id: int) -> None:
             (SELECT COUNT(*) FROM schema_links WHERE scan_id = ?) AS links_count,
             (SELECT COUNT(*) FROM schema_link_usages WHERE scan_id = ?) AS link_usages_count,
             (SELECT COUNT(*) FROM schema_table_usages WHERE scan_id = ?) AS table_usages_count,
-            (SELECT COUNT(*) FROM schema_program_calls WHERE scan_id = ?) AS program_calls_count
+            (SELECT COUNT(*) FROM schema_program_calls WHERE scan_id = ?) AS program_calls_count,
+            (SELECT COUNT(*) FROM schema_program_tasks WHERE scan_id = ? AND has_data_source = 1) AS sql_tasks_count
         """,
-        (scan_id,) * 10,
+        (scan_id,) * 11,
     ).fetchone()
     conn.execute(
         """
         UPDATE schema_scans
         SET tables_count = ?, columns_count = ?, indexes_count = ?, sql_indexes_count = ?,
             pk_tables_count = ?, sql_fk_count = ?, links_count = ?,
-            link_usages_count = ?, table_usages_count = ?, program_calls_count = ?
+            link_usages_count = ?, table_usages_count = ?, program_calls_count = ?,
+            sql_tasks_count = ?
         WHERE id = ?
         """,
         (
@@ -652,6 +693,7 @@ def recompute_scan_counters(conn: sqlite3.Connection, scan_id: int) -> None:
             counts["link_usages_count"],
             counts["table_usages_count"],
             counts["program_calls_count"],
+            counts["sql_tasks_count"],
             scan_id,
         ),
     )
@@ -685,15 +727,42 @@ def recompute_scan_counters(conn: sqlite3.Connection, scan_id: int) -> None:
             (scan_id,),
         ).fetchall()
     }
+    # Gene - Dec, 19, 2026: count SQL-backed tasks per program
+    sql_task_counts = {
+        int(r["program_id"]): int(r["cnt"])
+        for r in conn.execute(
+            "SELECT program_id, COUNT(*) AS cnt FROM schema_program_tasks WHERE scan_id = ? AND has_data_source = 1 GROUP BY program_id",
+            (scan_id,),
+        ).fetchall()
+    }
     prog_ids = [
         int(r["program_id"])
         for r in conn.execute("SELECT program_id FROM schema_programs WHERE scan_id = ?", (scan_id,)).fetchall()
     ]
     if prog_ids:
+        # conn.executemany(
+        #     """
+        #     UPDATE schema_programs
+        #     SET table_count = ?, link_count = ?, outgoing_call_count = ?, incoming_call_count = ?
+        #     WHERE scan_id = ? AND program_id = ?
+        #     """,
+        #     [
+        #         (
+        #             tbl_counts.get(pid, 0),
+        #             lnk_counts.get(pid, 0),
+        #             out_call_counts.get(pid, 0),
+        #             in_call_counts.get(pid, 0),
+        #             scan_id,
+        #             pid,
+        #         )
+        #         for pid in prog_ids
+        #     ],
+        # )
         conn.executemany(
             """
             UPDATE schema_programs
-            SET table_count = ?, link_count = ?, outgoing_call_count = ?, incoming_call_count = ?
+            SET table_count = ?, link_count = ?, outgoing_call_count = ?, incoming_call_count = ?,
+                sql_task_count = ?
             WHERE scan_id = ? AND program_id = ?
             """,
             [
@@ -702,6 +771,7 @@ def recompute_scan_counters(conn: sqlite3.Connection, scan_id: int) -> None:
                     lnk_counts.get(pid, 0),
                     out_call_counts.get(pid, 0),
                     in_call_counts.get(pid, 0),
+                    sql_task_counts.get(pid, 0),
                     scan_id,
                     pid,
                 )

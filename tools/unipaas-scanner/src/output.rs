@@ -15,6 +15,8 @@ pub struct ScanOutput {
     pub table_usages: Vec<OutTableUsage>,
     // Gene - Dec 19, 2026: Program-to-program calls emitted in scanner snapshot
     pub program_calls: Vec<OutProgramCall>,
+    // Gene - Dec, 19, 2026: per-program and per-subtask T-SQL conversions
+    pub program_tasks: Vec<OutProgramTask>,
     pub warnings: Vec<String>,
 }
 
@@ -34,6 +36,8 @@ pub struct ScanStats {
     pub link_usages_total: usize,
     pub table_usages_total: usize,
     pub program_calls_total: usize,
+    // Gene - Dec, 19, 2026: count of tasks carrying SQL or non-logic data sources
+    pub sql_tasks_total: usize,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -173,4 +177,53 @@ pub struct OutProgramCall {
     pub call_kind: String, // "call_prog" | "call_by_name" | "call_prog_expr"
     pub arg_count: usize,
     pub is_unused: bool,
+    // Gene - Dec, 19, 2026: mapped caller arguments to target program root parameters
+    pub arg_bindings: Vec<OutCallArgBinding>,
+}
+
+// Gene - Dec, 19, 2026: argument-to-parameter binding between caller and called programs
+#[derive(Debug, Clone, Serialize)]
+pub struct OutCallArgBinding {
+    pub arg_index: usize,
+    pub param_name: String,
+    pub param_type: String,
+    pub caller_expr: String,
+    pub source_table: String,
+    pub source_column: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct OutTaskParam {
+    pub name: String,
+    pub sql_type: String,
+    pub is_parameter: bool,
+    pub source_note: String,
+    pub ordinal: usize,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct OutDirectSqlArg {
+    pub index: usize,
+    pub expression: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct OutProgramTask {
+    pub program_id: i64,
+    pub task_isn: i64,
+    pub level: usize,
+    pub sort_order: usize,
+    pub hierarchy_path: String,
+    pub task_path: String,
+    pub description: String,
+    pub main_table: String,
+    pub data_source: String,
+    pub initial_mode: String,
+    pub task_kind: String,
+    pub has_data_source: bool,
+    pub is_direct_sql: bool,
+    pub is_unused: bool,
+    pub sql_text: String,
+    pub params: Vec<OutTaskParam>,
+    pub direct_sql_args: Vec<OutDirectSqlArg>,
 }
