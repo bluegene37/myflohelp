@@ -1,11 +1,14 @@
 # Gene - Dec 12, 2026: Idempotent database initialization and default myFLO seed data
 # Gene - Dec, 16, 2026: Seed built-in access levels and assign default levels to existing users
+import argparse
 import json
 from .auth import hash_password
 from .config import ENV_ONLY_SECRET_KEYS, get_settings
 from .database import db_session, init_schema, save_article_content_and_sync, utc_now_iso
 from .permissions import DEFAULT_ACCESS_LEVELS, fallback_level_slug_for_role
 from .services.email_service import seed_default_email_templates
+# Gene - Dec 21, 2026: allow deploy scripts to seed default uniPaaS source path idempotently
+from .services.runtime_config import ensure_default_schema_scan_config
 
 DEFAULT_CATEGORIES = [
     ("Getting Started", "getting-started", "Rocket", "Onboarding, login, navigation, and first-time setup for myFLO.", 10, "public"),
@@ -751,5 +754,20 @@ def initialize_database(seed_welcome: bool = True) -> None:
 
 
 if __name__ == "__main__":
+    # Gene - Dec 21, 2026: support optional default schema source directory seeding during deployment
+    parser = argparse.ArgumentParser(description="Initialize myFLO Help Center database.")
+    parser.add_argument(
+        "--default-schema-source-dir",
+        default="",
+        help="Optional uniPaaS source folder path to seed when unset.",
+    )
+    cli_args = parser.parse_args()
     initialize_database()
+    if cli_args.default_schema_source_dir.strip():
+        with db_session() as conn:
+            seed_result = ensure_default_schema_scan_config(
+                conn,
+                cli_args.default_schema_source_dir.strip(),
+            )
+        print(f"Schema scan default check: {seed_result}")
     print("Database initialized successfully.")

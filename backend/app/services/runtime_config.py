@@ -8,6 +8,7 @@ from typing import Any
 from urllib.parse import urlsplit
 
 from ..config import BASE_DIR, ENV_ONLY_SECRET_KEYS, Settings, get_settings
+from ..database import utc_now_iso
 from .email_service import is_valid_email
 
 
@@ -634,3 +635,74 @@ def apply_env_config_overrides(
         updated_keys.append(env_key)
 
     return sorted(updated_keys)
+
+
+# Gene - Dec 21, 2026: Idempotently seed default uniPaaS source path and saved scan folder during server deploy
+def ensure_default_schema_scan_config(
+    conn: sqlite3.Connection,
+    source_dir: str,
+    folder_name: str = "MyFlo Source XML",
+    sync_sql: bool = False,
+    settings: Settings | None = None,
+) -> dict[str, bool]:
+    cleaned = str(source_dir or "").strip()
+    if not cleaned:
+        return {
+            "updated_scan_root": False,
+            "updated_source_dir": False,
+            "created_folder": False,
+        }
+
+    cfg = settings or get_settings()
+    now = utc_now_iso()
+    updated_scan_root = False
+    updated_source_dir = False
+    created_folder = False
+
+    if not resolve_schema_scan_root(conn, cfg):
+        conn.execute(
+            """
+            INSERT INTO app_settings (key, value, updated_at) VALUES (?, ?, ?)
+            ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at
+            """,
+            ("schema_scan_root", cleaned, now),
+        )
+        updated_scan_root = True
+
+    if not resolve_schema_source_dir(conn, cfg):
+        conn.execute(
+            """
+            INSERT INTO app_settings (key, value, updated_at) VALUES (?, ?, ?)
+            ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at
+            """,
+            ("schema_source_dir", cleaned, now),
+        )
+        updated_source_dir = True
+
+    existing_folders = conn.execute("SELECT COUNT(*) FROM schema_scan_folders").fetchone()[0]
+    if existing_folders == 0:
+        conn.execute(
+            """
+            INSERT INTO schema_scan_folders (
+                name, source_dir, include_unused, include_orphans, sync_sql,
+                sql_server, sql_database, sql_auth_mode, sql_user, is_default,
+                created_by, created_at, updated_at
+            ) VALUES (?, ?, 0, 0, ?, ?, ?, 'windows', '', 1, NULL, ?, ?)
+            """,
+            (
+                folder_name.strip() or "MyFlo Source XML",
+                cleaned,
+                1 if sync_sql else 0,
+                cfg.myflo_schema_sql_server.strip() or "localhost",
+                cfg.myflo_schema_sql_database.strip() or "myFLODemo",
+                now,
+                now,
+            ),
+        )
+        created_folder = True
+
+    return {
+        "updated_scan_root": updated_scan_root,
+        "updated_source_dir": updated_source_dir,
+        "created_folder": created_folder,
+    }

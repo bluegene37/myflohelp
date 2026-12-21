@@ -266,6 +266,8 @@ jobs:
           WEB20_SERVICE_NAME: ${{ vars.WEB20_SERVICE_NAME }}
           WEB20_PORT: ${{ vars.WEB20_PORT }}
           WEB20_HEALTH_URL: ${{ vars.WEB20_HEALTH_URL }}
+          # Gene - Dec 21, 2026: optional override for default uniPaaS source directory on web20
+          WEB20_UNIPAAS_SOURCE_DIR: ${{ vars.WEB20_UNIPAAS_SOURCE_DIR }}
           FORCE_PIP_INSTALL: ${{ inputs.force_pip_install || false }}
           SKIP_BACKUP: ${{ inputs.skip_backup || false }}
           GIT_SHA: ${{ needs.ci.outputs.deploy_sha }}
@@ -313,6 +315,9 @@ jobs:
 
           if ($env:WEB20_HEALTH_URL -and $env:WEB20_HEALTH_URL.Trim()) {
             $deployParams["ExternalHealthUrl"] = $env:WEB20_HEALTH_URL.Trim()
+          }
+          if ($env:WEB20_UNIPAAS_SOURCE_DIR -and $env:WEB20_UNIPAAS_SOURCE_DIR.Trim()) {
+            $deployParams["DefaultUniPaaSSourceDir"] = $env:WEB20_UNIPAAS_SOURCE_DIR.Trim()
           }
           if ($env:FORCE_PIP_INSTALL -eq "true") {
             $deployParams["ForcePipInstall"] = $true

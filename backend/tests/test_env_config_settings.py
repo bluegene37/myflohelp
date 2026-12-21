@@ -178,3 +178,52 @@ def test_env_config_overrides_paths_and_runtime_live_in_production(isolated_env,
     assert rt_reset["staging_banner"]["enabled"] is False
     assert client.get("/api/v1/schema-map/summary").json()["capabilities"]["local_scan_enabled"] is False
     assert client.get("/api/v1/settings").json()["reset_expire_hours"] == 24
+
+
+# Gene - Dec 21, 2026: verify deploy-time default uniPaaS source seeding is idempotent and non-destructive
+def test_ensure_default_schema_scan_config_idempotent_and_non_destructive(isolated_env, monkeypatch, tmp_path):
+    from app.services.runtime_config import ensure_default_schema_scan_config
+
+    client, _ = isolated_env
+    src_dir = tmp_path / "MyFlo" / "source"
+    src_dir.mkdir(parents=True)
+    other_dir = tmp_path / "Other" / "source"
+    other_dir.mkdir(parents=True)
+
+    monkeypatch.setenv("MYFLO_APP_ENV", "production")
+    monkeypatch.setenv("MYFLO_SCHEMA_SCAN_ROOT", "")
+    monkeypatch.setenv("MYFLO_UNIPAAS_SOURCE_DIR", "")
+    monkeypatch.setenv("MYFLO_IMPORT_SCAN_ROOT", "")
+    get_settings.cache_clear()
+
+    _login_super_admin(client)
+    assert client.get("/api/v1/schema-map/summary").json()["capabilities"]["local_scan_enabled"] is False
+
+    with db_session() as conn:
+        first = ensure_default_schema_scan_config(conn, str(src_dir))
+    assert first == {
+        "updated_scan_root": True,
+        "updated_source_dir": True,
+        "created_folder": True,
+    }
+
+    summary = client.get("/api/v1/schema-map/summary").json()
+    assert summary["capabilities"]["local_scan_enabled"] is True
+    assert summary["defaults"]["source_dir"] == str(src_dir)
+
+    folders = client.get("/api/v1/schema-map/folders").json()["items"]
+    assert len(folders) == 1
+    assert folders[0]["name"] == "MyFlo Source XML"
+    assert folders[0]["source_dir"] == str(src_dir)
+    assert folders[0]["sync_sql"] is False
+    assert folders[0]["is_default"] is True
+
+    with db_session() as conn:
+        second = ensure_default_schema_scan_config(conn, str(other_dir))
+    assert second == {
+        "updated_scan_root": False,
+        "updated_source_dir": False,
+        "created_folder": False,
+    }
+    assert client.get("/api/v1/schema-map/summary").json()["defaults"]["source_dir"] == str(src_dir)
+    assert len(client.get("/api/v1/schema-map/folders").json()["items"]) == 1

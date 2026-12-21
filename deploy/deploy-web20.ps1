@@ -16,7 +16,9 @@ param(
     [string]$GitSha = "",
     [string]$GitRef = "",
     [string]$DeployedBy = "",
-    [string]$WorkflowRunUrl = ""
+    [string]$WorkflowRunUrl = "",
+    # Gene - Dec 21, 2026: idempotently seed web20 default uniPaaS source path and saved scan folder when unset
+    [string]$DefaultUniPaaSSourceDir = "C:\Data\MV101Apps\MyFlo\source"
 )
 
 $ErrorActionPreference = "Stop"
@@ -463,9 +465,23 @@ try {
 
     Write-Host "Running idempotent database initialization (app.init_db)..."
     $VenvPy = Join-Path $InstallResolved ".venv\Scripts\python.exe"
+    $initArgs = @("-m", "app.init_db")
+    if ($DefaultUniPaaSSourceDir -and $DefaultUniPaaSSourceDir.Trim()) {
+        $trimmedUniPaaSDir = $DefaultUniPaaSSourceDir.Trim()
+        $initArgs += "--default-schema-source-dir"
+        $initArgs += $trimmedUniPaaSDir
+        $dsXmlPath = Join-Path $trimmedUniPaaSDir "DataSources.xml"
+        if (Test-Path $dsXmlPath) {
+            Write-Host "uniPaaS source ready (DataSources.xml found): $trimmedUniPaaSDir" -ForegroundColor Green
+        } elseif (Test-Path $trimmedUniPaaSDir) {
+            Write-Warning "uniPaaS source folder exists but DataSources.xml was not found yet: $trimmedUniPaaSDir"
+        } else {
+            Write-Warning "uniPaaS source folder not found yet on this host (seeded as default for later): $trimmedUniPaaSDir"
+        }
+    }
     Push-Location (Join-Path $InstallResolved "backend")
     try {
-        & $VenvPy -m app.init_db
+        & $VenvPy @initArgs
         if ($LASTEXITCODE -ne 0) {
             throw "app.init_db failed with exit code $LASTEXITCODE."
         }
@@ -568,6 +584,9 @@ if ($env:GITHUB_STEP_SUMMARY) {
         "| **Rollback Snapshot** | ``$(Split-Path -Path $RollbackDir -Leaf)`` |",
         "| **Health Environment** | ``$HealthEnv`` |"
     )
+    if ($DefaultUniPaaSSourceDir -and $DefaultUniPaaSSourceDir.Trim()) {
+        $SummaryLines += "| **uniPaaS Source Dir** | ``$($DefaultUniPaaSSourceDir.Trim())`` |"
+    }
     Add-Content -Path $env:GITHUB_STEP_SUMMARY -Value ($SummaryLines -join "`r`n") -Encoding UTF8
 }
 
