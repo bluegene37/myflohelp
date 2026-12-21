@@ -20,10 +20,12 @@ def run_rust_scanner(
     include_orphans: bool = False,
     # Gene - Dec 21, 2026: raise default timeout to 300s for large repos with full SQL generation
     timeout_sec: int = 300,
+    # Gene - Dec 21, 2026: allow DB-overridden scanner executable path for Super Admin config
+    scanner_bin: Path | None = None,
 ) -> dict[str, Any]:
     """Execute the compiled Rust unipaas-scanner binary and return the parsed JSON payload."""
     settings = get_settings()
-    scanner_bin = settings.schema_scanner_path
+    scanner_bin = scanner_bin or settings.schema_scanner_path
     if not scanner_bin.is_file():
         raise RuntimeError(
             f"Rust scanner binary not found at {scanner_bin}. Build it with 'cargo build --release' in tools/unipaas-scanner."

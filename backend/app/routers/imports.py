@@ -17,6 +17,8 @@ from ..database import get_db, sync_article_fts, utc_now_iso
 from ..models.schemas import ScanFolderRequest, TriageBulkActionRequest
 from ..services.audit_service import log_audit
 from ..services.import_pipeline import SUPPORTED_EXTENSIONS, ingest_files_into_triage
+# Gene - Dec 21, 2026: support DB-overridden import scan root from Super Admin settings
+from ..services.runtime_config import resolve_folder_scan_enabled, resolve_import_scan_root
 
 router = APIRouter(prefix="/api/v1/imports", tags=["imports"])
 # Gene - Dec, 17, 2026: Bound uploaded document sizes per file and per batch
@@ -109,13 +111,13 @@ def scan_local_folder(
             detail="Local server folder scanning is unavailable in serverless staging. Upload individual files or a .zip archive instead.",
         )
     # Gene - Dec 15, 2026: Disable arbitrary server filesystem scanning in production unless allowlisted root is configured
-    if not settings.folder_scan_enabled:
+    if not resolve_folder_scan_enabled(conn, settings):
         raise HTTPException(
             status_code=403,
             detail="Local server folder scanning is disabled in production. Upload individual files or a .zip archive instead.",
         )
     root = Path(body.folder_path).expanduser().resolve()
-    scan_root = settings.myflo_import_scan_root.strip()
+    scan_root = resolve_import_scan_root(conn, settings)
     if scan_root:
         allowed_root = Path(scan_root).expanduser().resolve()
         if root != allowed_root and allowed_root not in root.parents:

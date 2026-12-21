@@ -564,7 +564,9 @@ def get_smtp_config(conn: sqlite3.Connection) -> dict[str, Any]:
     else:
         configured = bool(host and from_email and is_valid_email(from_email))
     ready = bool(enabled and configured)
-    expire_hours = max(1, min(168, int(settings.myflo_reset_token_expire_hours or 24)))
+    # Gene - Dec 21, 2026: allow DB override of password reset token expiry hours via Super Admin env table
+    from .runtime_config import resolve_reset_token_expire_hours
+    expire_hours = resolve_reset_token_expire_hours(conn, settings)
 
     return {
         "site_name": site_name,

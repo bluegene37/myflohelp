@@ -21,6 +21,8 @@ from .routers import access_levels, ai, articles, audit, auth, categories, conte
 from .services.email_service import get_smtp_config
 from .services.exporter_pdf import find_browser_executable
 from .services.gemini_service import is_ai_configured
+# Gene - Dec 21, 2026: resolve DB-overridden staging banner and folder scan capability dynamically
+from .services.runtime_config import resolve_folder_scan_enabled, resolve_staging_banner
 
 
 def configure_file_logging(current_settings: Settings) -> None:
@@ -189,6 +191,7 @@ def runtime_info(conn=Depends(get_db)):
     active_users = conn.execute("SELECT COUNT(*) FROM users WHERE is_active = 1").fetchone()[0]
     # Gene - Dec 17, 2026: Load resolved email readiness, enable flag, and active provider once for runtime capabilities
     smtp_cfg = get_smtp_config(conn)
+    banner_enabled, banner_message = resolve_staging_banner(conn, current)
     label_map = {
         "preview": "PREVIEW ENVIRONMENT",
         "staging": "STAGING ENVIRONMENT",
@@ -210,14 +213,14 @@ def runtime_info(conn=Depends(get_db)):
             "ephemeral_jwt_secret": current.jwt_secret_is_ephemeral,
         },
         "staging_banner": {
-            "enabled": current.staging_banner_enabled,
+            "enabled": banner_enabled,
             "label": label_map.get(current.resolved_app_env, "STAGING ENVIRONMENT"),
-            "message": current.staging_banner_message,
+            "message": banner_message,
         },
         "capabilities": {
             "pdf_export": find_browser_executable() is not None,
             # Gene - Dec 15, 2026: Reflect production folder_scan policy in runtime capabilities
-            "folder_scan": current.folder_scan_enabled,
+            "folder_scan": resolve_folder_scan_enabled(conn, current),
             "docx_export": True,
             "ai_configured": is_ai_configured(conn),
             "email_configured": bool(smtp_cfg["ready"]),

@@ -14,6 +14,14 @@ from ..auth import require_menu, require_permission
 from ..config import get_settings
 from ..database import get_db, utc_now_iso
 from ..services.audit_service import log_audit
+# Gene - Dec 21, 2026: resolve DB-overridden schema scan paths and scanner binary at request time
+from ..services.runtime_config import (
+    resolve_schema_scan_allowed_root,
+    resolve_schema_scan_enabled,
+    resolve_schema_scan_root,
+    resolve_schema_scanner_path,
+    resolve_schema_source_dir,
+)
 from ..services.schema_scanner import export_scan_snapshot, ingest_scanner_payload, run_rust_scanner
 from ..services.schema_sql_sync import (
     fetch_sql_server_metadata,
@@ -110,19 +118,19 @@ def _mermaid_ident(name: str) -> str:
 
 
 # Gene - Dec 19, 2026: Enforce allowed root directory in production or when MYFLO_SCHEMA_SCAN_ROOT is set
-def _is_path_allowed(resolved: Path, settings) -> bool:
-    if not (settings.is_production or settings.myflo_schema_scan_root.strip()):
+def _is_path_allowed(resolved: Path, settings, conn=None) -> bool:
+    if not (settings.is_production or resolve_schema_scan_root(conn, settings)):
         return True
-    root_raw = settings.schema_scan_allowed_root
+    root_raw = resolve_schema_scan_allowed_root(conn, settings)
     if not root_raw:
         return False
     allowed_root = Path(root_raw).expanduser().resolve()
     return resolved == allowed_root or allowed_root in resolved.parents
 
 
-def _validate_schema_source_path(raw_path: str, settings) -> Path:
+def _validate_schema_source_path(raw_path: str, settings, conn=None) -> Path:
     resolved = Path(raw_path).expanduser().resolve()
-    if not _is_path_allowed(resolved, settings):
+    if not _is_path_allowed(resolved, settings, conn):
         raise HTTPException(
             status_code=403,
             detail="Source folder path is outside the allowed schema scan directory.",
@@ -130,14 +138,14 @@ def _validate_schema_source_path(raw_path: str, settings) -> Path:
     return resolved
 
 
-def _serialize_folder_row(r, settings) -> dict[str, Any]:
+def _serialize_folder_row(r, settings, conn=None) -> dict[str, Any]:
     path_exists = False
     has_datasources_xml = False
     allowed = False
-    if settings.schema_scan_enabled and r["source_dir"]:
+    if resolve_schema_scan_enabled(conn, settings) and r["source_dir"]:
         try:
             resolved = Path(r["source_dir"]).expanduser().resolve()
-            allowed = _is_path_allowed(resolved, settings)
+            allowed = _is_path_allowed(resolved, settings, conn)
             if allowed and resolved.is_dir():
                 path_exists = True
                 has_datasources_xml = (resolved / "DataSources.xml").is_file()
@@ -274,13 +282,13 @@ def get_schema_summary(
             "program_folders": program_folders,
         },
         "capabilities": {
-            "local_scan_enabled": settings.schema_scan_enabled,
-            "scan_root_restricted": bool(settings.is_production and settings.schema_scan_allowed_root),
-            "rust_scanner_available": settings.schema_scanner_path.is_file(),
+            "local_scan_enabled": resolve_schema_scan_enabled(conn, settings),
+            "scan_root_restricted": bool(settings.is_production and resolve_schema_scan_allowed_root(conn, settings)),
+            "rust_scanner_available": resolve_schema_scanner_path(conn, settings).is_file(),
             "sqlcmd_available": find_sqlcmd_executable() is not None,
         },
         "defaults": {
-            "source_dir": _get_setting(conn, "schema_source_dir", settings.myflo_unipaas_source_dir),
+            "source_dir": resolve_schema_source_dir(conn, settings),
             "sql_server": _get_setting(conn, "schema_sql_server", settings.myflo_schema_sql_server),
             "sql_database": _get_setting(conn, "schema_sql_database", settings.myflo_schema_sql_database),
         },
@@ -1940,19 +1948,20 @@ def run_schema_scan(
             status_code=400,
             detail="Local Rust scanning is unavailable in serverless staging. Import a JSON snapshot instead.",
         )
-    if not settings.schema_scan_enabled:
+    if not resolve_schema_scan_enabled(conn, settings):
         raise HTTPException(
             status_code=403,
             detail="Local server scanning is disabled in production. Import a JSON snapshot instead.",
         )
 
-    validated_src = _validate_schema_source_path(body.source_dir, settings)
+    validated_src = _validate_schema_source_path(body.source_dir, settings, conn)
 
     try:
         payload = run_rust_scanner(
             source_dir=str(validated_src),
             include_unused=body.include_unused,
             include_orphans=body.include_orphans,
+            scanner_bin=resolve_schema_scanner_path(conn, settings),
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
@@ -2075,9 +2084,9 @@ def list_schema_scan_folders(
         "SELECT * FROM schema_scan_folders ORDER BY is_default DESC, name ASC, id ASC"
     ).fetchall()
     return {
-        "items": [_serialize_folder_row(r, settings) for r in rows],
-        "local_scan_enabled": settings.schema_scan_enabled,
-        "scan_root_restricted": bool(settings.is_production and settings.schema_scan_allowed_root),
+        "items": [_serialize_folder_row(r, settings, conn) for r in rows],
+        "local_scan_enabled": resolve_schema_scan_enabled(conn, settings),
+        "scan_root_restricted": bool(settings.is_production and resolve_schema_scan_allowed_root(conn, settings)),
     }
 
 
@@ -2090,29 +2099,30 @@ def browse_schema_scan_folders(
     settings = get_settings()
     if settings.is_vercel:
         raise HTTPException(status_code=400, detail="Folder browsing is unavailable in serverless staging.")
-    if not settings.schema_scan_enabled:
+    if not resolve_schema_scan_enabled(conn, settings):
         raise HTTPException(status_code=403, detail="Local server scanning is disabled in production.")
 
     raw = path.strip()
+    allowed_root = resolve_schema_scan_allowed_root(conn, settings)
     if not raw:
-        if settings.schema_scan_allowed_root:
-            current = Path(settings.schema_scan_allowed_root).expanduser().resolve()
+        if allowed_root:
+            current = Path(allowed_root).expanduser().resolve()
         else:
-            saved_default = _get_setting(conn, "schema_source_dir", "")
+            saved_default = resolve_schema_source_dir(conn, settings)
             candidate = Path(saved_default).expanduser().resolve() if saved_default else None
             if candidate and candidate.is_dir():
                 current = candidate
             else:
                 current = Path.home().resolve()
     else:
-        current = _validate_schema_source_path(raw, settings)
+        current = _validate_schema_source_path(raw, settings, conn)
 
     if not current.is_dir():
         raise HTTPException(status_code=400, detail=f"Folder does not exist: {current}")
 
     parent_path = ""
     if current.parent != current:
-        if _is_path_allowed(current.parent, settings):
+        if _is_path_allowed(current.parent, settings, conn):
             parent_path = str(current.parent)
 
     entries: list[dict[str, Any]] = []
@@ -2154,10 +2164,10 @@ def create_schema_scan_folder(
     settings = get_settings()
     if settings.is_vercel:
         raise HTTPException(status_code=400, detail="Saved local folders are unavailable in serverless staging.")
-    if not settings.schema_scan_enabled:
+    if not resolve_schema_scan_enabled(conn, settings):
         raise HTTPException(status_code=403, detail="Local server scanning is disabled in production.")
 
-    validated = _validate_schema_source_path(body.source_dir, settings)
+    validated = _validate_schema_source_path(body.source_dir, settings, conn)
     now = utc_now_iso()
     existing_count = conn.execute("SELECT COUNT(*) FROM schema_scan_folders").fetchone()[0]
     make_default = 1 if (body.is_default or existing_count == 0) else 0
@@ -2200,7 +2210,7 @@ def create_schema_scan_folder(
         user=user,
         request=request,
     )
-    return {"folder": _serialize_folder_row(row, settings)}
+    return {"folder": _serialize_folder_row(row, settings, conn)}
 
 
 @router.put("/folders/{folder_id}")
@@ -2214,14 +2224,14 @@ def update_schema_scan_folder(
     settings = get_settings()
     if settings.is_vercel:
         raise HTTPException(status_code=400, detail="Saved local folders are unavailable in serverless staging.")
-    if not settings.schema_scan_enabled:
+    if not resolve_schema_scan_enabled(conn, settings):
         raise HTTPException(status_code=403, detail="Local server scanning is disabled in production.")
 
     existing = conn.execute("SELECT * FROM schema_scan_folders WHERE id = ?", (folder_id,)).fetchone()
     if not existing:
         raise HTTPException(status_code=404, detail="Saved scan folder not found")
 
-    validated = _validate_schema_source_path(body.source_dir, settings)
+    validated = _validate_schema_source_path(body.source_dir, settings, conn)
     now = utc_now_iso()
     make_default = 1 if body.is_default else int(existing["is_default"])
     if body.is_default:
@@ -2261,7 +2271,7 @@ def update_schema_scan_folder(
         user=user,
         request=request,
     )
-    return {"folder": _serialize_folder_row(row, settings)}
+    return {"folder": _serialize_folder_row(row, settings, conn)}
 
 
 @router.delete("/folders/{folder_id}")
@@ -2309,7 +2319,7 @@ def scan_saved_folder(
             status_code=400,
             detail="Local Rust scanning is unavailable in serverless staging. Import a JSON snapshot instead.",
         )
-    if not settings.schema_scan_enabled:
+    if not resolve_schema_scan_enabled(conn, settings):
         raise HTTPException(
             status_code=403,
             detail="Local server scanning is disabled in production. Import a JSON snapshot instead.",
@@ -2319,7 +2329,7 @@ def scan_saved_folder(
     if not folder:
         raise HTTPException(status_code=404, detail="Saved scan folder not found")
 
-    validated_src = _validate_schema_source_path(folder["source_dir"], settings)
+    validated_src = _validate_schema_source_path(folder["source_dir"], settings, conn)
     sql_password = body.sql_password if body else ""
 
     try:
@@ -2327,6 +2337,7 @@ def scan_saved_folder(
             source_dir=str(validated_src),
             include_unused=bool(folder["include_unused"]),
             include_orphans=bool(folder["include_orphans"]),
+            scanner_bin=resolve_schema_scanner_path(conn, settings),
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
@@ -2390,7 +2401,7 @@ def scan_saved_folder(
     return {
         **result,
         "sql_warning": sql_warning,
-        "folder": _serialize_folder_row(updated_row, settings),
+        "folder": _serialize_folder_row(updated_row, settings, conn),
     }
 
 
@@ -2407,7 +2418,7 @@ def sync_sql_metadata(
             status_code=400,
             detail="Direct SQL Server sync is unavailable in serverless staging. Import a JSON snapshot instead.",
         )
-    if not settings.schema_scan_enabled:
+    if not resolve_schema_scan_enabled(conn, settings):
         raise HTTPException(
             status_code=403,
             detail="Direct SQL Server sync is disabled in production. Import a JSON snapshot instead.",

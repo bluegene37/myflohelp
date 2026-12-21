@@ -10,6 +10,7 @@ import zipfile
 # from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import Response
+from pydantic import BaseModel
 from ..auth import (
     allowed_audiences_for_user,
     can_view_article,
@@ -17,6 +18,7 @@ from ..auth import (
     require_permission,
     require_roles,
     require_staff,
+    require_super_admin,
 )
 from ..config import ENV_ONLY_SECRET_KEYS, get_settings
 from ..database import get_db, utc_now_iso
@@ -26,6 +28,8 @@ from ..rate_limit import feedback_limiter
 from ..services.audit_service import log_audit
 from ..services.email_service import get_smtp_config, is_valid_email, sanitize_email_header_value
 from ..services.gemini_service import get_gemini_config
+# Gene - Dec 21, 2026: Super Admin environment & file location config table service
+from ..services.runtime_config import apply_env_config_overrides, list_env_config_rows
 
 router = APIRouter(prefix="/api/v1", tags=["feedback-settings"])
 
@@ -415,6 +419,49 @@ def update_app_settings(body: SettingsUpdateRequest, request: Request, user=Depe
             details={"changed_fields": changed_fields},
         )
     return get_app_settings(user=user, conn=conn)
+
+
+# Gene - Dec 21, 2026: Super Admin-only Environment & File Locations table endpoints
+class EnvConfigUpdateRequest(BaseModel):
+    overrides: dict[str, str | int | bool | None]
+
+
+@router.get("/settings/env-config")
+def get_env_config_settings(
+    user=Depends(require_super_admin),
+    conn=Depends(get_db),
+):
+    return {"items": list_env_config_rows(conn, get_settings())}
+
+
+@router.patch("/settings/env-config")
+def update_env_config_settings(
+    body: EnvConfigUpdateRequest,
+    request: Request,
+    user=Depends(require_super_admin),
+    conn=Depends(get_db),
+):
+    now = utc_now_iso()
+    try:
+        updated_keys = apply_env_config_overrides(conn, body.overrides, now)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+    if updated_keys:
+        log_audit(
+            conn,
+            action="settings.env_config_update",
+            entity_type="settings",
+            target_label="Environment & File Locations",
+            summary=f"Updated environment overrides ({', '.join(updated_keys)})",
+            user=user,
+            request=request,
+            details={"updated_keys": updated_keys},
+        )
+    return {
+        "items": list_env_config_rows(conn, get_settings()),
+        "updated_keys": updated_keys,
+    }
 
 
 @router.get("/studio/backup")

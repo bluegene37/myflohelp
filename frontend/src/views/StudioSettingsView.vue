@@ -704,6 +704,183 @@
       </div>
     </div>
 
+    <!-- Gene - Dec 21, 2026: Super Admin-only Environment & File Locations settings table -->
+    <div
+      v-if="auth.isSuperAdmin"
+      class="rounded-2xl border border-[#E2EDE7] bg-white p-6 space-y-4 text-xs dark:border-[#1E332B] dark:bg-[#121F1A]"
+    >
+      <div class="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <div class="flex flex-wrap items-center gap-2">
+            <h2 class="text-base font-bold text-[#10221B] dark:text-[#EDF5F0]">Environment &amp; File Locations</h2>
+            <span class="rounded-full bg-[#ECF7F1] px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wide text-[#077349] dark:bg-[#173026] dark:text-[#72CA9B]">
+              Super Admin Only
+            </span>
+          </div>
+          <p class="mt-0.5 text-[11px] text-[#4B6359] dark:text-[#98B3A7]">
+            Update file paths and non-secret runtime settings directly in SQLite (<code class="font-mono">app_settings</code>) with no restart. Bootstrap settings and API secrets stay read-only in <code class="font-mono">.env</code> and masked.
+          </p>
+        </div>
+
+        <button
+          type="button"
+          :disabled="savingEnvConfig || envDirtyCount === 0"
+          @click="saveEnvConfig"
+          class="myflo-btn-primary !text-xs disabled:opacity-50"
+        >
+          {{ savingEnvConfig ? 'Saving...' : `Save Changes (${envDirtyCount})` }}
+        </button>
+      </div>
+
+      <div class="flex flex-wrap items-center gap-2">
+        <input
+          v-model="envSearch"
+          type="text"
+          placeholder="Search variable name or description..."
+          class="w-full sm:w-72 rounded-lg border border-[#DCEAE2] bg-[#F6FAF8] px-3 py-2 text-xs focus:border-[#0A8F5C] focus:outline-none dark:border-[#1E332B] dark:bg-[#0B1411]"
+        />
+        <div class="flex flex-wrap gap-1.5">
+          <button
+            v-for="cat in envCategories"
+            :key="cat"
+            type="button"
+            @click="envCategory = cat"
+            class="rounded-full border px-2.5 py-1 text-[11px] font-semibold transition"
+            :class="envCategory === cat
+              ? 'border-[#0A8F5C] bg-[#0A8F5C] text-white'
+              : 'border-[#DCEAE2] text-[#4B6359] hover:bg-[#ECF7F1] dark:border-[#1E332B] dark:text-[#98B3A7] dark:hover:bg-[#172821]'"
+          >
+            {{ cat }}
+          </button>
+        </div>
+      </div>
+
+      <div v-if="loadingEnvConfig" class="rounded-xl border border-[#E2EDE7] bg-[#F8FBFA] p-6 text-center text-[#4B6359] dark:border-[#1E332B] dark:bg-[#0B1411]">
+        Loading environment variables...
+      </div>
+
+      <div v-else class="overflow-x-auto rounded-xl border border-[#E2EDE7] dark:border-[#1E332B]">
+        <table class="w-full text-left text-xs">
+          <thead class="border-b border-[#E2EDE7] bg-[#F8FBFA] text-[11px] text-[#4B6359] dark:border-[#1E332B] dark:bg-[#0D1714] dark:text-[#98B3A7]">
+            <tr>
+              <th class="py-2.5 px-3">Variable</th>
+              <th class="py-2.5 px-3">Source / Status</th>
+              <th class="py-2.5 px-3 min-w-[260px]">Value / Override</th>
+              <th class="py-2.5 px-3 text-right">Action</th>
+            </tr>
+          </thead>
+          <tbody class="divide-y divide-[#EEF4F1] dark:divide-[#1E332B]">
+            <tr v-for="item in filteredEnvItems" :key="item.env_key" class="align-top hover:bg-[#FAFCFB] dark:hover:bg-[#162620]/50">
+              <td class="py-2.5 px-3">
+                <div class="font-mono text-[11px] font-bold text-[#10221B] dark:text-[#EDF5F0]">{{ item.env_key }}</div>
+                <div class="text-[11px] font-semibold text-[#077349] dark:text-[#72CA9B]">{{ item.label }}</div>
+                <div class="mt-0.5 text-[10px] text-[#4B6359] dark:text-[#98B3A7]">{{ item.description }}</div>
+              </td>
+              <td class="py-2.5 px-3 whitespace-nowrap">
+                <div class="flex flex-col items-start gap-1">
+                  <span
+                    class="rounded-full px-2 py-0.5 text-[10px] font-bold"
+                    :class="item.source === 'db'
+                      ? 'bg-sky-50 text-sky-700 dark:bg-sky-950/50 dark:text-sky-300'
+                      : item.source === 'env'
+                        ? 'bg-[#ECF7F1] text-[#077349] dark:bg-[#173026] dark:text-[#72CA9B]'
+                        : 'bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300'"
+                  >
+                    {{ item.source === 'db' ? 'Settings DB' : (item.source === 'env' ? '.env' : 'Default') }}
+                  </span>
+                  <span
+                    v-if="item.path_exists !== null && item.path_exists !== undefined"
+                    class="rounded-full px-2 py-0.5 text-[10px] font-bold"
+                    :class="item.path_exists
+                      ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950/50 dark:text-emerald-300'
+                      : 'bg-amber-50 text-amber-800 dark:bg-amber-950/50 dark:text-amber-300'"
+                  >
+                    {{ item.path_exists ? 'Found' : 'Missing' }}
+                  </span>
+                </div>
+              </td>
+              <td class="py-2.5 px-3">
+                <template v-if="item.is_secret">
+                  <span class="inline-block rounded-lg border border-[#DCEAE2] bg-[#F6FAF8] px-2.5 py-1.5 font-mono text-[11px] text-[#4B6359] dark:border-[#1E332B] dark:bg-[#0B1411] dark:text-[#98B3A7]">
+                    {{ item.is_set ? `Configured in .env (${item.env_value})` : 'Not set in .env' }}
+                  </span>
+                </template>
+                <template v-else-if="!item.editable">
+                  <div class="rounded-lg border border-[#DCEAE2] bg-[#F6FAF8] px-2.5 py-1.5 font-mono text-[11px] text-[#4B6359] dark:border-[#1E332B] dark:bg-[#0B1411] dark:text-[#98B3A7]">
+                    {{ item.value || '(blank)' }}
+                  </div>
+                </template>
+                <template v-else-if="item.value_type === 'bool'">
+                  <select
+                    v-model="envDrafts[item.env_key]"
+                    class="w-full rounded-lg border border-[#DCEAE2] bg-[#F6FAF8] px-2.5 py-1.5 font-mono text-[11px] dark:border-[#1E332B] dark:bg-[#0B1411]"
+                  >
+                    <option value="">(inherit .env: {{ item.env_value || 'blank' }})</option>
+                    <option value="true">true</option>
+                    <option value="false">false</option>
+                  </select>
+                </template>
+                <template v-else-if="item.value_type === 'select'">
+                  <select
+                    v-model="envDrafts[item.env_key]"
+                    class="w-full rounded-lg border border-[#DCEAE2] bg-[#F6FAF8] px-2.5 py-1.5 font-mono text-[11px] dark:border-[#1E332B] dark:bg-[#0B1411]"
+                  >
+                    <option
+                      v-for="opt in item.options"
+                      :key="`${item.env_key}-${opt || 'auto'}`"
+                      :value="opt"
+                    >
+                      {{ opt === '' ? `(auto / inherit .env: ${item.env_value || 'blank'})` : opt }}
+                    </option>
+                  </select>
+                </template>
+                <template v-else-if="item.value_type === 'int'">
+                  <input
+                    v-model="envDrafts[item.env_key]"
+                    type="number"
+                    :min="item.min_val"
+                    :max="item.max_val"
+                    :placeholder="item.env_value || 'Default'"
+                    class="w-full rounded-lg border border-[#DCEAE2] bg-[#F6FAF8] px-2.5 py-1.5 font-mono text-[11px] focus:border-[#0A8F5C] focus:outline-none dark:border-[#1E332B] dark:bg-[#0B1411]"
+                  />
+                </template>
+                <template v-else>
+                  <input
+                    v-model="envDrafts[item.env_key]"
+                    type="text"
+                    :placeholder="item.env_value ? `.env: ${item.env_value}` : 'Not set (blank)'"
+                    class="w-full rounded-lg border border-[#DCEAE2] bg-[#F6FAF8] px-2.5 py-1.5 font-mono text-[11px] focus:border-[#0A8F5C] focus:outline-none dark:border-[#1E332B] dark:bg-[#0B1411]"
+                  />
+                  <div v-if="item.source === 'db' && item.env_value" class="mt-1 text-[10px] text-[#4B6359] dark:text-[#98B3A7]">
+                    .env fallback: <code class="font-mono">{{ item.env_value }}</code>
+                  </div>
+                </template>
+              </td>
+              <td class="py-2.5 px-3 text-right whitespace-nowrap">
+                <button
+                  v-if="item.editable && item.source === 'db'"
+                  type="button"
+                  :disabled="savingEnvConfig"
+                  @click="resetEnvConfigKey(item.env_key)"
+                  class="rounded-lg border border-[#DCEAE2] bg-white px-2 py-1 text-[10px] font-semibold text-[#4B6359] hover:bg-[#ECF7F1] hover:text-[#077349] dark:border-[#1E332B] dark:bg-[#0B1411] dark:text-[#98B3A7]"
+                >
+                  Reset
+                </button>
+                <span v-else-if="!item.editable" class="text-[10px] text-[#789689]">
+                  Read-only (.env)
+                </span>
+              </td>
+            </tr>
+            <tr v-if="!filteredEnvItems.length">
+              <td colspan="4" class="py-6 text-center text-[#4B6359] dark:text-[#98B3A7]">
+                No environment variables match the current filter.
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+
     <!-- Gene - Dec, 17, 2026: Modal to email a staff user a one-time password change and login link -->
     <Teleport to="body">
       <div
@@ -980,6 +1157,112 @@ const sendingUserEmail = ref(false)
 const generatedResetUrl = ref('')
 const generatingResetLink = ref(false)
 const copiedResetLink = ref(false)
+// Gene - Dec 21, 2026: Super Admin Environment & File Locations table state
+const envConfigItems = ref([])
+const envDrafts = reactive({})
+const envSearch = ref('')
+const envCategory = ref('All')
+const loadingEnvConfig = ref(false)
+const savingEnvConfig = ref(false)
+
+const envCategories = computed(() => {
+  const seen = new Set()
+  for (const item of envConfigItems.value) {
+    if (item.category) seen.add(item.category)
+  }
+  return ['All', ...Array.from(seen)]
+})
+
+const filteredEnvItems = computed(() => {
+  const q = envSearch.value.trim().toLowerCase()
+  return envConfigItems.value.filter((item) => {
+    if (envCategory.value !== 'All' && item.category !== envCategory.value) return false
+    if (!q) return true
+    return `${item.env_key} ${item.label} ${item.description} ${item.value} ${item.category}`
+      .toLowerCase()
+      .includes(q)
+  })
+})
+
+const envDirtyKeys = computed(() => {
+  const dirty = []
+  for (const item of envConfigItems.value) {
+    if (!item.editable) continue
+    const draft = String(envDrafts[item.env_key] ?? '').trim()
+    const saved = String(item.db_value ?? '').trim()
+    if (draft !== saved) dirty.push(item.env_key)
+  }
+  return dirty
+})
+
+const envDirtyCount = computed(() => envDirtyKeys.value.length)
+
+function syncEnvDrafts(items) {
+  for (const k of Object.keys(envDrafts)) {
+    delete envDrafts[k]
+  }
+  for (const item of items || []) {
+    if (!item.editable) continue
+    envDrafts[item.env_key] = item.db_value ?? ''
+  }
+}
+
+async function loadEnvConfig() {
+  if (!auth.isSuperAdmin) return
+  loadingEnvConfig.value = true
+  try {
+    const res = await apiRequest('/api/v1/settings/env-config')
+    envConfigItems.value = res.items || []
+    syncEnvDrafts(envConfigItems.value)
+  } catch (err) {
+    ui.notify(err.message || 'Failed to load environment settings', 'error')
+  } finally {
+    loadingEnvConfig.value = false
+  }
+}
+
+async function saveEnvConfig() {
+  if (!auth.isSuperAdmin || !envDirtyKeys.value.length) return
+  savingEnvConfig.value = true
+  try {
+    const overrides = {}
+    for (const key of envDirtyKeys.value) {
+      const val = String(envDrafts[key] ?? '').trim()
+      overrides[key] = val === '' ? null : val
+    }
+    const res = await apiRequest('/api/v1/settings/env-config', {
+      method: 'PATCH',
+      body: { overrides }
+    })
+    envConfigItems.value = res.items || []
+    syncEnvDrafts(envConfigItems.value)
+    await Promise.all([load(), runtime.loadRuntime()])
+    ui.notify(`Updated ${res.updated_keys?.length || 0} environment setting(s)`)
+  } catch (err) {
+    ui.notify(err.message || 'Failed to save environment settings', 'error')
+  } finally {
+    savingEnvConfig.value = false
+  }
+}
+
+async function resetEnvConfigKey(envKey) {
+  if (!auth.isSuperAdmin || !envKey) return
+  savingEnvConfig.value = true
+  try {
+    const res = await apiRequest('/api/v1/settings/env-config', {
+      method: 'PATCH',
+      body: { overrides: { [envKey]: null } }
+    })
+    envConfigItems.value = res.items || []
+    syncEnvDrafts(envConfigItems.value)
+    await Promise.all([load(), runtime.loadRuntime()])
+    ui.notify(`Reset ${envKey} to .env / default`)
+  } catch (err) {
+    ui.notify(err.message || 'Failed to reset setting', 'error')
+  } finally {
+    savingEnvConfig.value = false
+  }
+}
 
 // Gene - Dec 18, 2026: Track Gmail provider selection alongside Resend and Mandrill
 const isGmail = computed(() => settings.email_provider === 'gmail')
@@ -1661,6 +1944,7 @@ function handleEscape(e) {
 // onMounted(load)
 onMounted(() => {
   load()
+  if (auth.isSuperAdmin) loadEnvConfig()
   window.addEventListener('keydown', handleEscape)
 })
 onBeforeUnmount(() => {

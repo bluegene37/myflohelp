@@ -65,6 +65,95 @@
       </div>
     </div>
 
+    <!-- Gene - Dec 21, 2026: Live snapshot upload progress bar, processing spinner, and persistent result banner -->
+    <div
+      v-if="snapshotUpload.phase !== 'idle'"
+      class="rounded-2xl border p-4 text-xs shadow-sm transition"
+      :class="snapshotUpload.phase === 'done'
+        ? 'border-[#86D1AE] bg-[#ECF7F1] text-[#055C3A] dark:border-[#245A43] dark:bg-[#132920] dark:text-[#A7F3D0]'
+        : snapshotUpload.phase === 'error'
+          ? 'border-rose-300 bg-rose-50 text-rose-900 dark:border-rose-800 dark:bg-rose-950/40 dark:text-rose-200'
+          : 'border-sky-200 bg-sky-50 text-sky-900 dark:border-sky-900/70 dark:bg-sky-950/30 dark:text-sky-100'"
+    >
+      <div class="flex flex-wrap items-start justify-between gap-3">
+        <div class="flex min-w-0 flex-1 items-start gap-2.5">
+          <RefreshCw
+            v-if="snapshotUpload.phase === 'uploading' || snapshotUpload.phase === 'processing'"
+            class="mt-0.5 h-4 w-4 shrink-0 animate-spin text-[#0A8F5C]"
+          />
+          <CheckCircle2
+            v-else-if="snapshotUpload.phase === 'done'"
+            class="mt-0.5 h-4 w-4 shrink-0 text-[#0A8F5C]"
+          />
+          <AlertCircle
+            v-else
+            class="mt-0.5 h-4 w-4 shrink-0 text-rose-600 dark:text-rose-400"
+          />
+          <div class="min-w-0 flex-1 space-y-1">
+            <div class="flex flex-wrap items-center gap-2 font-bold">
+              <template v-if="snapshotUpload.phase === 'uploading'">
+                Uploading {{ snapshotUpload.fileName }} ({{ snapshotUpload.percent }}%)
+              </template>
+              <template v-else-if="snapshotUpload.phase === 'processing'">
+                Upload complete (100%) — Processing &amp; saving snapshot into database...
+              </template>
+              <template v-else-if="snapshotUpload.phase === 'done'">
+                Snapshot uploaded and imported: {{ snapshotUpload.result?.fileName }}
+              </template>
+              <template v-else>
+                Snapshot upload failed: {{ snapshotUpload.fileName }}
+              </template>
+              <span class="rounded-full bg-black/5 px-2 py-0.5 font-mono text-[10px] font-semibold dark:bg-white/10">
+                {{ formatElapsed(snapshotUpload.phase === 'done' ? (snapshotUpload.result?.elapsedSec || snapshotUpload.elapsedSec) : snapshotUpload.elapsedSec) }}
+              </span>
+            </div>
+
+            <div v-if="snapshotUpload.phase === 'uploading'" class="space-y-1.5">
+              <div class="text-[11px] opacity-85">
+                Sending {{ formatBytes(snapshotUpload.loadedBytes) }} / {{ formatBytes(snapshotUpload.fileSize) }}. Keep this tab open until import finishes.
+              </div>
+              <div class="h-2 w-full overflow-hidden rounded-full bg-black/10 dark:bg-white/10">
+                <div
+                  class="h-full rounded-full bg-[#0A8F5C] transition-all duration-200"
+                  :style="{ width: `${snapshotUpload.percent}%` }"
+                ></div>
+              </div>
+            </div>
+
+            <div v-else-if="snapshotUpload.phase === 'processing'" class="space-y-1.5">
+              <div class="text-[11px] opacity-85">
+                Importing tables, links, programs, and converted SQL tasks for {{ formatBytes(snapshotUpload.fileSize) }}. Large snapshots can take 1–2 minutes.
+              </div>
+              <div class="h-2 w-full overflow-hidden rounded-full bg-black/10 dark:bg-white/10">
+                <div class="h-full w-full animate-pulse rounded-full bg-[#0A8F5C]/80"></div>
+              </div>
+            </div>
+
+            <div v-else-if="snapshotUpload.phase === 'done' && snapshotUpload.result" class="text-[11px]">
+              Imported <strong>{{ snapshotUpload.result.tables.toLocaleString() }}</strong> tables,
+              <strong>{{ snapshotUpload.result.links.toLocaleString() }}</strong> links,
+              <strong>{{ snapshotUpload.result.programs.toLocaleString() }}</strong> programs, and
+              <strong>{{ snapshotUpload.result.sqlTasks.toLocaleString() }}</strong> SQL tasks.
+            </div>
+
+            <div v-else-if="snapshotUpload.phase === 'error'" class="text-[11px]">
+              {{ snapshotUpload.error }}
+            </div>
+          </div>
+        </div>
+
+        <button
+          v-if="!snapshotUpload.active"
+          type="button"
+          @click="dismissSnapshotUploadBanner"
+          class="rounded-lg p-1 opacity-70 hover:bg-black/5 hover:opacity-100 dark:hover:bg-white/10"
+          title="Dismiss"
+        >
+          <X class="h-4 w-4" />
+        </button>
+      </div>
+    </div>
+
     <!-- Gene - Dec 19, 2026: 2-Way Update Panel (Way 1: Saved Folders 1-Click Scan, Way 2: Import / Export JSON) -->
     <div
       v-if="canScan && showUpdatePanel"
@@ -193,16 +282,45 @@
             <h3 class="text-xs font-bold text-[#10221B] dark:text-[#EDF5F0]">Import or Export Snapshot</h3>
           </div>
           <label
-            @dragover.prevent="snapshotDragging = true"
+            @dragover.prevent="!snapshotUpload.active && (snapshotDragging = true)"
             @dragleave.prevent="snapshotDragging = false"
             @drop.prevent="handleSnapshotDrop"
-            class="flex cursor-pointer flex-col items-center justify-center rounded-xl border-2 border-dashed p-5 text-center transition"
-            :class="snapshotDragging ? 'border-[#0A8F5C] bg-[#ECF7F1]' : 'border-[#DCEAE2] bg-[#F8FCFA] hover:border-[#0A8F5C] dark:border-[#1E332B] dark:bg-[#0D1714]'"
+            class="flex flex-col items-center justify-center rounded-xl border-2 border-dashed p-5 text-center transition"
+            :class="snapshotUpload.active
+              ? 'cursor-wait border-[#0A8F5C] bg-[#ECF7F1]/70 dark:bg-[#173026]/60'
+              : snapshotDragging
+                ? 'cursor-pointer border-[#0A8F5C] bg-[#ECF7F1]'
+                : 'cursor-pointer border-[#DCEAE2] bg-[#F8FCFA] hover:border-[#0A8F5C] dark:border-[#1E332B] dark:bg-[#0D1714]'"
           >
-            <Upload class="h-6 w-6 text-[#0A8F5C]" />
-            <span class="mt-2 text-xs font-bold text-[#10221B] dark:text-[#EDF5F0]">Drop or click to import a JSON snapshot</span>
-            <span class="mt-0.5 text-[10px] text-[#4B6359] dark:text-[#98B3A7]">Useful on cloud servers or when sharing a scan from another PC</span>
-            <input type="file" accept=".json,application/json" class="hidden" @change="handleImportJson" />
+            <RefreshCw v-if="snapshotUpload.active" class="h-6 w-6 animate-spin text-[#0A8F5C]" />
+            <Upload v-else class="h-6 w-6 text-[#0A8F5C]" />
+            <template v-if="snapshotUpload.phase === 'uploading'">
+              <span class="mt-2 text-xs font-bold text-[#10221B] dark:text-[#EDF5F0]">
+                Uploading {{ snapshotUpload.fileName }} ({{ snapshotUpload.percent }}%)
+              </span>
+              <span class="mt-0.5 text-[10px] text-[#4B6359] dark:text-[#98B3A7]">
+                {{ formatBytes(snapshotUpload.loadedBytes) }} / {{ formatBytes(snapshotUpload.fileSize) }} &bull; {{ formatElapsed(snapshotUpload.elapsedSec) }}
+              </span>
+              <div class="mt-2 h-1.5 w-full max-w-[220px] overflow-hidden rounded-full bg-black/10 dark:bg-white/10">
+                <div class="h-full rounded-full bg-[#0A8F5C] transition-all duration-200" :style="{ width: `${snapshotUpload.percent}%` }"></div>
+              </div>
+            </template>
+            <template v-else-if="snapshotUpload.phase === 'processing'">
+              <span class="mt-2 text-xs font-bold text-[#10221B] dark:text-[#EDF5F0]">
+                Processing &amp; importing snapshot...
+              </span>
+              <span class="mt-0.5 text-[10px] text-[#4B6359] dark:text-[#98B3A7]">
+                Upload complete (100%) &bull; {{ formatElapsed(snapshotUpload.elapsedSec) }} elapsed
+              </span>
+              <div class="mt-2 h-1.5 w-full max-w-[220px] overflow-hidden rounded-full bg-black/10 dark:bg-white/10">
+                <div class="h-full w-full animate-pulse rounded-full bg-[#0A8F5C]/80"></div>
+              </div>
+            </template>
+            <template v-else>
+              <span class="mt-2 text-xs font-bold text-[#10221B] dark:text-[#EDF5F0]">Drop or click to import a JSON snapshot</span>
+              <span class="mt-0.5 text-[10px] text-[#4B6359] dark:text-[#98B3A7]">Useful on cloud servers or when sharing a scan from another PC</span>
+            </template>
+            <input type="file" accept=".json,application/json" class="hidden" :disabled="snapshotUpload.active" @change="handleImportJson" />
           </label>
           <div v-if="scan" class="flex justify-end">
             <button type="button" @click="exportSnapshot" class="myflo-btn-secondary !py-1.5 !px-3 !text-[11px]">
@@ -234,10 +352,11 @@
           <FolderPlus class="h-3.5 w-3.5" />
           Way 1: Add &amp; Scan a Folder
         </button>
-        <label v-if="canScan" class="myflo-btn-secondary !text-xs cursor-pointer">
-          <Upload class="h-3.5 w-3.5" />
-          Way 2: Import JSON Snapshot
-          <input type="file" accept=".json,application/json" class="hidden" @change="handleImportJson" />
+        <label v-if="canScan" class="myflo-btn-secondary !text-xs" :class="snapshotUpload.active ? 'cursor-wait opacity-60' : 'cursor-pointer'">
+          <RefreshCw v-if="snapshotUpload.active" class="h-3.5 w-3.5 animate-spin" />
+          <Upload v-else class="h-3.5 w-3.5" />
+          {{ snapshotUpload.active ? (snapshotUpload.phase === 'processing' ? 'Importing...' : `Uploading ${snapshotUpload.percent}%...`) : 'Way 2: Import JSON Snapshot' }}
+          <input type="file" accept=".json,application/json" class="hidden" :disabled="snapshotUpload.active" @change="handleImportJson" />
         </label>
       </div>
     </div>
@@ -2460,9 +2579,11 @@
 
 <script setup>
 // Gene - Dec 19, 2026: State and API wiring for the Studio Database Map view
-import { computed, onMounted, reactive, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import {
+  AlertCircle,
   ArrowLeft,
+  CheckCircle2,
   // Gene - Dec, 19, 2026: icon for View SQL buttons
   Code2,
   Database,
@@ -2487,7 +2608,7 @@ import ProgramGraphCanvas from '@/components/studio/ProgramGraphCanvas.vue'
 // Gene - Dec, 19, 2026: SQL viewer panel inside Database Map program details
 import ProgramSqlPanel from '@/components/studio/ProgramSqlPanel.vue'
 import SchemaGraphCanvas from '@/components/studio/SchemaGraphCanvas.vue'
-import { apiRequest } from '@/services/api'
+import { apiRequest, apiUpload } from '@/services/api'
 import { useAuthStore } from '@/stores/auth'
 import { useUiStore } from '@/stores/ui'
 
@@ -2516,6 +2637,19 @@ const showUpdatePanel = ref(false)
 const savedFolders = ref([])
 const scanningFolderId = ref(null)
 const snapshotDragging = ref(false)
+// Gene - Dec 21, 2026: track live snapshot upload progress, processing phase, and completion summary
+const snapshotUpload = reactive({
+  active: false,
+  phase: 'idle', // idle | uploading | processing | done | error
+  fileName: '',
+  fileSize: 0,
+  loadedBytes: 0,
+  percent: 0,
+  elapsedSec: 0,
+  error: '',
+  result: null
+})
+let snapshotUploadTimer = null
 const folderModalOpen = ref(false)
 const editingFolderId = ref(null)
 const savingFolder = ref(false)
@@ -3259,8 +3393,44 @@ async function runSavedFolderScan(folder, sqlPassword = '') {
   }
 }
 
+function formatBytes(bytes) {
+  const num = Number(bytes || 0)
+  if (num >= 1024 * 1024) return `${(num / (1024 * 1024)).toFixed(1)} MB`
+  if (num >= 1024) return `${(num / 1024).toFixed(0)} KB`
+  return `${num} B`
+}
+
+function formatElapsed(sec) {
+  const total = Math.max(0, Math.floor(Number(sec || 0)))
+  const mins = Math.floor(total / 60)
+  const rem = total % 60
+  return `${mins}:${String(rem).padStart(2, '0')}`
+}
+
+function startSnapshotUploadTimer() {
+  stopSnapshotUploadTimer()
+  const startedAt = Date.now()
+  snapshotUploadTimer = setInterval(() => {
+    snapshotUpload.elapsedSec = Math.floor((Date.now() - startedAt) / 1000)
+  }, 500)
+}
+
+function stopSnapshotUploadTimer() {
+  if (snapshotUploadTimer) {
+    clearInterval(snapshotUploadTimer)
+    snapshotUploadTimer = null
+  }
+}
+
+function dismissSnapshotUploadBanner() {
+  snapshotUpload.phase = 'idle'
+  snapshotUpload.error = ''
+  snapshotUpload.result = null
+}
+
 function handleSnapshotDrop(event) {
   snapshotDragging.value = false
+  if (snapshotUpload.active) return
   const file = event.dataTransfer?.files?.[0]
   if (file) importSnapshotFile(file)
 }
@@ -3344,21 +3514,55 @@ async function handleImportJson(event) {
 }
 
 async function importSnapshotFile(file) {
+  if (snapshotUpload.active) return
   const fd = new FormData()
   fd.append('file', file)
+  snapshotUpload.active = true
+  snapshotUpload.phase = 'uploading'
+  snapshotUpload.fileName = file.name || 'snapshot.json'
+  snapshotUpload.fileSize = Number(file.size || 0)
+  snapshotUpload.loadedBytes = 0
+  snapshotUpload.percent = 0
+  snapshotUpload.elapsedSec = 0
+  snapshotUpload.error = ''
+  snapshotUpload.result = null
+  startSnapshotUploadTimer()
   try {
-    await apiRequest('/api/v1/schema-map/import-json', {
-      method: 'POST',
-      body: fd,
-      isFormData: true,
-      timeoutMs: 120000
+    const res = await apiUpload('/api/v1/schema-map/import-json', fd, {
+      timeoutMs: 600000,
+      onProgress: ({ loaded, total, percent, phase }) => {
+        snapshotUpload.loadedBytes = loaded
+        if (total > 0) snapshotUpload.fileSize = total
+        snapshotUpload.percent = percent
+        snapshotUpload.phase = phase
+      }
     })
+    snapshotUpload.phase = 'done'
+    snapshotUpload.percent = 100
+    snapshotUpload.result = {
+      fileName: file.name || 'snapshot.json',
+      fileSize: Number(file.size || 0),
+      elapsedSec: snapshotUpload.elapsedSec,
+      tables: Number(res?.scan?.tables_count || 0),
+      links: Number(res?.scan?.links_count || 0),
+      programs: Number(res?.scan?.programs_scanned || 0),
+      sqlTasks: Number(res?.scan?.sql_tasks_count || 0)
+    }
     ui.notify('Schema snapshot imported.', 'success')
     await resetAfterSchemaUpdate()
   } catch (err) {
-    ui.notify(err.message || 'Snapshot import failed', 'error')
+    snapshotUpload.phase = 'error'
+    snapshotUpload.error = err.message || 'Snapshot import failed'
+    ui.notify(snapshotUpload.error, 'error')
+  } finally {
+    stopSnapshotUploadTimer()
+    snapshotUpload.active = false
   }
 }
+
+onBeforeUnmount(() => {
+  stopSnapshotUploadTimer()
+})
 
 onMounted(async () => {
   await Promise.all([loadSummary(), loadFolders()])
