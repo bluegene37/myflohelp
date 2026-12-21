@@ -110,6 +110,7 @@
         <!-- Right Controls -->
         <div class="flex flex-wrap items-center gap-1.5">
           <button
+            v-if="!externalTasksPane || isFullscreen"
             type="button"
             @click="tasksPaneOpen = !tasksPaneOpen"
             class="inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-[11px] font-semibold transition"
@@ -194,9 +195,9 @@
         </div>
       </div>
 
-      <!-- Compact Inspector Quick Strip (embedded mode when inspector is collapsed) -->
+      <!-- Compact Inspector Quick Strip (when inspector is collapsed) -->
       <div
-        v-if="!isWideWorkbench && hasInspectorContent && !inspectorPaneOpen"
+        v-if="hasInspectorContent && !inspectorPaneOpen"
         class="flex flex-wrap items-center gap-1.5 rounded-xl border border-[#E2EDE7] bg-[#F8FBFA] px-3 py-1.5 text-[11px] dark:border-[#1E332B] dark:bg-[#111D18]"
       >
         <span class="font-semibold text-[#4B6359] dark:text-[#98B3A7]">Quick inspect:</span>
@@ -240,7 +241,7 @@
       >
         <!-- Left Pane: Task Hierarchy Tree -->
         <aside
-          v-if="tasksPaneOpen"
+          v-if="showInternalTasksPane"
           class="flex min-h-0 flex-col rounded-2xl border border-[#E2EDE7] bg-white p-2.5 dark:border-[#1E332B] dark:bg-[#0E1814]"
           :class="isFullscreen ? 'h-full overflow-hidden' : ''"
         >
@@ -594,7 +595,6 @@
               </button>
             </div>
             <button
-              v-if="!isWideWorkbench"
               type="button"
               @click="inspectorPaneOpen = false"
               class="rounded p-1 text-[#4B6359] hover:bg-[#ECF7F1] dark:text-[#98B3A7]"
@@ -939,12 +939,24 @@ const props = defineProps({
   initialCallerId: { type: Number, default: null },
   standalone: { type: Boolean, default: false },
   canScan: { type: Boolean, default: false },
-  scanning: { type: Boolean, default: false }
+  scanning: { type: Boolean, default: false },
+  // Gene - Dec 21, 2026: allow parent column to host the child task tree
+  externalTasksPane: { type: Boolean, default: false },
+  selectedTaskKey: { type: String, default: undefined },
+  hideLogicOnly: { type: Boolean, default: undefined }
 })
 
-const emit = defineEmits(['open-program', 'open-table', 'trigger-scan', 'open-workbench'])
+const emit = defineEmits(['open-program', 'open-table', 'trigger-scan', 'open-workbench', 'update:selectedTaskKey', 'update:hideLogicOnly'])
 
-const selectedTaskKey = ref('all')
+// Gene - Dec 21, 2026: support syncing selected task and SQL-only filter with parent column
+const internalSelectedTaskKey = ref('all')
+const selectedTaskKey = computed({
+  get: () => (props.selectedTaskKey !== undefined ? props.selectedTaskKey : internalSelectedTaskKey.value),
+  set: (val) => {
+    internalSelectedTaskKey.value = val
+    emit('update:selectedTaskKey', val)
+  }
+})
 const injectValues = ref(false)
 const paramValues = reactive({})
 const activeCallerKey = ref('')
@@ -955,7 +967,17 @@ let copyTimer = null
 const tasksPaneOpen = ref(true)
 const inspectorPaneOpen = ref(false)
 const inspectorTab = ref('params')
-const hideLogicOnly = ref(false)
+const internalHideLogicOnly = ref(false)
+const hideLogicOnly = computed({
+  get: () => (props.hideLogicOnly !== undefined ? props.hideLogicOnly : internalHideLogicOnly.value),
+  set: (val) => {
+    internalHideLogicOnly.value = val
+    emit('update:hideLogicOnly', val)
+  }
+})
+const showInternalTasksPane = computed(() =>
+  (!props.externalTasksPane || isFullscreen.value) && tasksPaneOpen.value
+)
 const taskSearch = ref('')
 const collapsedHierarchies = reactive(new Set())
 const callerSearch = ref('')
@@ -1166,7 +1188,7 @@ const activeMatchLineNum = computed(() => {
 })
 
 const workbenchGridClass = computed(() => {
-  const showLeft = tasksPaneOpen.value
+  const showLeft = showInternalTasksPane.value
   const showRight = hasInspectorContent.value && inspectorPaneOpen.value
   if (isWideWorkbench.value) {
     if (showLeft && showRight) return 'grid-cols-1 lg:grid-cols-[16.5rem_minmax(0,1fr)_19rem] xl:grid-cols-[17.5rem_minmax(0,1fr)_20rem]'
@@ -1413,7 +1435,8 @@ watch(
     }
 
     ensureValidInspectorTab()
-    inspectorPaneOpen.value = props.standalone && hasInspectorContent.value
+    // Gene - Dec 21, 2026: keep Inspector collapsed by default to maximize SQL canvas width unless caller args are preselected
+    inspectorPaneOpen.value = Boolean(props.initialCallerId) && hasInspectorContent.value
   },
   { immediate: true }
 )

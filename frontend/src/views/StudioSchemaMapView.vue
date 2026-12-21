@@ -1486,12 +1486,12 @@
               <option value="W">Browser (W)</option>
             </select>
             <select v-model="programFilters.sort" @change="resetProgramPageAndLoad" class="rounded-lg border border-[#DCEAE2] bg-[#F6FAF8] px-2.5 py-1.5 text-[11px] dark:border-[#1E332B] dark:bg-[#0B1411]">
+              <option value="id">Program ID</option>
               <option value="sql">Most SQL Tasks</option>
               <option value="tables">Most Tables</option>
               <option value="calls">Most Program Calls</option>
               <option value="links">Most Column Links</option>
               <option value="name">Name (A-Z)</option>
-              <option value="id">Program ID</option>
             </select>
           </div>
         </div>
@@ -1787,12 +1787,12 @@
               </select>
             </div>
             <select v-model="programFilters.sort" @change="resetProgramPageAndLoad" class="w-full rounded-lg border border-[#DCEAE2] bg-[#F6FAF8] px-2 py-1.5 text-[11px] dark:border-[#1E332B] dark:bg-[#0B1411]">
+              <option value="id">Sort: Program ID</option>
               <option value="sql">Sort: Most SQL Tasks</option>
               <option value="tables">Sort: Most Tables</option>
               <option value="calls">Sort: Most Program Calls</option>
               <option value="links">Sort: Most Column Links</option>
               <option value="name">Sort: Name (A-Z)</option>
-              <option value="id">Sort: Program ID</option>
             </select>
           </div>
 
@@ -2145,7 +2145,7 @@
       <div
         v-if="mainTab === 'sql'"
         class="grid grid-cols-1 gap-4"
-        :class="sqlPickerOpen ? 'lg:grid-cols-[17.5rem_minmax(0,1fr)] xl:grid-cols-[19rem_minmax(0,1fr)]' : 'grid-cols-1'"
+        :class="sqlPickerOpen ? 'lg:grid-cols-[19rem_minmax(0,1fr)] xl:grid-cols-[21rem_minmax(0,1fr)]' : 'grid-cols-1'"
       >
         <div v-if="sqlPickerOpen" class="space-y-3">
           <div class="rounded-2xl border border-[#E2EDE7] bg-white p-3.5 space-y-2.5 text-xs dark:border-[#1E332B] dark:bg-[#121F1A]">
@@ -2184,11 +2184,11 @@
                 <option v-for="f in facets.program_folders" :key="`sqlf-${f.raw || '__root__'}`" :value="f.raw || '__root__'">{{ f.name }} ({{ f.count }})</option>
               </select>
               <select v-model="programFilters.sort" @change="resetProgramPageAndLoad" class="rounded-lg border border-[#DCEAE2] bg-[#F6FAF8] px-2 py-1.5 text-[11px] dark:border-[#1E332B] dark:bg-[#0B1411]">
+                <option value="id">Sort: Program ID</option>
                 <option value="sql">Sort: Most SQL Tasks</option>
                 <option value="tables">Sort: Most Tables</option>
                 <option value="calls">Sort: Most Program Calls</option>
                 <option value="name">Sort: Name (A-Z)</option>
-                <option value="id">Sort: Program ID</option>
               </select>
             </div>
           </div>
@@ -2199,33 +2199,113 @@
               <span>Page {{ programPage }} / {{ Math.max(1, Math.ceil(programsTotal / 40)) }}</span>
             </div>
             <div v-if="loadingPrograms" class="p-6 text-center text-xs text-[#4B6359]">Loading programs...</div>
-            <div v-else-if="!programsList.length" class="p-6 text-center text-xs text-[#4B6359]">No programs match the current filter.</div>
-            <div v-else class="divide-y divide-[#EEF4F1] max-h-[580px] overflow-y-auto dark:divide-[#1E332B]">
-              <button
+            <div v-else-if="!programsList.length && !(selectedProgramId && activeSqlProgramSummary)" class="p-6 text-center text-xs text-[#4B6359]">No programs match the current filter.</div>
+            <div v-else class="divide-y divide-[#EEF4F1] max-h-[680px] overflow-y-auto dark:divide-[#1E332B]">
+              <!-- Gene - Dec 21, 2026: pin active program with inline child tasks when it is not on the current list page -->
+              <div
+                v-if="selectedProgramId && !selectedProgramInSqlList && activeSqlProgramSummary"
+                class="bg-[#ECF7F1]/70 dark:bg-[#173026]/70"
+              >
+                <div class="flex items-start gap-1 border-l-4 border-l-[#0A8F5C] px-2 py-2.5">
+                  <button
+                    type="button"
+                    @click.stop="sqlActiveProgramExpanded = !sqlActiveProgramExpanded"
+                    class="mt-0.5 shrink-0 rounded p-0.5 text-[#077349] hover:bg-black/5 dark:text-[#72CA9B] dark:hover:bg-white/10"
+                    :title="sqlActiveProgramExpanded ? 'Collapse child tasks' : 'Expand child tasks'"
+                  >
+                    <ChevronDown v-if="sqlActiveProgramExpanded" class="h-3.5 w-3.5" />
+                    <ChevronRight v-else class="h-3.5 w-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    @click="handleSqlProgramClick(activeSqlProgramSummary.program_id)"
+                    class="min-w-0 flex-1 text-left"
+                  >
+                    <div class="flex items-center justify-between gap-1.5">
+                      <span class="truncate text-xs font-bold text-[#10221B] dark:text-[#EDF5F0]">
+                        <span class="font-mono text-[10px] text-[#0A8F5C]">#{{ activeSqlProgramSummary.program_id }}</span>
+                        {{ activeSqlProgramSummary.name }}
+                      </span>
+                      <span class="shrink-0 rounded-full bg-[#0A8F5C] px-1.5 py-0.5 text-[9px] font-bold text-white">
+                        Active
+                      </span>
+                    </div>
+                    <div class="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[10px] text-[#4B6359] dark:text-[#98B3A7]">
+                      <span class="font-mono">{{ activeSqlProgramSummary.filename }}</span>
+                      <span v-if="activeSqlProgramSummary.folder_name" class="truncate">&bull; {{ activeSqlProgramSummary.folder_name }}</span>
+                    </div>
+                  </button>
+                </div>
+                <div
+                  v-if="sqlActiveProgramExpanded"
+                  class="border-t border-[#DCEAE2] bg-[#F8FCFA] px-2 py-2 dark:border-[#1E332B] dark:bg-[#0D1714]"
+                >
+                  <ProgramTaskTree
+                    :program-id="activeSqlProgramSummary.program_id"
+                    :tasks="programSqlData?.program?.program_id === activeSqlProgramSummary.program_id ? (programSqlData.tasks || []) : []"
+                    :loading="loadingProgramSql"
+                    v-model:selected-task-key="sqlSelectedTaskKey"
+                    v-model:hide-logic-only="sqlHideLogicOnly"
+                  />
+                </div>
+              </div>
+
+              <!-- Gene - Dec 21, 2026: expand selected program's child tasks inline inside the first column -->
+              <div
                 v-for="p in programsList"
                 :key="`sqlp-${p.program_id}`"
-                type="button"
-                @click="selectProgram(p.program_id, { tab: 'sql' })"
-                class="w-full px-3 py-2.5 text-left transition hover:bg-[#F6FAF8] dark:hover:bg-[#172821]"
-                :class="selectedProgramId === p.program_id ? 'bg-[#ECF7F1] border-l-4 border-l-[#0A8F5C] dark:bg-[#173026]' : ''"
+                class="transition"
+                :class="selectedProgramId === p.program_id ? 'bg-[#ECF7F1]/70 dark:bg-[#173026]/70' : ''"
               >
-                <div class="flex items-center justify-between gap-1.5">
-                  <span class="truncate text-xs font-bold text-[#10221B] dark:text-[#EDF5F0]">
-                    <span class="font-mono text-[10px] text-[#4B6359] dark:text-[#98B3A7]">#{{ p.program_id }}</span>
-                    {{ p.name }}
-                  </span>
-                  <span
-                    v-if="p.sql_task_count > 0"
-                    class="shrink-0 rounded-full bg-sky-50 px-1.5 py-0.5 text-[9px] font-bold text-sky-700 dark:bg-sky-950/50 dark:text-sky-300"
+                <div
+                  class="flex items-start gap-1 px-2 py-2.5 transition hover:bg-[#F6FAF8] dark:hover:bg-[#172821]"
+                  :class="selectedProgramId === p.program_id ? 'border-l-4 border-l-[#0A8F5C] bg-[#ECF7F1] dark:bg-[#173026]' : ''"
+                >
+                  <button
+                    type="button"
+                    @click.stop="selectedProgramId === p.program_id ? (sqlActiveProgramExpanded = !sqlActiveProgramExpanded) : selectProgram(p.program_id, { tab: 'sql' })"
+                    class="mt-0.5 shrink-0 rounded p-0.5 text-[#5D7A6E] hover:bg-black/5 dark:text-[#98B3A7] dark:hover:bg-white/10"
+                    :title="selectedProgramId === p.program_id && sqlActiveProgramExpanded ? 'Collapse child tasks' : 'Expand child tasks'"
                   >
-                    {{ p.sql_task_count }} SQL
-                  </span>
+                    <ChevronDown v-if="selectedProgramId === p.program_id && sqlActiveProgramExpanded" class="h-3.5 w-3.5 text-[#077349] dark:text-[#72CA9B]" />
+                    <ChevronRight v-else class="h-3.5 w-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    @click="handleSqlProgramClick(p.program_id)"
+                    class="min-w-0 flex-1 text-left"
+                  >
+                    <div class="flex items-center justify-between gap-1.5">
+                      <span class="truncate text-xs font-bold text-[#10221B] dark:text-[#EDF5F0]">
+                        <span class="font-mono text-[10px] text-[#4B6359] dark:text-[#98B3A7]">#{{ p.program_id }}</span>
+                        {{ p.name }}
+                      </span>
+                      <span
+                        v-if="p.sql_task_count > 0"
+                        class="shrink-0 rounded-full bg-sky-50 px-1.5 py-0.5 text-[9px] font-bold text-sky-700 dark:bg-sky-950/50 dark:text-sky-300"
+                      >
+                        {{ p.sql_task_count }} SQL
+                      </span>
+                    </div>
+                    <div class="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[10px] text-[#4B6359] dark:text-[#98B3A7]">
+                      <span class="font-mono">{{ p.filename }}</span>
+                      <span v-if="p.folder_name" class="truncate">&bull; {{ p.folder_name }}</span>
+                    </div>
+                  </button>
                 </div>
-                <div class="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[10px] text-[#4B6359] dark:text-[#98B3A7]">
-                  <span class="font-mono">{{ p.filename }}</span>
-                  <span v-if="p.folder_name" class="truncate">&bull; {{ p.folder_name }}</span>
+                <div
+                  v-if="selectedProgramId === p.program_id && sqlActiveProgramExpanded"
+                  class="border-t border-[#DCEAE2] bg-[#F8FCFA] px-2 py-2 dark:border-[#1E332B] dark:bg-[#0D1714]"
+                >
+                  <ProgramTaskTree
+                    :program-id="p.program_id"
+                    :tasks="programSqlData?.program?.program_id === p.program_id ? (programSqlData.tasks || []) : []"
+                    :loading="loadingProgramSql"
+                    v-model:selected-task-key="sqlSelectedTaskKey"
+                    v-model:hide-logic-only="sqlHideLogicOnly"
+                  />
                 </div>
-              </button>
+              </div>
             </div>
             <div class="flex items-center justify-between border-t border-[#E2EDE7] px-3 py-2 text-[11px] dark:border-[#1E332B]">
               <button type="button" :disabled="programPage <= 1" @click="programPage -= 1; loadPrograms()" class="myflo-btn-secondary !py-1 !px-2.5 !text-[11px] disabled:opacity-40">Prev</button>
@@ -2293,6 +2373,9 @@
             :loading="loadingProgramSql"
             :initial-caller-id="pendingCallerId"
             :standalone="true"
+            :external-tasks-pane="true"
+            v-model:selected-task-key="sqlSelectedTaskKey"
+            v-model:hide-logic-only="sqlHideLogicOnly"
             :can-scan="canScan && capabilities.local_scan_enabled && Boolean(defaultFolder)"
             :scanning="scanning"
             @open-program="handleSqlOpenProgram"
@@ -2584,6 +2667,9 @@ import {
   AlertCircle,
   ArrowLeft,
   CheckCircle2,
+  // Gene - Dec 21, 2026: chevrons for inline child task expansion in SQL Converter
+  ChevronDown,
+  ChevronRight,
   // Gene - Dec, 19, 2026: icon for View SQL buttons
   Code2,
   Database,
@@ -2607,6 +2693,8 @@ import {
 import ProgramGraphCanvas from '@/components/studio/ProgramGraphCanvas.vue'
 // Gene - Dec, 19, 2026: SQL viewer panel inside Database Map program details
 import ProgramSqlPanel from '@/components/studio/ProgramSqlPanel.vue'
+// Gene - Dec 21, 2026: inline child task tree for SQL Converter first column
+import ProgramTaskTree from '@/components/studio/ProgramTaskTree.vue'
 import SchemaGraphCanvas from '@/components/studio/SchemaGraphCanvas.vue'
 import { apiRequest, apiUpload } from '@/services/api'
 import { useAuthStore } from '@/stores/auth'
@@ -2716,7 +2804,8 @@ const programFilters = reactive({
   // Gene - Dec, 19, 2026: filter by converted SQL presence
   has_sql: 'all',
   write_only: 'all',
-  sort: 'tables'
+  // Gene - Dec 21, 2026: default program list sort to ascending program ID
+  sort: 'id'
 })
 const programsList = ref([])
 const programsTotal = ref(0)
@@ -2734,6 +2823,16 @@ const loadingProgramSql = ref(false)
 const pendingCallerId = ref(null)
 // Gene - Dec 21, 2026: collapsible left program picker in SQL Converter tab
 const sqlPickerOpen = ref(true)
+// Gene - Dec 21, 2026: inline task tree state for SQL Converter first column
+const sqlSelectedTaskKey = ref('all')
+const sqlHideLogicOnly = ref(false)
+const sqlActiveProgramExpanded = ref(true)
+const selectedProgramInSqlList = computed(() =>
+  programsList.value.some((p) => p.program_id === selectedProgramId.value)
+)
+const activeSqlProgramSummary = computed(() =>
+  programSqlData.value?.program || programDetail.value?.program || null
+)
 
 // Modals
 const usagesModalLink = ref(null)
@@ -3084,6 +3183,9 @@ async function selectProgram(programId, opts = {}) {
   selectedProgramId.value = programId
   if (switchingProgram) {
     programSqlData.value = null
+    // Gene - Dec 21, 2026: reset inline SQL child task selection and auto-expand the newly selected program
+    sqlSelectedTaskKey.value = 'all'
+    sqlActiveProgramExpanded.value = true
   }
   if (opts.tab) {
     programDetailTab.value = opts.tab
@@ -3135,6 +3237,16 @@ async function loadProgramSql(programId) {
   } finally {
     loadingProgramSql.value = false
   }
+}
+
+// Gene - Dec 21, 2026: clicking an already selected SQL program resets to All Tasks and expands its children
+function handleSqlProgramClick(programId) {
+  if (selectedProgramId.value === programId) {
+    sqlSelectedTaskKey.value = 'all'
+    sqlActiveProgramExpanded.value = true
+    return
+  }
+  selectProgram(programId, { tab: 'sql' })
 }
 
 function handleSqlOpenProgram(payload) {
@@ -3198,14 +3310,16 @@ function switchMainTab(tab) {
   if (tab === 'programs' && !programsList.value.length) loadPrograms()
   // Gene - Dec 21, 2026: load SQL-bearing programs first when entering SQL Converter tab
   if (tab === 'sql') {
+    sqlActiveProgramExpanded.value = true
     if (!programsList.value.length) {
       if ((scan.value?.sql_tasks_count || 0) > 0) {
         programFilters.has_sql = 'yes'
-        programFilters.sort = 'sql'
       }
       loadPrograms()
     } else if (selectedProgramId.value) {
       ensureProgramSqlLoaded(selectedProgramId.value)
+    } else if (programsList.value.length) {
+      selectProgram(programsList.value[0].program_id, { tab: 'sql' })
     }
   }
 }
