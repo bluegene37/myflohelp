@@ -510,6 +510,8 @@ fn parse_prg_xml(xml: &str) -> Result<Vec<RawTask>, String> {
     let mut cur_exp_syntax = String::new();
     let mut in_exp = false;
     let mut in_logic_unit = false;
+    // Gene - Dec 21, 2026: track <LogicLines> so child Condition/Disabled tags never disable the whole LogicUnit
+    let mut in_logic_lines = false;
     let mut lu_level = String::new();
     let mut lu_type = String::new();
     // Gene - Dec, 19, 2026: skip disabled/false LogicUnits, BLOCKs, and parent-targeted Updates
@@ -554,6 +556,7 @@ fn parse_prg_xml(xml: &str) -> Result<Vec<RawTask>, String> {
                         in_sql_form = false;
                         in_expressions = false;
                         in_logic_unit = false;
+                        in_logic_lines = false;
                         in_pending_link = false;
                         cur_select = None;
                         cur_update = None;
@@ -584,6 +587,7 @@ fn parse_prg_xml(xml: &str) -> Result<Vec<RawTask>, String> {
                     }
                     b"LogicUnit" if !stack.is_empty() => {
                         in_logic_unit = true;
+                        in_logic_lines = false;
                         lu_level.clear();
                         lu_type.clear();
                         lu_disabled = attr_val(e, b"Disabled")
@@ -593,6 +597,9 @@ fn parse_prg_xml(xml: &str) -> Result<Vec<RawTask>, String> {
                         skipped_block_depth = 0;
                         cur_block = None;
                         link_stack.clear();
+                    }
+                    b"LogicLines" if in_logic_unit => {
+                        in_logic_lines = true;
                     }
                     b"LNK" if in_logic_unit && lu_level == "R" && lu_type == "M" => {
                         pending_link = Some(RawLink {
@@ -668,6 +675,7 @@ fn parse_prg_xml(xml: &str) -> Result<Vec<RawTask>, String> {
                         in_exp,
                         &mut cur_exp_syntax,
                         in_logic_unit,
+                        in_logic_lines,
                         &mut lu_level,
                         &mut lu_type,
                         &mut lu_disabled,
@@ -730,6 +738,7 @@ fn parse_prg_xml(xml: &str) -> Result<Vec<RawTask>, String> {
                         in_exp,
                         &mut cur_exp_syntax,
                         in_logic_unit,
+                        in_logic_lines,
                         &mut lu_level,
                         &mut lu_type,
                         &mut lu_disabled,
@@ -865,8 +874,12 @@ fn parse_prg_xml(xml: &str) -> Result<Vec<RawTask>, String> {
                         }
                     }
                 }
+                b"LogicLines" if in_logic_lines => {
+                    in_logic_lines = false;
+                }
                 b"LogicUnit" if in_logic_unit => {
                     in_logic_unit = false;
+                    in_logic_lines = false;
                     lu_disabled = false;
                     lu_always_false = false;
                     skipped_block_depth = 0;
@@ -906,6 +919,7 @@ fn handle_inner_tag(
     in_exp: bool,
     cur_exp_syntax: &mut String,
     in_logic_unit: bool,
+    in_logic_lines: bool,
     lu_level: &mut String,
     lu_type: &mut String,
     lu_disabled: &mut bool,
@@ -995,13 +1009,9 @@ fn handle_inner_tag(
             *lu_type = attr_val(e, b"val").unwrap_or_default();
             return;
         }
-        if !in_pending_link
-            && cur_select.is_none()
-            && cur_update.is_none()
-            && cur_call.is_none()
-            && cur_invoke.is_none()
-            && cur_block.is_none()
-        {
+        // Gene - Dec 21, 2026: only direct LogicUnit Disabled/Condition tags apply to the whole unit;
+        // ignore Condition/Disabled inside LogicLines (e.g. DATAVIEW_SRC, Remark, Evaluate)
+        if !in_logic_lines {
             match tag.as_ref() {
                 b"Disabled" => {
                     if attr_val(e, b"val")
@@ -2253,5 +2263,110 @@ mod tests {
         assert!(res.prog_calls.iter().any(|c| c.public_name_lower.as_deref() == Some("targetpublic") && c.call_kind == "call_by_name" && c.arg_count == 1));
         assert!(res.prog_calls.iter().any(|c| c.target_program_id == Some(300) && c.call_kind == "call_prog_expr"));
         assert!(!res.prog_calls.iter().any(|c| c.target_program_id == Some(400)));
+    }
+
+    // Gene - Dec 21, 2026: Ensure Condition="N" on DATAVIEW_SRC/Remark inside LogicLines never disables the LogicUnit
+    #[test]
+    fn preserves_links_and_calls_after_dataview_src_and_remark_condition_n() {
+        let ds_xml = r#"
+        <Application>
+          <DataSourceRepository>
+            <DataObjects>
+              <DataObject id="1" name="dJobs" PhysicalName="dJobs" data_source="MyFlo">
+                <Columns>
+                  <Column id="1" name="jobCustomerID"/>
+                </Columns>
+              </DataObject>
+              <DataObject id="2" name="mCustomers" PhysicalName="mCustomers" data_source="MyFlo">
+                <Columns>
+                  <Column id="1" name="cusID"/>
+                </Columns>
+                <Indexes>
+                  <Index id="1" name="pk_cus"><Mode val="S"/><Primary val="Y"/><Segments><Segment><Column val="1"/></Segment></Segments></Index>
+                </Indexes>
+              </DataObject>
+            </DataObjects>
+          </DataSourceRepository>
+        </Application>"#;
+        let ds = parse_datasources_str(ds_xml, &HashMap::new()).unwrap();
+
+        let prg_xml = r#"
+        <Application>
+          <ProgramsRepository>
+            <Programs>
+              <Task MainProgram="N">
+                <Header Description="Job Viewer" ISN_2="1"/>
+                <Information><DB comp="-1" obj="1"/></Information>
+                <TaskLogic>
+                  <LogicUnit>
+                    <Level val="R"/>
+                    <Type val="M"/>
+                    <Condition val="89"/>
+                    <LogicLines>
+                      <LogicLine>
+                        <DATAVIEW_SRC Type="M"><Condition val="N"/></DATAVIEW_SRC>
+                      </LogicLine>
+                      <LogicLine>
+                        <Remark><Condition val="N"/></Remark>
+                      </LogicLine>
+                      <LogicLine>
+                        <Select FieldID="1"><Column val="1"/><Type val="R"/></Select>
+                      </LogicLine>
+                      <LogicLine>
+                        <LNK Mode="R"><DB comp="-1" obj="2"/></LNK>
+                      </LogicLine>
+                      <LogicLine>
+                        <Select FieldID="2"><Column val="1"/><Type val="R"/><Locate MIN="1" MAX="1"/></Select>
+                      </LogicLine>
+                      <LogicLine>
+                        <END_LINK/>
+                      </LogicLine>
+                    </LogicLines>
+                  </LogicUnit>
+                  <LogicUnit>
+                    <Level val="R"/>
+                    <Type val="S"/>
+                    <Condition val="78"/>
+                    <LogicLines>
+                      <LogicLine>
+                        <CallTask>
+                          <OperationType val="P"/>
+                          <TaskID comp="-1" obj="999"/>
+                          <Condition val="Y"/>
+                        </CallTask>
+                      </LogicLine>
+                    </LogicLines>
+                  </LogicUnit>
+                  <LogicUnit>
+                    <Level val="T"/>
+                    <Type val="S"/>
+                    <LogicLines>
+                      <LogicLine>
+                        <Remark><Condition val="N"/></Remark>
+                      </LogicLine>
+                      <LogicLine>
+                        <CallTask>
+                          <OperationType val="P"/>
+                          <TaskID comp="-1" obj="555"/>
+                          <Condition val="Y"/>
+                        </CallTask>
+                      </LogicLine>
+                    </LogicLines>
+                  </LogicUnit>
+                </TaskLogic>
+                <Expressions>
+                  <Expression id="1"><ExpSyntax val="{0,1}"/></Expression>
+                </Expressions>
+              </Task>
+            </Programs>
+          </ProgramsRepository>
+        </Application>"#;
+
+        let res = scan_prg_str(prg_xml, false, false, &ds);
+        assert_eq!(res.links.len(), 1);
+        assert_eq!(res.links[0].from_table_id, 1);
+        assert_eq!(res.links[0].to_table_id, 2);
+        assert!(res.prog_calls.iter().any(|c| c.target_program_id == Some(555)));
+        assert!(!res.prog_calls.iter().any(|c| c.target_program_id == Some(999)));
     }
 }

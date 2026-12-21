@@ -18,7 +18,8 @@ def run_rust_scanner(
     source_dir: str,
     include_unused: bool = False,
     include_orphans: bool = False,
-    timeout_sec: int = 180,
+    # Gene - Dec 21, 2026: raise default timeout to 300s for large repos with full SQL generation
+    timeout_sec: int = 300,
 ) -> dict[str, Any]:
     """Execute the compiled Rust unipaas-scanner binary and return the parsed JSON payload."""
     settings = get_settings()

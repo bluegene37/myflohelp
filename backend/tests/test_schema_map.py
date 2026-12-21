@@ -669,6 +669,13 @@ def test_schema_map_program_sql_and_caller_bindings(isolated_env):
     assert has_sql_no["total"] == 1
     assert has_sql_no["items"][0]["program_id"] == 100
 
+    # Gene - Dec 21, 2026: verify sort=sql and '#ID' search syntax
+    sorted_sql = client.get("/api/v1/schema-map/programs", params={"sort": "sql"}).json()
+    assert sorted_sql["items"][0]["program_id"] == 3380
+    hash_search = client.get("/api/v1/schema-map/programs", params={"q": "#3380"}).json()
+    assert hash_search["total"] == 1
+    assert hash_search["items"][0]["program_id"] == 3380
+
     # Detail includes sql_summary and caller/callee arg_bindings
     detail = client.get("/api/v1/schema-map/programs/3380").json()
     assert detail["program"]["sql_task_count"] == 2
@@ -686,6 +693,11 @@ def test_schema_map_program_sql_and_caller_bindings(isolated_env):
     assert len(sql_data["callers"]) == 1
     assert sql_data["callers"][0]["program_id"] == 100
     assert sql_data["callers"][0]["arg_bindings"][0]["caller_expr"] == "[dJobs].[jobID]"
+    # Gene - Dec 21, 2026: table_ids maps referenced main/source tables to integer IDs
+    assert "djobs" in sql_data["table_ids"]
+    assert isinstance(sql_data["table_ids"]["djobs"], int)
+    assert "mcustomers" in sql_data["table_ids"]
+    assert isinstance(sql_data["table_ids"]["mcustomers"], int)
 
     caller_sql = client.get("/api/v1/schema-map/programs/100/sql").json()
     assert len(caller_sql["callees"]) == 1

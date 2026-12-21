@@ -185,19 +185,90 @@ function taskKindLabel(kind) {
   return map[kind] || String(kind || 'LOGIC').toUpperCase()
 }
 
+// Gene - Dec 21, 2026: map uniPaaS initial mode codes to readable labels
+export function initialModeLabel(code) {
+  const map = {
+    E: 'Query',
+    M: 'Modify',
+    C: 'Create',
+    D: 'Delete'
+  }
+  const key = String(code || '').trim().toUpperCase()
+  return map[key] || key
+}
+
+// Gene - Dec 21, 2026: derive parent/child tree metadata from hierarchy_path for collapsible task trees
+export function buildTaskTreeMeta(tasks) {
+  const list = Array.isArray(tasks) ? tasks : []
+  const byHierarchy = new Map()
+  for (const t of list) {
+    byHierarchy.set(String(t.hierarchy_path || ''), t)
+  }
+
+  const meta = new Map()
+  const childrenSet = new Set()
+
+  for (const t of list) {
+    const h = String(t.hierarchy_path || '')
+    const ancestors = []
+    let parentHierarchy = null
+    if (h) {
+      const parts = h.split('.')
+      if (parts.length > 1) {
+        for (let i = 1; i < parts.length; i++) {
+          const ancH = parts.slice(0, i).join('.')
+          if (byHierarchy.has(ancH)) ancestors.push(ancH)
+        }
+        parentHierarchy = parts.slice(0, -1).join('.')
+      } else {
+        parentHierarchy = ''
+      }
+      if (byHierarchy.has('') && !ancestors.includes('')) {
+        ancestors.unshift('')
+      }
+      if (!byHierarchy.has(parentHierarchy)) {
+        parentHierarchy = null
+      }
+    }
+    if (parentHierarchy !== null) {
+      childrenSet.add(parentHierarchy)
+    }
+    meta.set(taskKey(t), {
+      hierarchy: h,
+      parentKey: parentHierarchy !== null ? taskKey(byHierarchy.get(parentHierarchy)) : null,
+      parentHierarchy,
+      ancestors,
+      hasChildren: false
+    })
+  }
+
+  for (const entry of meta.values()) {
+    entry.hasChildren = childrenSet.has(entry.hierarchy)
+  }
+  return meta
+}
+
 export function buildProgramSql({
   program,
   tasks,
   selectedTaskKey = 'all',
   paramValues = {},
   injectValues = false,
-  activeCaller = null
+  activeCaller = null,
+  // Gene - Dec 21, 2026: optionally omit logic-only tasks when viewing All Tasks
+  hideLogicOnly = false
 }) {
   const allTasks = Array.isArray(tasks) ? tasks : []
-  const targetTasks =
+  let targetTasks =
     selectedTaskKey === 'all'
       ? allTasks
       : allTasks.filter((t) => taskKey(t) === selectedTaskKey)
+  let hiddenLogicCount = 0
+  if (selectedTaskKey === 'all' && hideLogicOnly) {
+    const filtered = targetTasks.filter((t) => t.has_data_source || t.task_kind !== 'logic_only')
+    hiddenLogicCount = targetTasks.length - filtered.length
+    targetTasks = filtered
+  }
 
   const uniqueParams = collectUniqueParams(targetTasks, activeCaller)
   const lines = []
@@ -211,6 +282,9 @@ export function buildProgramSql({
   if (selectedTaskKey === 'all') {
     const sqlCount = allTasks.filter((t) => t.has_data_source).length
     lines.push(`-- Total Tasks: ${allTasks.length} (${sqlCount} with data source / SQL)`)
+    if (hiddenLogicCount > 0) {
+      lines.push(`-- Showing ${targetTasks.length} SQL tasks (${hiddenLogicCount} logic-only tasks hidden)`)
+    }
   } else if (targetTasks[0]) {
     const t = targetTasks[0]
     const pathLabel = t.hierarchy_path ? `#${program?.program_id}.${t.hierarchy_path}` : `#${program?.program_id}`
@@ -296,47 +370,76 @@ export function buildProgramSql({
   return lines.join('\n')
 }
 
-export function highlightSqlLines(sql) {
+// Gene - Dec 21, 2026: escape and mark search matches inside raw token text before wrapping in span
+function escapeWithSearch(text, needleLower, counter) {
+  const raw = String(text ?? '')
+  if (!needleLower || !raw) return escapeHtml(raw)
+  const lower = raw.toLowerCase()
+  let out = ''
+  let pos = 0
+  let hit = lower.indexOf(needleLower, pos)
+  while (hit !== -1) {
+    if (hit > pos) {
+      out += escapeHtml(raw.slice(pos, hit))
+    }
+    const end = hit + needleLower.length
+    out += `<mark class="sql-find-hit rounded bg-amber-400/35 px-0.5 text-amber-100 ring-1 ring-amber-400/60">${escapeHtml(raw.slice(hit, end))}</mark>`
+    counter.hits += 1
+    pos = end
+    hit = lower.indexOf(needleLower, pos)
+  }
+  if (pos < raw.length) {
+    out += escapeHtml(raw.slice(pos))
+  }
+  return out
+}
+
+export function highlightSqlLines(sql, searchQuery = '') {
   const tokenRe =
     /(--[^\n]*)|('(?:''|[^'])*')|(@[A-Za-z_][A-Za-z0-9_]*)|(\[[^\]]+\])|(\b\d+(?:\.\d+)?\b)|(\b[A-Za-z_][A-Za-z0-9_]*\b)/g
+  const needleLower = String(searchQuery || '').trim().toLowerCase()
 
   return String(sql || '')
     .split('\n')
     .map((line, idx) => {
+      const counter = { hits: 0 }
       let html = ''
       let lastIndex = 0
       tokenRe.lastIndex = 0
       let m
       while ((m = tokenRe.exec(line)) !== null) {
         if (m.index > lastIndex) {
-          html += escapeHtml(line.slice(lastIndex, m.index))
+          html += escapeWithSearch(line.slice(lastIndex, m.index), needleLower, counter)
         }
         const [full, comment, str, param, bracket, num, word] = m
         if (comment) {
-          const isHeader = /^--\s*(?:===|---|Task\b|Program:|Caller Context:)/.test(comment)
+          const isHeader = /^--\s*(?:===|---|Task\b|Program:|Caller Context:|Showing\b)/.test(comment)
           const cls = isHeader ? 'text-[#72CA9B] font-semibold' : 'text-[#789689] italic'
-          html += `<span class="${cls}">${escapeHtml(comment)}</span>`
+          html += `<span class="${cls}">${escapeWithSearch(comment, needleLower, counter)}</span>`
         } else if (str) {
-          html += `<span class="text-amber-300">${escapeHtml(str)}</span>`
+          html += `<span class="text-amber-300">${escapeWithSearch(str, needleLower, counter)}</span>`
         } else if (param) {
-          html += `<span class="text-sky-300 font-semibold">${escapeHtml(param)}</span>`
+          html += `<span class="text-sky-300 font-semibold">${escapeWithSearch(param, needleLower, counter)}</span>`
         } else if (bracket) {
-          html += `<span class="text-[#A7F3D0]">${escapeHtml(bracket)}</span>`
+          // Gene - Dec 21, 2026: mute square brackets so [Table].[Column] names stay crisp
+          const inner = bracket.slice(1, -1)
+          html += `<span class="text-[#5D7A6E]">[</span><span class="text-[#B7F7D8]">${escapeWithSearch(inner, needleLower, counter)}</span><span class="text-[#5D7A6E]">]</span>`
         } else if (num) {
-          html += `<span class="text-orange-300">${escapeHtml(num)}</span>`
+          html += `<span class="text-orange-300">${escapeWithSearch(num, needleLower, counter)}</span>`
         } else if (word && KEYWORD_SET.has(word.toUpperCase())) {
-          html += `<span class="text-purple-300 font-semibold">${escapeHtml(word)}</span>`
+          html += `<span class="text-purple-300 font-semibold">${escapeWithSearch(word, needleLower, counter)}</span>`
         } else {
-          html += escapeHtml(full)
+          html += escapeWithSearch(full, needleLower, counter)
         }
         lastIndex = tokenRe.lastIndex
       }
       if (lastIndex < line.length) {
-        html += escapeHtml(line.slice(lastIndex))
+        html += escapeWithSearch(line.slice(lastIndex), needleLower, counter)
       }
       return {
         num: idx + 1,
-        html: html || ' '
+        html: html || ' ',
+        matchCount: counter.hits
       }
     })
 }

@@ -23,7 +23,8 @@ from ..services.schema_sql_sync import (
 
 router = APIRouter(prefix="/api/v1/schema-map", tags=["schema-map"])
 
-MAX_IMPORT_SNAPSHOT_BYTES = 120 * 1024 * 1024
+# Gene - Dec 21, 2026: raise snapshot import limit to 250 MB to accommodate full SQL conversion exports (121 MB+)
+MAX_IMPORT_SNAPSHOT_BYTES = 250 * 1024 * 1024
 _CONF_RANK = {"high": 3, "medium": 2, "low": 1}
 
 
@@ -1188,6 +1189,8 @@ def list_schema_programs(
     params: list[Any] = [scan_id]
     term = q.strip()
     if term:
+        # Gene - Dec 21, 2026: allow '#1234' style program ID lookups in search
+        id_term = term[1:].strip() if term.startswith("#") else term
         like = f"%{term}%"
         where.append(
             "(p.name LIKE ? OR p.filename LIKE ? OR p.folder_name LIKE ? OR p.public_name LIKE ? "
@@ -1196,7 +1199,7 @@ def list_schema_programs(
             "WHERE u.scan_id = p.scan_id AND u.program_id = p.program_id AND (t.name LIKE ? OR t.physical_name LIKE ?)"
             "))"
         )
-        params.extend([like, like, like, like, term, like, like])
+        params.extend([like, like, like, like, id_term, like, like])
 
     if folder:
         if folder == "__root__":
@@ -1231,6 +1234,8 @@ def list_schema_programs(
         )
 
     order_sql = {
+        # Gene - Dec 21, 2026: allow sorting programs by SQL task count
+        "sql": "p.sql_task_count DESC, p.table_count DESC, p.name ASC",
         "calls": "(p.outgoing_call_count + p.incoming_call_count) DESC, p.table_count DESC, p.name ASC",
         "links": "p.link_count DESC, p.table_count DESC, p.name ASC",
         "name": "p.name ASC, p.program_id ASC",
@@ -1549,6 +1554,31 @@ def get_program_sql(
         (scan_id, program_id),
     ).fetchall()
 
+    # Gene - Dec 21, 2026: resolve table IDs for clickable table chips in the SQL Converter
+    referenced_names: set[str] = set()
+    for t in task_rows:
+        if t["main_table"]:
+            referenced_names.add(str(t["main_table"]).strip().lower())
+    for r in (*caller_rows, *callee_rows):
+        for b in _safe_json_list(r["arg_bindings_json"]):
+            st = str((b or {}).get("source_table") or "").strip().lower()
+            if st:
+                referenced_names.add(st)
+    table_ids: dict[str, int] = {}
+    if referenced_names:
+        trows = conn.execute(
+            "SELECT id, name, physical_name FROM schema_tables WHERE scan_id = ?",
+            (scan_id,),
+        ).fetchall()
+        for tr in trows:
+            tid = int(tr["id"])
+            n_low = (tr["name"] or "").strip().lower()
+            p_low = (tr["physical_name"] or "").strip().lower()
+            if n_low in referenced_names:
+                table_ids[n_low] = tid
+            if p_low in referenced_names:
+                table_ids[p_low] = tid
+
     return {
         "program": {
             "program_id": prow["program_id"],
@@ -1562,6 +1592,7 @@ def get_program_sql(
             "is_orphan": bool(prow["is_orphan"]),
             "sql_task_count": prow["sql_task_count"],
         },
+        "table_ids": table_ids,
         "tasks": [
             {
                 "task_isn": t["task_isn"],
@@ -2446,7 +2477,7 @@ async def import_schema_json(
 ):
     raw = await file.read(MAX_IMPORT_SNAPSHOT_BYTES + 1)
     if len(raw) > MAX_IMPORT_SNAPSHOT_BYTES:
-        raise HTTPException(status_code=413, detail="Snapshot exceeds the 120 MB limit")
+        raise HTTPException(status_code=413, detail="Snapshot exceeds the 250 MB limit")
     try:
         payload = json.loads(raw.decode("utf-8"))
     except (UnicodeDecodeError, json.JSONDecodeError):

@@ -20,7 +20,7 @@
           </span>
         </div>
         <p class="text-xs text-[#4B6359] dark:text-[#98B3A7]">
-          Inspect uniPaaS tables, inferred Range &amp; Locate column links, SQL Server indexes, primary/foreign keys, and where each connection is used.
+          Inspect uniPaaS tables, inferred Range &amp; Locate column links, SQL Server indexes, primary/foreign keys, program calls, and converted T-SQL queries.
         </p>
         <p v-if="scan" class="text-[11px] text-[#4B6359] dark:text-[#98B3A7]">
           Last scan: <span class="font-semibold">{{ formatDate(scan.created_at) }}</span>
@@ -244,26 +244,31 @@
 
     <template v-else-if="scan">
       <!-- KPI Strip -->
-      <div class="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
-        <div
+      <!-- Gene - Dec 21, 2026: include SQL Tasks KPI and make cards clickable shortcuts -->
+      <div class="grid grid-cols-2 gap-3 sm:grid-cols-4 xl:grid-cols-7">
+        <button
           v-for="kpi in kpiCards"
           :key="kpi.label"
-          class="rounded-xl border border-[#E2EDE7] bg-white px-3.5 py-3 dark:border-[#1E332B] dark:bg-[#121F1A]"
+          type="button"
+          @click="switchMainTab(kpi.targetTab)"
+          class="rounded-xl border border-[#E2EDE7] bg-white px-3.5 py-3 text-left transition hover:border-[#0A8F5C] hover:shadow-sm dark:border-[#1E332B] dark:bg-[#121F1A]"
         >
           <div class="text-[11px] font-medium text-[#4B6359] dark:text-[#98B3A7]">{{ kpi.label }}</div>
-          <div class="mt-0.5 text-xl font-extrabold text-[#10221B] dark:text-[#EDF5F0]">{{ kpi.value }}</div>
+          <div class="mt-0.5 text-xl font-extrabold" :class="kpi.accentClass || 'text-[#10221B] dark:text-[#EDF5F0]'">{{ kpi.value }}</div>
           <div class="text-[10px] text-[#4B6359] dark:text-[#98B3A7] truncate">{{ kpi.sub }}</div>
-        </div>
+        </button>
       </div>
 
       <!-- Main Tabs & View Mode Toggle -->
       <div class="flex flex-wrap items-center justify-between gap-2 border-b border-[#E2EDE7] pb-2 dark:border-[#1E332B]">
         <div class="flex flex-wrap items-center gap-1.5">
+          <!-- Gene - Dec 21, 2026: add dedicated SQL Converter top-level workbench tab -->
           <button
             v-for="tab in [
               { id: 'tables', label: 'Tables & Connections', icon: Table2 },
               { id: 'links', label: 'All Links', icon: Link2 },
-              { id: 'programs', label: 'Programs', icon: FileCode2 }
+              { id: 'programs', label: 'Programs', icon: FileCode2 },
+              { id: 'sql', label: 'SQL Converter', icon: Code2 }
             ]"
             :key="tab.id"
             type="button"
@@ -1362,6 +1367,7 @@
               <option value="W">Browser (W)</option>
             </select>
             <select v-model="programFilters.sort" @change="resetProgramPageAndLoad" class="rounded-lg border border-[#DCEAE2] bg-[#F6FAF8] px-2.5 py-1.5 text-[11px] dark:border-[#1E332B] dark:bg-[#0B1411]">
+              <option value="sql">Most SQL Tasks</option>
               <option value="tables">Most Tables</option>
               <option value="calls">Most Program Calls</option>
               <option value="links">Most Column Links</option>
@@ -1662,6 +1668,7 @@
               </select>
             </div>
             <select v-model="programFilters.sort" @change="resetProgramPageAndLoad" class="w-full rounded-lg border border-[#DCEAE2] bg-[#F6FAF8] px-2 py-1.5 text-[11px] dark:border-[#1E332B] dark:bg-[#0B1411]">
+              <option value="sql">Sort: Most SQL Tasks</option>
               <option value="tables">Sort: Most Tables</option>
               <option value="calls">Sort: Most Program Calls</option>
               <option value="links">Sort: Most Column Links</option>
@@ -1717,7 +1724,7 @@
         >
           <div
             :class="programViewMode === 'grid'
-              ? 'w-full max-w-4xl h-full overflow-y-auto rounded-none sm:rounded-2xl shadow-2xl bg-white dark:bg-[#121F1A] border border-[#E2EDE7] dark:border-[#1E332B]'
+              ? `${programDetailTab === 'sql' ? 'max-w-6xl' : 'max-w-4xl'} w-full h-full overflow-y-auto rounded-none sm:rounded-2xl shadow-2xl bg-white dark:bg-[#121F1A] border border-[#E2EDE7] dark:border-[#1E332B]`
               : ''"
           >
             <div v-if="loadingProgramDetail" class="rounded-2xl border border-[#E2EDE7] bg-white p-10 text-center text-xs text-[#4B6359] dark:border-[#1E332B] dark:bg-[#121F1A]">
@@ -1810,13 +1817,18 @@
                 </div>
 
                 <!-- SUB-TAB: SQL -->
-                <!-- Gene - Dec, 19, 2026: render per-program T-SQL viewer -->
+                <!-- Gene - Dec 21, 2026: wire table click, scan trigger, and open-workbench events -->
                 <div v-else-if="programDetailTab === 'sql'">
                   <ProgramSqlPanel
                     :sql-data="programSqlData"
                     :loading="loadingProgramSql"
                     :initial-caller-id="pendingCallerId"
+                    :can-scan="canScan && capabilities.local_scan_enabled && Boolean(defaultFolder)"
+                    :scanning="scanning"
                     @open-program="handleSqlOpenProgram"
+                    @open-table="handleSqlOpenTable"
+                    @trigger-scan="defaultFolder && triggerQuickScan(defaultFolder)"
+                    @open-workbench="openSqlWorkbench($event.programId, $event.callerProgramId)"
                   />
                 </div>
 
@@ -2006,6 +2018,168 @@
               </div>
             </div>
           </div>
+        </div>
+      </div>
+
+      <!-- TAB 4: Dedicated SQL Converter Workbench -->
+      <!-- Gene - Dec 21, 2026: Full-width SQL Converter workbench with collapsible program picker -->
+      <div
+        v-if="mainTab === 'sql'"
+        class="grid grid-cols-1 gap-4"
+        :class="sqlPickerOpen ? 'lg:grid-cols-[17.5rem_minmax(0,1fr)] xl:grid-cols-[19rem_minmax(0,1fr)]' : 'grid-cols-1'"
+      >
+        <div v-if="sqlPickerOpen" class="space-y-3">
+          <div class="rounded-2xl border border-[#E2EDE7] bg-white p-3.5 space-y-2.5 text-xs dark:border-[#1E332B] dark:bg-[#121F1A]">
+            <input
+              v-model="programFilters.q"
+              @input="debouncedLoadPrograms"
+              type="text"
+              placeholder="Search #ID, name, Prg_file, or table..."
+              class="w-full rounded-lg border border-[#DCEAE2] bg-[#F6FAF8] px-3 py-2 focus:border-[#0A8F5C] focus:outline-none dark:border-[#1E332B] dark:bg-[#0B1411]"
+            />
+            <div class="flex flex-wrap gap-1.5">
+              <button
+                type="button"
+                @click="programFilters.has_sql = programFilters.has_sql === 'yes' ? 'all' : 'yes'; resetProgramPageAndLoad()"
+                class="rounded-full px-2.5 py-0.5 text-[11px] font-semibold border transition"
+                :class="programFilters.has_sql === 'yes'
+                  ? 'border-sky-500 bg-sky-50 text-sky-700 dark:bg-sky-950/40 dark:text-sky-300'
+                  : 'border-[#DCEAE2] text-[#4B6359] dark:border-[#1E332B] dark:text-[#98B3A7]'"
+              >
+                Has SQL
+              </button>
+              <button
+                type="button"
+                @click="programFilters.write_only = programFilters.write_only === 'yes' ? 'all' : 'yes'; resetProgramPageAndLoad()"
+                class="rounded-full px-2.5 py-0.5 text-[11px] font-semibold border transition"
+                :class="programFilters.write_only === 'yes'
+                  ? 'border-amber-500 bg-amber-50 text-amber-800 dark:bg-amber-950/40 dark:text-amber-300'
+                  : 'border-[#DCEAE2] text-[#4B6359] dark:border-[#1E332B] dark:text-[#98B3A7]'"
+              >
+                Writes DB
+              </button>
+            </div>
+            <div class="grid grid-cols-1 gap-2">
+              <select v-model="programFilters.folder" @change="resetProgramPageAndLoad" class="rounded-lg border border-[#DCEAE2] bg-[#F6FAF8] px-2 py-1.5 text-[11px] dark:border-[#1E332B] dark:bg-[#0B1411]">
+                <option value="">All Folders</option>
+                <option v-for="f in facets.program_folders" :key="`sqlf-${f.raw || '__root__'}`" :value="f.raw || '__root__'">{{ f.name }} ({{ f.count }})</option>
+              </select>
+              <select v-model="programFilters.sort" @change="resetProgramPageAndLoad" class="rounded-lg border border-[#DCEAE2] bg-[#F6FAF8] px-2 py-1.5 text-[11px] dark:border-[#1E332B] dark:bg-[#0B1411]">
+                <option value="sql">Sort: Most SQL Tasks</option>
+                <option value="tables">Sort: Most Tables</option>
+                <option value="calls">Sort: Most Program Calls</option>
+                <option value="name">Sort: Name (A-Z)</option>
+                <option value="id">Sort: Program ID</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="rounded-2xl border border-[#E2EDE7] bg-white overflow-hidden dark:border-[#1E332B] dark:bg-[#121F1A]">
+            <div class="flex items-center justify-between border-b border-[#E2EDE7] px-3.5 py-2 text-[11px] text-[#4B6359] dark:border-[#1E332B] dark:text-[#98B3A7]">
+              <span>{{ programsTotal.toLocaleString() }} program{{ programsTotal === 1 ? '' : 's' }}</span>
+              <span>Page {{ programPage }} / {{ Math.max(1, Math.ceil(programsTotal / 40)) }}</span>
+            </div>
+            <div v-if="loadingPrograms" class="p-6 text-center text-xs text-[#4B6359]">Loading programs...</div>
+            <div v-else-if="!programsList.length" class="p-6 text-center text-xs text-[#4B6359]">No programs match the current filter.</div>
+            <div v-else class="divide-y divide-[#EEF4F1] max-h-[580px] overflow-y-auto dark:divide-[#1E332B]">
+              <button
+                v-for="p in programsList"
+                :key="`sqlp-${p.program_id}`"
+                type="button"
+                @click="selectProgram(p.program_id, { tab: 'sql' })"
+                class="w-full px-3 py-2.5 text-left transition hover:bg-[#F6FAF8] dark:hover:bg-[#172821]"
+                :class="selectedProgramId === p.program_id ? 'bg-[#ECF7F1] border-l-4 border-l-[#0A8F5C] dark:bg-[#173026]' : ''"
+              >
+                <div class="flex items-center justify-between gap-1.5">
+                  <span class="truncate text-xs font-bold text-[#10221B] dark:text-[#EDF5F0]">
+                    <span class="font-mono text-[10px] text-[#4B6359] dark:text-[#98B3A7]">#{{ p.program_id }}</span>
+                    {{ p.name }}
+                  </span>
+                  <span
+                    v-if="p.sql_task_count > 0"
+                    class="shrink-0 rounded-full bg-sky-50 px-1.5 py-0.5 text-[9px] font-bold text-sky-700 dark:bg-sky-950/50 dark:text-sky-300"
+                  >
+                    {{ p.sql_task_count }} SQL
+                  </span>
+                </div>
+                <div class="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[10px] text-[#4B6359] dark:text-[#98B3A7]">
+                  <span class="font-mono">{{ p.filename }}</span>
+                  <span v-if="p.folder_name" class="truncate">&bull; {{ p.folder_name }}</span>
+                </div>
+              </button>
+            </div>
+            <div class="flex items-center justify-between border-t border-[#E2EDE7] px-3 py-2 text-[11px] dark:border-[#1E332B]">
+              <button type="button" :disabled="programPage <= 1" @click="programPage -= 1; loadPrograms()" class="myflo-btn-secondary !py-1 !px-2.5 !text-[11px] disabled:opacity-40">Prev</button>
+              <button type="button" :disabled="programPage * 40 >= programsTotal" @click="programPage += 1; loadPrograms()" class="myflo-btn-secondary !py-1 !px-2.5 !text-[11px] disabled:opacity-40">Next</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="min-w-0 space-y-3">
+          <!-- Selected Program Compact Header Bar -->
+          <div class="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-[#E2EDE7] bg-white px-4 py-3 dark:border-[#1E332B] dark:bg-[#121F1A]">
+            <div class="flex min-w-0 items-center gap-2.5">
+              <button
+                type="button"
+                @click="sqlPickerOpen = !sqlPickerOpen"
+                class="inline-flex shrink-0 items-center gap-1 rounded-lg border border-[#DCEAE2] bg-[#F6FAF8] px-2.5 py-1.5 text-[11px] font-semibold text-[#182922] transition hover:bg-[#ECF7F1] dark:border-[#1E332B] dark:bg-[#0B1411] dark:text-[#E5F2EC]"
+              >
+                <List class="h-3.5 w-3.5" />
+                {{ sqlPickerOpen ? 'Hide Programs' : 'Browse Programs' }}
+              </button>
+              <div v-if="programDetail" class="min-w-0">
+                <h2 class="truncate text-sm font-extrabold text-[#10221B] dark:text-[#EDF5F0]">
+                  <span class="font-mono text-xs text-[#0A8F5C]">#{{ programDetail.program.program_id }}</span>
+                  {{ programDetail.program.name }}
+                </h2>
+                <p class="truncate text-[10px] text-[#4B6359] dark:text-[#98B3A7]">
+                  <code class="font-mono">{{ programDetail.program.filename }}</code>
+                  <span v-if="programDetail.program.task_type"> &bull; {{ taskTypeLabel(programDetail.program.task_type) }}</span>
+                  <span v-if="programDetail.program.folder_name"> &bull; {{ programDetail.program.folder_name }}</span>
+                  <span v-if="programDetail.program.public_name"> &bull; Public: {{ programDetail.program.public_name }}</span>
+                </p>
+              </div>
+              <div v-else class="text-xs text-[#4B6359] dark:text-[#98B3A7]">
+                Select a program to inspect its converted T-SQL queries.
+              </div>
+            </div>
+
+            <div v-if="programDetail" class="flex flex-wrap items-center gap-1.5 text-[11px]">
+              <button
+                type="button"
+                @click="mainTab = 'programs'; programViewMode = 'split'; selectProgramDetailTab('map'); loadProgramGraph(selectedProgramId)"
+                class="myflo-btn-secondary !py-1 !px-2.5 !text-[11px]"
+              >
+                Program Map
+              </button>
+              <button
+                type="button"
+                @click="mainTab = 'programs'; programViewMode = 'split'; selectProgramDetailTab('tables')"
+                class="myflo-btn-secondary !py-1 !px-2.5 !text-[11px]"
+              >
+                Tables ({{ programDetail.table_summary.length }})
+              </button>
+              <button
+                type="button"
+                @click="mainTab = 'programs'; programViewMode = 'split'; selectProgramDetailTab('calls')"
+                class="myflo-btn-secondary !py-1 !px-2.5 !text-[11px]"
+              >
+                Calls ({{ programDetail.outgoing_calls.length + programDetail.incoming_calls.length }})
+              </button>
+            </div>
+          </div>
+
+          <ProgramSqlPanel
+            :sql-data="programSqlData"
+            :loading="loadingProgramSql"
+            :initial-caller-id="pendingCallerId"
+            :standalone="true"
+            :can-scan="canScan && capabilities.local_scan_enabled && Boolean(defaultFolder)"
+            :scanning="scanning"
+            @open-program="handleSqlOpenProgram"
+            @open-table="handleSqlOpenTable"
+            @trigger-scan="defaultFolder && triggerQuickScan(defaultFolder)"
+          />
         </div>
       </div>
     </template>
@@ -2424,6 +2598,8 @@ const programGraphScope = ref('all')
 const programSqlData = ref(null)
 const loadingProgramSql = ref(false)
 const pendingCallerId = ref(null)
+// Gene - Dec 21, 2026: collapsible left program picker in SQL Converter tab
+const sqlPickerOpen = ref(true)
 
 // Modals
 const usagesModalLink = ref(null)
@@ -2446,12 +2622,14 @@ const scanForm = reactive({
 const kpiCards = computed(() => {
   if (!scan.value) return []
   return [
-    { label: 'Tables', value: Number(scan.value.tables_count || 0).toLocaleString(), sub: `${scan.value.pk_tables_count || 0} with PK` },
-    { label: 'Columns', value: Number(scan.value.columns_count || 0).toLocaleString(), sub: 'XML + SQL merged' },
-    { label: 'Table Links', value: Number(scan.value.links_count || 0).toLocaleString(), sub: `${scan.value.sql_fk_count || 0} SQL FKs` },
-    { label: 'Program Links', value: Number(scan.value.program_calls_count || 0).toLocaleString(), sub: 'Calls & Call By Name' },
-    { label: 'Indexes', value: Number(scan.value.indexes_count || 0).toLocaleString(), sub: `${scan.value.sql_indexes_count || 0} in SQL Server` },
-    { label: 'Programs', value: Number(scan.value.programs_scanned || 0).toLocaleString(), sub: `${scan.value.programs_skipped_unused || 0} unused skipped` }
+    { label: 'Tables', value: Number(scan.value.tables_count || 0).toLocaleString(), sub: `${scan.value.pk_tables_count || 0} with PK`, targetTab: 'tables' },
+    { label: 'Columns', value: Number(scan.value.columns_count || 0).toLocaleString(), sub: 'XML + SQL merged', targetTab: 'tables' },
+    { label: 'Table Links', value: Number(scan.value.links_count || 0).toLocaleString(), sub: `${scan.value.sql_fk_count || 0} SQL FKs`, targetTab: 'links' },
+    { label: 'Program Links', value: Number(scan.value.program_calls_count || 0).toLocaleString(), sub: 'Calls & Call By Name', targetTab: 'programs' },
+    { label: 'Indexes', value: Number(scan.value.indexes_count || 0).toLocaleString(), sub: `${scan.value.sql_indexes_count || 0} in SQL Server`, targetTab: 'tables' },
+    { label: 'Programs', value: Number(scan.value.programs_scanned || 0).toLocaleString(), sub: `${scan.value.programs_skipped_unused || 0} unused skipped`, targetTab: 'programs' },
+    // Gene - Dec 21, 2026: SQL Tasks KPI links straight to the SQL Converter workbench
+    { label: 'SQL Tasks', value: Number(scan.value.sql_tasks_count || 0).toLocaleString(), sub: 'Converted T-SQL tasks', targetTab: 'sql', accentClass: 'text-sky-700 dark:text-sky-300' }
   ]
 })
 
@@ -2781,11 +2959,15 @@ async function selectProgram(programId, opts = {}) {
   } else if (switchingProgram) {
     pendingCallerId.value = null
   }
-  if (opts.openDrawer && programViewMode.value === 'grid') {
+  if (opts.openDrawer && mainTab.value !== 'sql' && programViewMode.value === 'grid') {
     programDrawerOpen.value = true
   }
-  const tasks = [loadProgramDetail(programId), loadProgramGraph(programId)]
-  if (programDetailTab.value === 'sql') {
+  // Gene - Dec 21, 2026: skip graph fetch while browsing in dedicated SQL Converter tab for snappier switching
+  const tasks = [loadProgramDetail(programId)]
+  if (mainTab.value !== 'sql') {
+    tasks.push(loadProgramGraph(programId))
+  }
+  if (mainTab.value === 'sql' || programDetailTab.value === 'sql') {
     tasks.push(ensureProgramSqlLoaded(programId))
   }
   await Promise.all(tasks)
@@ -2824,10 +3006,25 @@ async function loadProgramSql(programId) {
 function handleSqlOpenProgram(payload) {
   if (!payload?.programId) return
   selectProgram(payload.programId, {
-    openDrawer: programViewMode.value === 'grid',
+    openDrawer: mainTab.value !== 'sql' && programViewMode.value === 'grid',
     tab: payload.tab || 'sql',
     callerProgramId: payload.callerProgramId ?? null
   })
+}
+
+// Gene - Dec 21, 2026: jump to referenced table or full SQL Converter workbench from SQL panels
+function handleSqlOpenTable(payload) {
+  if (!payload?.tableId) return
+  jumpToTable(payload.tableId)
+}
+
+function openSqlWorkbench(programId, callerProgramId = null) {
+  if (!programId) return
+  drawerOpen.value = false
+  programDrawerOpen.value = false
+  mainTab.value = 'sql'
+  if (!programsList.value.length) loadPrograms()
+  selectProgram(programId, { tab: 'sql', callerProgramId })
 }
 
 async function loadProgramDetail(programId) {
@@ -2865,6 +3062,18 @@ function switchMainTab(tab) {
   programDrawerOpen.value = false
   if (tab === 'links' && !linksList.value.length) loadLinks()
   if (tab === 'programs' && !programsList.value.length) loadPrograms()
+  // Gene - Dec 21, 2026: load SQL-bearing programs first when entering SQL Converter tab
+  if (tab === 'sql') {
+    if (!programsList.value.length) {
+      if ((scan.value?.sql_tasks_count || 0) > 0) {
+        programFilters.has_sql = 'yes'
+        programFilters.sort = 'sql'
+      }
+      loadPrograms()
+    } else if (selectedProgramId.value) {
+      ensureProgramSqlLoaded(selectedProgramId.value)
+    }
+  }
 }
 
 function jumpToTable(tableId) {
@@ -2880,8 +3089,13 @@ function jumpToTable(tableId) {
 //   selectProgram(programId, { openDrawer: programViewMode.value === 'grid' })
 // }
 // Gene - Dec, 19, 2026: allow passing target tab or caller id when jumping to a program
+// Gene - Dec 21, 2026: open direct SQL jumps inside the dedicated SQL Converter tab
 function openProgram(programId, opts = {}) {
   drawerOpen.value = false
+  if (opts.tab === 'sql') {
+    openSqlWorkbench(programId, opts.callerProgramId ?? null)
+    return
+  }
   mainTab.value = 'programs'
   if (!programsList.value.length) loadPrograms()
   selectProgram(programId, { openDrawer: programViewMode.value === 'grid', ...opts })
@@ -3016,7 +3230,7 @@ async function resetAfterSchemaUpdate() {
   navHistory.value = []
   await Promise.all([loadSummary(), loadFolders()])
   await loadTables()
-  if (mainTab.value === 'programs') await loadPrograms()
+  if (mainTab.value === 'programs' || mainTab.value === 'sql') await loadPrograms()
   if (mainTab.value === 'links') await loadLinks()
 }
 
