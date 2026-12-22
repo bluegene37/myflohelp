@@ -2,6 +2,22 @@
   "schema_version": 1,
   "releases": [
     {
+      "version": "1.2.24",
+      "title": "Split Studio dashboard toggles into 9 colored charts",
+      "release_date": "2026-12-22",
+      "commit_sha": "3824e95",
+      "entry_type": "release",
+      "summary": "",
+      "deploy_notes": "",
+      "changes": [
+        {
+          "tag": "feature",
+          "text": "Split Studio dashboard toggles into 9 colored charts"
+        }
+      ],
+      "build_number": 37
+    },
+    {
       "version": "1.2.23",
       "title": "Make Studio Settings cards collapsible with env collapsed by default",
       "release_date": "2026-12-22",

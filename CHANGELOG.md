@@ -2,6 +2,11 @@
 
 Internal developer and admin release history for myFLO Help Center.
 
+## v1.2.24 (2026-12-22) `3824e95`
+**Split Studio dashboard toggles into 9 colored charts**
+
+- [feature] Split Studio dashboard toggles into 9 colored charts
+
 ## v1.2.23 (2026-12-22) `f90ac39`
 **Make Studio Settings cards collapsible with env collapsed by default**
 
