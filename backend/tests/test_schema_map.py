@@ -1257,6 +1257,166 @@ def test_schema_map_column_focus_endpoints_and_fallback(isolated_env, tmp_path):
     assert backfilled == {"outgoing_link_count": 1, "program_usage_count": 1}
 
 
+# Gene - Dec 22, 2026: Verify pre-rescan SQL-text fallback for unlinked columns and caller chains across detail/graph endpoints
+def test_schema_map_column_sql_fallback_and_callers(isolated_env):
+    client, _ = isolated_env
+    _login_super_admin(client)
+
+    snap = _sample_snapshot()
+    # Add an unlinked column on dJobs so fallback must find it through schema_program_tasks.sql_text
+    snap["tables"][0]["columns"].append(
+        {
+            "xml_col_id": 99,
+            "ordinal": 3,
+            "name": "jobNotes",
+            "db_column_name": "jobNotes",
+            "data_type": "BLOB",
+            "sql_data_type": "ntext",
+            "picture": "",
+            "size_len": 28,
+            "decimals": None,
+            "nullable": True,
+            "default_value": "",
+        }
+    )
+    snap["table_usages"].append(
+        {
+            "table_xml_id": 131,
+            "table_name": "dJobs",
+            "program_id": 3380,
+            "program_name": "InvoiceReports",
+            "program_file": "Prg_3380.xml",
+            "program_folder": "Reports",
+            "task_path": "InvoiceReports",
+            "usage_kind": "main",
+            "access_mode": "R",
+            "initial_mode": "E",
+            "is_unused": False,
+        }
+    )
+    snap["program_tasks"] = [
+        {
+            "program_id": 3380,
+            "task_isn": 1,
+            "level": 0,
+            "sort_order": 0,
+            "hierarchy_path": "",
+            "task_path": "InvoiceReports",
+            "description": "InvoiceReports",
+            "main_table": "dJobs",
+            "data_source": "MyFlo",
+            "initial_mode": "E",
+            "task_kind": "select",
+            "has_data_source": True,
+            "is_direct_sql": False,
+            "is_unused": False,
+            "sql_text": "SELECT [dJobs].[jobID], [dJobs].[jobNotes] FROM [dJobs];",
+            "params": [],
+            "direct_sql_args": [],
+        },
+        {
+            "program_id": 100,
+            "task_isn": 1,
+            "level": 0,
+            "sort_order": 0,
+            "hierarchy_path": "",
+            "task_path": "Job Details",
+            "description": "Job Details",
+            "main_table": "dJobs",
+            "data_source": "MyFlo",
+            "initial_mode": "E",
+            "task_kind": "select",
+            "has_data_source": True,
+            "is_direct_sql": False,
+            "is_unused": False,
+            # Literal string mention only; must NOT match as column usage
+            "sql_text": "SELECT 'jobNotes literal only' FROM [dJobs];",
+            "params": [],
+            "direct_sql_args": [],
+        },
+    ]
+
+    imp_old = client.post(
+        "/api/v1/schema-map/import-json",
+        files={"file": ("fallback_sql.json", io.BytesIO(json.dumps(snap).encode("utf-8")), "application/json")},
+    )
+    assert imp_old.status_code == 200, imp_old.text
+
+    djobs_id = client.get("/api/v1/schema-map/tables?q=dJobs").json()["items"][0]["id"]
+    cols = {c["name"]: c for c in client.get(f"/api/v1/schema-map/tables/{djobs_id}/columns").json()["items"]}
+    notes_id = cols["jobNotes"]["id"]
+
+    # Unlinked column with 0 links still discovers Prg_3380 via SQL text fallback and shows caller Prg_100
+    cd_fb = client.get(f"/api/v1/schema-map/tables/{djobs_id}/columns/{notes_id}").json()
+    assert cd_fb["has_full_column_scan"] is False
+    assert cd_fb["outgoing_links"] == [] and cd_fb["incoming_links"] == []
+    assert cd_fb["programs_total"] == 1
+    assert cd_fb["programs"][0]["program_id"] == 3380
+    assert cd_fb["programs"][0]["called_by_count"] == 1
+    assert cd_fb["programs"][0]["called_by"][0]["program_id"] == 100
+    assert cd_fb["caller_programs_total"] == 1
+    assert cd_fb["caller_programs"][0]["program_id"] == 100
+    assert cd_fb["caller_programs"][0]["called_programs"][0]["program_id"] == 3380
+
+    # Graph includes caller node and program_call edge even with zero table links
+    cg_fb = client.get(
+        f"/api/v1/schema-map/tables/{djobs_id}/columns/{notes_id}/graph",
+        params={"scope": "all", "include_callers": "true"},
+    ).json()
+    assert cg_fb["totals"]["incoming_links"] == 0
+    assert cg_fb["totals"]["outgoing_links"] == 0
+    assert cg_fb["totals"]["programs"] == 1
+    assert cg_fb["totals"]["caller_programs"] == 1
+    assert any(n["kind"] == "caller" and n["id"] == 100 for n in cg_fb["nodes"])
+    assert any(e["kind"] == "program_call" and e["caller_id"] == 100 and e["program_id"] == 3380 for e in cg_fb["edges"])
+    assert "P_100 -->|\"calls\"| P_3380" in cg_fb["mermaid"]
+
+    # Full scan role filtering for form, call_arg, sql_where, called, and caller-name search
+    snap_full = json.loads(json.dumps(snap))
+    snap_full["column_usages"] = [
+        {
+            "table_xml_id": 131,
+            "col_xml_id": 99,
+            "col_name": "jobNotes",
+            "program_id": 3380,
+            "usage_kinds": ["select", "form", "call_arg", "sql_where"],
+            "access_mode": "R",
+            "task_count": 1,
+            "sample_tasks": ["InvoiceReports"],
+            "is_unused": False,
+        }
+    ]
+    snap_full["stats"]["column_usages_total"] = 1
+    imp_full = client.post(
+        "/api/v1/schema-map/import-json",
+        files={"file": ("full_roles.json", io.BytesIO(json.dumps(snap_full).encode("utf-8")), "application/json")},
+    )
+    assert imp_full.status_code == 200, imp_full.text
+
+    djobs_id = client.get("/api/v1/schema-map/tables?q=dJobs").json()["items"][0]["id"]
+    notes_id = {c["name"]: c["id"] for c in client.get(f"/api/v1/schema-map/tables/{djobs_id}/columns").json()["items"]}["jobNotes"]
+    cd_full = client.get(f"/api/v1/schema-map/tables/{djobs_id}/columns/{notes_id}").json()
+    assert cd_full["has_full_column_scan"] is True
+    assert cd_full["role_counts"]["form"] == 1
+    assert cd_full["role_counts"]["call_arg"] == 1
+    assert cd_full["role_counts"]["sql_where"] == 1
+    assert cd_full["role_counts"]["called"] == 1
+
+    for role_key in ("form", "call_arg", "sql_where", "called"):
+        filtered = client.get(
+            f"/api/v1/schema-map/tables/{djobs_id}/columns/{notes_id}",
+            params={"usage_role": role_key},
+        ).json()
+        assert filtered["programs_total"] == 1
+
+    by_caller_q = client.get(
+        f"/api/v1/schema-map/tables/{djobs_id}/columns/{notes_id}",
+        params={"usage_q": "Job Details"},
+    ).json()
+    assert by_caller_q["programs_total"] == 1
+    assert by_caller_q["programs"][0]["program_id"] == 3380
+
+
 # Gene - Dec 22, 2026: End-to-end Rust binary test verifying column_usages ingestion and query
 def test_rust_scanner_end_to_end_column_usages(isolated_env, tmp_path):
     import pytest
@@ -1296,6 +1456,18 @@ def test_rust_scanner_end_to_end_column_usages(isolated_env, tmp_path):
           <Task>
             <Header Description="Note Updater" ISN_2="1"/>
             <Information><DB comp="-1" obj="1"/><InitialMode val="M"/></Information>
+            <SQL_WHERE_U>
+              <TOKEN><CODE val="1"/><VAR_ISN val="1"/></TOKEN>
+            </SQL_WHERE_U>
+            <TaskForms>
+              <FormEntry id="1">
+                <Control id="5">
+                  <PropertyList model="CTRL_GUI0_EDIT">
+                    <Data FieldID="2" id="43"/>
+                  </PropertyList>
+                </Control>
+              </FormEntry>
+            </TaskForms>
             <TaskLogic>
               <LogicUnit><Level val="R"/><Type val="M"/><LogicLines>
                 <LogicLine><Select FieldID="1"><Column val="1"/><Type val="R"/><Range MIN="1" MAX="1"/></Select></LogicLine>
@@ -1303,6 +1475,7 @@ def test_rust_scanner_end_to_end_column_usages(isolated_env, tmp_path):
               </LogicLines></LogicUnit>
               <LogicUnit><Level val="R"/><Type val="S"/><LogicLines>
                 <LogicLine><Update><FieldID val="2"/><WithValue val="2"/></Update></LogicLine>
+                <LogicLine><CallTask><OperationType val="P"/><TaskID comp="-1" obj="99"/><Arguments><Argument><Variable val="2"/></Argument></Arguments></CallTask></LogicLine>
               </LogicLines></LogicUnit>
             </TaskLogic>
             <Expressions>
@@ -1328,4 +1501,7 @@ def test_rust_scanner_end_to_end_column_usages(isolated_env, tmp_path):
     assert note_detail["has_full_column_scan"] is True
     assert note_detail["programs_total"] == 1
     assert note_detail["programs"][0]["access_mode"] == "W"
-    assert "update" in note_detail["programs"][0]["usage_kinds"]
+    note_kinds = set(note_detail["programs"][0]["usage_kinds"])
+    assert {"update", "form", "call_arg"}.issubset(note_kinds)
+    id_detail = client.get(f"/api/v1/schema-map/tables/{djobs_id}/columns/{cols['jobID']['id']}").json()
+    assert "sql_where" in id_detail["programs"][0]["usage_kinds"]

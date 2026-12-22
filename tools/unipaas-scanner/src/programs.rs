@@ -489,6 +489,8 @@ struct RawUpdate {
 struct RawCallArg {
     variable_fid: Option<i64>,
     exp_pos: Option<usize>,
+    // Gene - Dec 22, 2026: Track Parent depth on call arguments so parent-scoped real columns are attributed as call_arg
+    parent_depth: usize,
 }
 
 #[derive(Default, Clone)]
@@ -521,8 +523,11 @@ struct RawTask {
     updates: Vec<RawUpdate>,
     subtask_calls: Vec<RawSubtaskCall>,
     prog_calls: Vec<RawProgCall>,
-    // Gene - Dec 22, 2026: Track CallTask variable args and FORM_MERGE field bindings for column usage
-    call_var_fids: Vec<i64>,
+    // Gene - Dec 22, 2026: Track call arguments (with Parent depth), form controls, SQL_WHERE tokens, and FORM_MERGE refs
+    call_var_refs: Vec<(usize, i64)>,
+    form_refs: Vec<(usize, i64)>,
+    sql_where_refs: Vec<(usize, i64)>,
+    sql_where_strs: Vec<String>,
     merge_refs: Vec<(usize, i64)>,
     expressions: Vec<String>,
     subtasks: Vec<RawTask>,
@@ -609,6 +614,13 @@ fn parse_prg_xml(xml: &str) -> Result<Vec<RawTask>, String> {
     let mut in_res_db = false;
     let mut cur_db_decl = RawDbDecl::default();
     let mut in_sql_form = false;
+    // Gene - Dec 22, 2026: Track TaskForms and SQL_WHERE_U blocks for form and sql_where column roles
+    let mut in_task_forms = false;
+    let mut in_sql_where = false;
+    let mut in_sql_token = false;
+    let mut cur_sql_tok_var: Option<i64> = None;
+    let mut cur_sql_tok_parent: usize = 0;
+    let mut cur_sql_tok_str = String::new();
     let mut in_expressions = false;
     let mut cur_exp_syntax = String::new();
     let mut in_exp = false;
@@ -637,6 +649,8 @@ fn parse_prg_xml(xml: &str) -> Result<Vec<RawTask>, String> {
     let mut cur_call: Option<(String, Option<i64>, Vec<RawCallArg>, bool)> = None; // (op_type, task_id, args, disabled)
     // Gene - Dec 19, 2026: Track Invoke Call By Name operations (op_type, static_name, exp_pos, arg_count, disabled)
     let mut cur_invoke: Option<(String, Option<String>, Option<usize>, usize, bool)> = None;
+    // Gene - Dec 22, 2026: Collect variable refs on Invoke arguments separately until Invoke closes
+    let mut cur_invoke_var_refs: Vec<(usize, i64)> = Vec::new();
     let mut cur_arg: Option<RawCallArg> = None;
 
     let mut buf = Vec::new();
@@ -658,6 +672,12 @@ fn parse_prg_xml(xml: &str) -> Result<Vec<RawTask>, String> {
                         in_resource = false;
                         in_res_db = false;
                         in_sql_form = false;
+                        in_task_forms = false;
+                        in_sql_where = false;
+                        in_sql_token = false;
+                        cur_sql_tok_var = None;
+                        cur_sql_tok_parent = 0;
+                        cur_sql_tok_str.clear();
                         in_expressions = false;
                         in_logic_unit = false;
                         in_logic_lines = false;
@@ -666,6 +686,8 @@ fn parse_prg_xml(xml: &str) -> Result<Vec<RawTask>, String> {
                         cur_update = None;
                         cur_call = None;
                         cur_invoke = None;
+                        cur_invoke_var_refs.clear();
+                        cur_arg = None;
                     }
                     b"Header" if !stack.is_empty() && !in_info && !in_resource && !in_logic_unit => {
                         in_header = true;
@@ -683,8 +705,22 @@ fn parse_prg_xml(xml: &str) -> Result<Vec<RawTask>, String> {
                         in_res_db = true;
                         cur_db_decl = RawDbDecl::default();
                     }
-                    b"SQL_FORM" if !stack.is_empty() => in_sql_form = true,
-                    b"Expressions" if !stack.is_empty() => in_expressions = true,
+                    b"SQL_FORM" if !stack.is_empty() && !in_task_forms => in_sql_form = true,
+                    b"TaskForms" if !stack.is_empty() => in_task_forms = true,
+                    b"SQL_WHERE_U" if !stack.is_empty() && !in_task_forms => {
+                        in_sql_where = true;
+                        in_sql_token = false;
+                        cur_sql_tok_var = None;
+                        cur_sql_tok_parent = 0;
+                        cur_sql_tok_str.clear();
+                    }
+                    b"TOKEN" if in_sql_where => {
+                        in_sql_token = true;
+                        cur_sql_tok_var = None;
+                        cur_sql_tok_parent = 0;
+                        cur_sql_tok_str.clear();
+                    }
+                    b"Expressions" if !stack.is_empty() && !in_task_forms => in_expressions = true,
                     b"Expression" if in_expressions => {
                         in_exp = true;
                         cur_exp_syntax.clear();
@@ -759,6 +795,7 @@ fn parse_prg_xml(xml: &str) -> Result<Vec<RawTask>, String> {
                             .as_deref()
                             .is_some_and(|v| v == "1" || v.eq_ignore_ascii_case("Y"));
                         cur_invoke = Some((String::new(), None, None, 0, d));
+                        cur_invoke_var_refs.clear();
                     }
                     b"Argument" if cur_call.is_some() => {
                         cur_arg = Some(RawCallArg::default());
@@ -767,6 +804,7 @@ fn parse_prg_xml(xml: &str) -> Result<Vec<RawTask>, String> {
                         if let Some(ref mut inv) = cur_invoke {
                             inv.3 += 1;
                         }
+                        cur_arg = Some(RawCallArg::default());
                     }
                     // Gene - Dec 22, 2026: Capture MERGE_PARM FieldID/Parent references for column usage tracking
                     b"MERGE_PARM" if !stack.is_empty() && !lu_disabled && !lu_always_false && skipped_block_depth == 0 => {
@@ -785,6 +823,12 @@ fn parse_prg_xml(xml: &str) -> Result<Vec<RawTask>, String> {
                         in_res_db,
                         &mut cur_db_decl,
                         in_sql_form,
+                        in_task_forms,
+                        in_sql_where,
+                        in_sql_token,
+                        &mut cur_sql_tok_var,
+                        &mut cur_sql_tok_parent,
+                        &mut cur_sql_tok_str,
                         in_exp,
                         &mut cur_exp_syntax,
                         in_logic_unit,
@@ -857,6 +901,12 @@ fn parse_prg_xml(xml: &str) -> Result<Vec<RawTask>, String> {
                         in_res_db,
                         &mut cur_db_decl,
                         in_sql_form,
+                        in_task_forms,
+                        in_sql_where,
+                        in_sql_token,
+                        &mut cur_sql_tok_var,
+                        &mut cur_sql_tok_parent,
+                        &mut cur_sql_tok_str,
                         in_exp,
                         &mut cur_exp_syntax,
                         in_logic_unit,
@@ -891,6 +941,27 @@ fn parse_prg_xml(xml: &str) -> Result<Vec<RawTask>, String> {
                 }
                 b"Resource" if in_resource => in_resource = false,
                 b"SQL_FORM" if in_sql_form => in_sql_form = false,
+                b"TaskForms" if in_task_forms => in_task_forms = false,
+                b"TOKEN" if in_sql_where && in_sql_token => {
+                    in_sql_token = false;
+                    if let Some(t) = stack.last_mut() {
+                        if let Some(vfid) = cur_sql_tok_var.take() {
+                            t.sql_where_refs.push((cur_sql_tok_parent, vfid));
+                        }
+                        if !cur_sql_tok_str.is_empty() {
+                            t.sql_where_strs.push(std::mem::take(&mut cur_sql_tok_str));
+                        }
+                    }
+                    cur_sql_tok_parent = 0;
+                    cur_sql_tok_str.clear();
+                }
+                b"SQL_WHERE_U" if in_sql_where => {
+                    in_sql_where = false;
+                    in_sql_token = false;
+                    cur_sql_tok_var = None;
+                    cur_sql_tok_parent = 0;
+                    cur_sql_tok_str.clear();
+                }
                 b"Expression" if in_exp => {
                     in_exp = false;
                     if let Some(t) = stack.last_mut() {
@@ -948,8 +1019,14 @@ fn parse_prg_xml(xml: &str) -> Result<Vec<RawTask>, String> {
                     cur_upd_parent_depth = 0;
                 }
                 b"Argument" if cur_arg.is_some() => {
-                    if let (Some((_, _, args, _)), Some(arg)) = (&mut cur_call, cur_arg.take()) {
-                        args.push(arg);
+                    if let Some(arg) = cur_arg.take() {
+                        if let Some((_, _, args, _)) = &mut cur_call {
+                            args.push(arg);
+                        } else if cur_invoke.is_some() {
+                            if let Some(vfid) = arg.variable_fid {
+                                cur_invoke_var_refs.push((arg.parent_depth, vfid));
+                            }
+                        }
                     }
                 }
                 b"CallTask" if cur_call.is_some() => {
@@ -957,10 +1034,10 @@ fn parse_prg_xml(xml: &str) -> Result<Vec<RawTask>, String> {
                         (stack.last_mut(), cur_call.take())
                     {
                         if !lu_disabled && !lu_always_false && skipped_block_depth == 0 {
-                            // Gene - Dec 22, 2026: Record real variable arguments passed to subtasks or programs
+                            // Gene - Dec 22, 2026: Record real variable arguments (with Parent depth) passed to subtasks or programs
                             for arg in &args {
                                 if let Some(vfid) = arg.variable_fid {
-                                    t.call_var_fids.push(vfid);
+                                    t.call_var_refs.push((arg.parent_depth, vfid));
                                 }
                             }
                             if op_type == "T" {
@@ -982,23 +1059,23 @@ fn parse_prg_xml(xml: &str) -> Result<Vec<RawTask>, String> {
                     }
                 }
                 b"Invoke" if cur_invoke.is_some() => {
+                    let inv_refs = std::mem::take(&mut cur_invoke_var_refs);
                     if let (Some(t), Some((op_type, static_name, name_exp, arg_count, false))) =
                         (stack.last_mut(), cur_invoke.take())
                     {
-                        if !lu_disabled
-                            && !lu_always_false
-                            && skipped_block_depth == 0
-                            && op_type == "B"
-                            && (static_name.is_some() || name_exp.is_some())
-                        {
-                            // Gene - Dec 19, 2026: Record active Invoke(B) Call By Name program call
-                            t.prog_calls.push(RawProgCall {
-                                target_program_id: None,
-                                public_name_literal: static_name,
-                                public_name_exp: name_exp,
-                                call_kind: "call_by_name".to_string(),
-                                arg_count,
-                            });
+                        if !lu_disabled && !lu_always_false && skipped_block_depth == 0 {
+                            // Gene - Dec 22, 2026: Record real variable arguments passed via Invoke
+                            t.call_var_refs.extend(inv_refs);
+                            if op_type == "B" && (static_name.is_some() || name_exp.is_some()) {
+                                // Gene - Dec 19, 2026: Record active Invoke(B) Call By Name program call
+                                t.prog_calls.push(RawProgCall {
+                                    target_program_id: None,
+                                    public_name_literal: static_name,
+                                    public_name_exp: name_exp,
+                                    call_kind: "call_by_name".to_string(),
+                                    arg_count,
+                                });
+                            }
                         }
                     }
                 }
@@ -1044,6 +1121,12 @@ fn handle_inner_tag(
     in_res_db: bool,
     cur_db_decl: &mut RawDbDecl,
     in_sql_form: bool,
+    in_task_forms: bool,
+    in_sql_where: bool,
+    in_sql_token: bool,
+    cur_sql_tok_var: &mut Option<i64>,
+    cur_sql_tok_parent: &mut usize,
+    cur_sql_tok_str: &mut String,
     in_exp: bool,
     cur_exp_syntax: &mut String,
     in_logic_unit: bool,
@@ -1106,6 +1189,40 @@ fn handle_inner_tag(
                 cur_db_decl.access = attr_val(e, b"val").unwrap_or_default();
             }
             _ => {}
+        }
+        return;
+    }
+
+    if in_task_forms {
+        // Gene - Dec 22, 2026: Capture Form control Data bindings without letting TaskForms tags leak into Logic/Resource state
+        if tag.as_ref() == b"Data" {
+            if let Some(fid) = attr_val(e, b"FieldID").and_then(|s| s.parse::<i64>().ok()) {
+                let parent_depth = attr_val(e, b"Parent").and_then(|s| s.parse::<usize>().ok()).unwrap_or(0);
+                if let Some(t) = stack.last_mut() {
+                    t.form_refs.push((parent_depth, fid));
+                }
+            }
+        }
+        return;
+    }
+
+    if in_sql_where {
+        // Gene - Dec 22, 2026: Capture SQL_WHERE_U token variable references and raw SQL text fragments
+        if in_sql_token {
+            match tag.as_ref() {
+                b"VAR_ISN" => {
+                    *cur_sql_tok_var = attr_val(e, b"val").and_then(|s| s.parse::<i64>().ok());
+                }
+                b"Parent" | b"PARENT" => {
+                    *cur_sql_tok_parent = attr_val(e, b"val").and_then(|s| s.parse::<usize>().ok()).unwrap_or(0);
+                }
+                b"STR_U" => {
+                    if let Some(s) = attr_val(e, b"val") {
+                        cur_sql_tok_str.push_str(&s);
+                    }
+                }
+                _ => {}
+            }
         }
         return;
     }
@@ -1282,6 +1399,9 @@ fn handle_inner_tag(
             match tag.as_ref() {
                 b"Variable" => arg.variable_fid = attr_val(e, b"val").and_then(|s| s.parse().ok()),
                 b"Expression" => arg.exp_pos = attr_val(e, b"val").and_then(|s| s.parse().ok()),
+                b"Parent" => {
+                    arg.parent_depth = attr_val(e, b"val").and_then(|s| s.parse().ok()).unwrap_or(0);
+                }
                 _ => {}
             }
             return;
@@ -1594,10 +1714,58 @@ fn walk_task<'a>(
             }
         }
     }
-    if let Some(top) = ancestor_stack.last() {
-        for &vfid in &task.call_var_fids {
-            if let Some(&(tid, cid)) = top.real_cols.get(&vfid) {
-                record_col_usage(&mut task_col_usages, ds, tid, cid, "expr_ref", false);
+    // Gene - Dec 22, 2026: Record call_arg (CallTask/Invoke variable args), form controls, and SQL_WHERE_U references
+    for &(depth, fid) in &task.call_var_refs {
+        if depth != 32768 && depth < ancestor_stack.len() {
+            let frame = &ancestor_stack[ancestor_stack.len() - 1 - depth];
+            if let Some(&(tid, cid)) = frame.real_cols.get(&fid) {
+                record_col_usage(&mut task_col_usages, ds, tid, cid, "call_arg", false);
+            }
+        }
+    }
+    for &(depth, fid) in &task.form_refs {
+        if depth != 32768 && depth < ancestor_stack.len() {
+            let frame = &ancestor_stack[ancestor_stack.len() - 1 - depth];
+            if let Some(&(tid, cid)) = frame.real_cols.get(&fid) {
+                record_col_usage(&mut task_col_usages, ds, tid, cid, "form", false);
+            }
+        }
+    }
+    for &(depth, fid) in &task.sql_where_refs {
+        if depth != 32768 && depth < ancestor_stack.len() {
+            let frame = &ancestor_stack[ancestor_stack.len() - 1 - depth];
+            if let Some(&(tid, cid)) = frame.real_cols.get(&fid) {
+                record_col_usage(&mut task_col_usages, ds, tid, cid, "sql_where", false);
+            }
+        }
+    }
+    if !task.sql_where_strs.is_empty() {
+        let joined = task.sql_where_strs.join(" ");
+        let cleaned = strip_sql_single_quoted(&joined);
+        let tokens: HashSet<String> = sql_ident_re()
+            .find_iter(&cleaned)
+            .map(|m| m.as_str().to_ascii_lowercase())
+            .collect();
+        let mut where_tids: HashSet<i64> = HashSet::new();
+        if let Some(mtid) = task.main_table_id {
+            where_tids.insert(mtid);
+        }
+        for lnk in &task.links {
+            if !lnk.disabled && lnk.table_id > 0 {
+                where_tids.insert(lnk.table_id);
+            }
+        }
+        for tid in where_tids {
+            if let Some(&t_idx) = ds.table_by_id.get(&tid) {
+                for col in &ds.tables[t_idx].columns {
+                    let db_low = col.db_column_name.to_ascii_lowercase();
+                    let nm_low = col.name.to_ascii_lowercase();
+                    if (!db_low.is_empty() && tokens.contains(&db_low))
+                        || (!nm_low.is_empty() && tokens.contains(&nm_low))
+                    {
+                        record_col_usage(&mut task_col_usages, ds, tid, col.xml_col_id, "sql_where", false);
+                    }
+                }
             }
         }
     }
@@ -2698,6 +2866,18 @@ mod tests {
               <Task MainProgram="N">
                 <Header Description="Job Worker" ISN_2="1"/>
                 <Information><DB comp="-1" obj="10"/><InitialMode val="M"/></Information>
+                <SQL_WHERE_U>
+                  <TOKEN><CODE val="1"/><VAR_ISN val="1"/></TOKEN>
+                </SQL_WHERE_U>
+                <TaskForms>
+                  <FormEntry id="1">
+                    <Control id="10">
+                      <PropertyList model="CTRL_GUI0_EDIT">
+                        <Data FieldID="4" id="43"/>
+                      </PropertyList>
+                    </Control>
+                  </FormEntry>
+                </TaskForms>
                 <TaskLogic>
                   <LogicUnit>
                     <Level val="R"/>
@@ -2719,6 +2899,7 @@ mod tests {
                     <LogicLines>
                       <LogicLine><Update><FieldID val="2"/><WithValue val="3"/></Update></LogicLine>
                       <LogicLine><CallTask><OperationType val="P"/><TaskID comp="-1" obj="77"/><Arguments><Argument><Variable val="4"/></Argument></Arguments></CallTask></LogicLine>
+                      <LogicLine><Invoke><OperationType val="B"/><ProgramName val="DynProg"/><Arguments><Argument><Variable val="4"/></Argument></Arguments></Invoke></LogicLine>
                     </LogicLines>
                   </LogicUnit>
                 </TaskLogic>
@@ -2729,6 +2910,15 @@ mod tests {
                 </Expressions>
                 <Task>
                   <Header Description="Parent Updater" ISN_2="2"/>
+                  <TaskForms>
+                    <FormEntry id="1">
+                      <Control id="11">
+                        <PropertyList model="CTRL_GUI0_EDIT">
+                          <Data FieldID="2" Parent="1" id="43"/>
+                        </PropertyList>
+                      </Control>
+                    </FormEntry>
+                  </TaskForms>
                   <SQL_FORM DB="MyFlo">
                     <SQL_STMT_U val="UPDATE dJobs SET jobNote = 'jobID literal' WHERE jobID = :1"/>
                   </SQL_FORM>
@@ -2776,14 +2966,14 @@ mod tests {
             (kinds, write)
         };
 
-        // jobID: ranged + Direct SQL read (NOT write despite literal 'jobID literal')
+        // jobID: ranged + sql_where + Direct SQL read (NOT write despite literal 'jobID literal')
         let (k1, w1) = find_all(10, 1);
-        assert!(k1.contains("select") && k1.contains("range") && k1.contains("direct_sql"));
+        assert!(k1.contains("select") && k1.contains("range") && k1.contains("sql_where") && k1.contains("direct_sql"));
         assert!(!w1);
 
-        // jobStatus: locally updated
+        // jobStatus: locally updated + displayed in child TaskForms via Parent=1
         let (k2, w2) = find_all(10, 2);
-        assert!(k2.contains("select") && k2.contains("update"));
+        assert!(k2.contains("select") && k2.contains("update") && k2.contains("form"));
         assert!(w2);
 
         // jobCustID: referenced in expr, linked to mCustomers.cusID, and updated by child task via Parent=1
@@ -2791,9 +2981,9 @@ mod tests {
         assert!(k3.contains("expr_ref") && k3.contains("link") && k3.contains("update"));
         assert!(w3);
 
-        // jobNote: passed as CallTask variable arg and written by Direct SQL UPDATE SET
+        // jobNote: passed as CallTask/Invoke variable arg, bound on form control, and written by Direct SQL UPDATE SET
         let (k4, w4) = find_all(10, 4);
-        assert!(k4.contains("expr_ref") && k4.contains("direct_sql"));
+        assert!(k4.contains("call_arg") && k4.contains("form") && k4.contains("direct_sql"));
         assert!(w4);
 
         // jobUnused: only inside SkipBU, must not appear

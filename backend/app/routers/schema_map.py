@@ -644,6 +644,176 @@ def _serialize_column_row(c) -> dict[str, Any]:
     }
 
 
+# Gene - Dec 22, 2026: SQL literal stripper and write-column matchers for pre-rescan fallback matching
+_SQL_SET_CLAUSE_RE = re.compile(r"(?is)\bUPDATE\b.*?\bSET\b(.*?)(?:\bWHERE\b|\bFROM\b|;|$)")
+_SQL_SET_ASSIGN_RE = re.compile(r"(?i)(?:\[?[a-zA-Z_][a-zA-Z0-9_]*\]?\.)?\[?([a-zA-Z_][a-zA-Z0-9_]*)\]?\s*=")
+_SQL_INSERT_COLS_RE = re.compile(
+    r"(?is)\bINSERT\s+(?:INTO\s+)?(?:\[?[a-zA-Z_][a-zA-Z0-9_]*\]?\.)?\[?[a-zA-Z_][a-zA-Z0-9_]*\]?\s*\(([^)]*)\)\s*(?:VALUES|SELECT)\b"
+)
+_SQL_IDENT_RE = re.compile(r"[a-zA-Z_][a-zA-Z0-9_]*")
+
+
+def _strip_sql_literals(text: str) -> str:
+    """Replace single-quoted SQL string literals with spaces to avoid false column name matches."""
+    if not text or "'" not in text:
+        return text or ""
+    out: list[str] = []
+    in_quote = False
+    i = 0
+    n = len(text)
+    while i < n:
+        ch = text[i]
+        if ch == "'":
+            if in_quote and i + 1 < n and text[i + 1] == "'":
+                out.append("  ")
+                i += 2
+                continue
+            in_quote = not in_quote
+            out.append(" ")
+        elif in_quote:
+            out.append(" ")
+        else:
+            out.append(ch)
+        i += 1
+    return "".join(out)
+
+
+def _extract_sql_write_cols(cleaned: str) -> set[str]:
+    cols: set[str] = set()
+    for m in _SQL_SET_CLAUSE_RE.finditer(cleaned):
+        for assign in _SQL_SET_ASSIGN_RE.finditer(m.group(1)):
+            cols.add(assign.group(1).lower())
+    for m in _SQL_INSERT_COLS_RE.finditer(cleaned):
+        for ident in _SQL_IDENT_RE.finditer(m.group(1)):
+            cols.add(ident.group(0).lower())
+    return cols
+
+
+def _fetch_callers_for_programs(
+    conn,
+    scan_id: int,
+    direct_programs: list[dict[str, Any]],
+) -> tuple[dict[int, list[dict[str, Any]]], list[dict[str, Any]]]:
+    """Return per-target callers and deduplicated calling programs for direct column users."""
+    if not direct_programs:
+        return {}, []
+    direct_map = {int(p["program_id"]): p for p in direct_programs}
+    direct_ids = sorted(direct_map.keys())
+
+    per_target: dict[int, dict[int, dict[str, Any]]] = {}
+    caller_agg: dict[int, dict[str, Any]] = {}
+
+    for start in range(0, len(direct_ids), 300):
+        chunk = direct_ids[start : start + 300]
+        ph = ",".join("?" for _ in chunk)
+        rows = conn.execute(
+            f"""
+            SELECT c.from_program_id, c.from_program_name, c.from_program_file,
+                   c.from_program_folder, c.to_program_id, c.call_kind,
+                   p.task_type, p.sql_task_count
+            FROM schema_program_calls c
+            LEFT JOIN schema_programs p
+                ON p.scan_id = c.scan_id AND p.program_id = c.from_program_id
+            WHERE c.scan_id = ? AND c.to_program_id IN ({ph})
+            """,
+            [scan_id, *chunk],
+        ).fetchall()
+        for r in rows:
+            from_pid = int(r["from_program_id"])
+            to_pid = int(r["to_program_id"])
+            if from_pid == to_pid:
+                continue
+            call_kind = str(r["call_kind"] or "call_prog")
+            from_name = str(r["from_program_name"] or f"Program {from_pid}")
+            from_file = str(r["from_program_file"] or f"Prg_{from_pid}.xml")
+            from_folder = str(r["from_program_folder"] or "")
+
+            tgt_map = per_target.setdefault(to_pid, {})
+            t_entry = tgt_map.get(from_pid)
+            if t_entry is None:
+                tgt_map[from_pid] = {
+                    "program_id": from_pid,
+                    "program_name": from_name,
+                    "program_file": from_file,
+                    "program_folder": from_folder,
+                    "call_kinds": {call_kind},
+                }
+            else:
+                t_entry["call_kinds"].add(call_kind)
+
+            c_entry = caller_agg.get(from_pid)
+            target_info = direct_map.get(to_pid)
+            target_access = str(target_info["access_mode"]) if target_info else "R"
+            target_name = str(target_info["program_name"]) if target_info else f"Program {to_pid}"
+            if c_entry is None:
+                caller_agg[from_pid] = {
+                    "program_id": from_pid,
+                    "program_name": from_name,
+                    "program_file": from_file,
+                    "program_folder": from_folder,
+                    "task_type": str(r["task_type"] or ""),
+                    "sql_task_count": int(r["sql_task_count"] or 0),
+                    "is_also_direct": from_pid in direct_map,
+                    "called_targets": {
+                        to_pid: {
+                            "program_id": to_pid,
+                            "program_name": target_name,
+                            "access_mode": target_access,
+                        }
+                    },
+                }
+            else:
+                c_entry["called_targets"].setdefault(
+                    to_pid,
+                    {
+                        "program_id": to_pid,
+                        "program_name": target_name,
+                        "access_mode": target_access,
+                    },
+                )
+
+    callers_by_prog: dict[int, list[dict[str, Any]]] = {}
+    for to_pid, cmap in per_target.items():
+        items = [
+            {
+                "program_id": e["program_id"],
+                "program_name": e["program_name"],
+                "program_file": e["program_file"],
+                "program_folder": e["program_folder"],
+                "call_kinds": sorted(e["call_kinds"]),
+            }
+            for e in cmap.values()
+        ]
+        items.sort(key=lambda x: x["program_name"].lower())
+        callers_by_prog[to_pid] = items
+
+    caller_programs: list[dict[str, Any]] = []
+    for c in caller_agg.values():
+        targets = sorted(
+            c["called_targets"].values(),
+            key=lambda x: (-int(x["access_mode"] == "W"), x["program_name"].lower()),
+        )
+        write_cnt = sum(1 for t in targets if t["access_mode"] == "W")
+        caller_programs.append(
+            {
+                "program_id": c["program_id"],
+                "program_name": c["program_name"],
+                "program_file": c["program_file"],
+                "program_folder": c["program_folder"],
+                "task_type": c["task_type"],
+                "sql_task_count": c["sql_task_count"],
+                "called_count": len(targets),
+                "called_write_count": write_cnt,
+                "is_also_direct": c["is_also_direct"],
+                "called_programs": targets,
+            }
+        )
+    caller_programs.sort(
+        key=lambda x: (-x["called_write_count"], -x["called_count"], x["program_name"].lower())
+    )
+    return callers_by_prog, caller_programs
+
+
 def _fetch_column_program_usages(
     conn,
     scan_id: int,
@@ -767,6 +937,74 @@ def _fetch_column_program_usages(
                     entry["sample_tasks"].add(task_path)
                 if not r["is_unused"]:
                     entry["is_unused"] = False
+
+        # Gene - Dec 22, 2026: Pre-rescan fallback via schema_program_tasks.sql_text for non-linked columns
+        tu_pids = [
+            int(r["program_id"])
+            for r in conn.execute(
+                "SELECT DISTINCT program_id FROM schema_table_usages WHERE scan_id = ? AND table_id = ?",
+                (scan_id, table_id),
+            ).fetchall()
+        ]
+        if tu_pids:
+            col_re = re.compile(
+                r"(?i)(?:^|[^A-Za-z0-9_])(?:" + "|".join(re.escape(n) for n in match_names) + r")(?=$|[^A-Za-z0-9_])"
+            )
+            like_clause = " OR ".join("LOWER(pt.sql_text) LIKE ?" for _ in match_names)
+            like_params = [f"%{n}%" for n in match_names]
+            match_set = set(match_names)
+            for start in range(0, len(tu_pids), 300):
+                chunk = tu_pids[start : start + 300]
+                pid_ph = ",".join("?" for _ in chunk)
+                sql_rows = conn.execute(
+                    f"""
+                    SELECT pt.program_id, pt.task_path, pt.description, pt.task_kind,
+                           pt.is_direct_sql, pt.is_unused, pt.sql_text,
+                           p.name AS program_name, p.filename AS program_file,
+                           p.folder_name AS program_folder, p.task_type, p.sql_task_count
+                    FROM schema_program_tasks pt
+                    LEFT JOIN schema_programs p
+                        ON p.scan_id = pt.scan_id AND p.program_id = pt.program_id
+                    WHERE pt.scan_id = ? AND pt.has_data_source = 1
+                      AND pt.program_id IN ({pid_ph})
+                      AND ({like_clause})
+                    """,
+                    [scan_id, *chunk, *like_params],
+                ).fetchall()
+                for r in sql_rows:
+                    cleaned = _strip_sql_literals(str(r["sql_text"] or ""))
+                    if not col_re.search(cleaned):
+                        continue
+                    pid = int(r["program_id"])
+                    kind = "direct_sql" if r["is_direct_sql"] else "select"
+                    is_write = False
+                    if str(r["task_kind"] or "").lower() in ("update", "insert", "upsert"):
+                        if _extract_sql_write_cols(cleaned) & match_set:
+                            is_write = True
+                    task_path = str(r["task_path"] or r["description"] or "").strip()
+                    entry = by_prog.get(pid)
+                    if entry is None:
+                        by_prog[pid] = {
+                            "program_id": pid,
+                            "program_name": r["program_name"] or f"Program {pid}",
+                            "program_file": r["program_file"] or f"Prg_{pid}.xml",
+                            "program_folder": r["program_folder"] or "",
+                            "task_type": r["task_type"] or "",
+                            "sql_task_count": int(r["sql_task_count"] or 0),
+                            "usage_kinds": {kind},
+                            "has_write": is_write,
+                            "task_count": 0,
+                            "sample_tasks": {task_path} if task_path else set(),
+                            "is_unused": bool(r["is_unused"]),
+                        }
+                    else:
+                        entry["usage_kinds"].add(kind)
+                        if is_write:
+                            entry["has_write"] = True
+                        if task_path:
+                            entry["sample_tasks"].add(task_path)
+                        if not r["is_unused"]:
+                            entry["is_unused"] = False
 
     items = []
     for e in by_prog.values():
@@ -1145,6 +1383,12 @@ def get_column_detail(
             )
 
     all_programs = _fetch_column_program_usages(conn, scan_id, table_id, crow, has_full_scan)
+    # Gene - Dec 22, 2026: Attach calling programs (Called By) for every program using this column
+    callers_by_prog, caller_programs = _fetch_callers_for_programs(conn, scan_id, all_programs)
+    for p in all_programs:
+        p_callers = callers_by_prog.get(int(p["program_id"]), [])
+        p["called_by"] = p_callers[:6]
+        p["called_by_count"] = len(p_callers)
 
     role_counts = {
         "all": len(all_programs),
@@ -1153,9 +1397,13 @@ def get_column_detail(
         "filter": 0,
         "link": 0,
         "init": 0,
+        "form": 0,
+        "call_arg": 0,
+        "sql_where": 0,
         "expr_ref": 0,
         "direct_sql": 0,
         "select_only": 0,
+        "called": 0,
     }
     for p in all_programs:
         kinds = set(p["usage_kinds"])
@@ -1169,12 +1417,20 @@ def get_column_detail(
             role_counts["link"] += 1
         if "init" in kinds:
             role_counts["init"] += 1
+        if "form" in kinds:
+            role_counts["form"] += 1
+        if "call_arg" in kinds:
+            role_counts["call_arg"] += 1
+        if "sql_where" in kinds:
+            role_counts["sql_where"] += 1
         if "expr_ref" in kinds:
             role_counts["expr_ref"] += 1
         if "direct_sql" in kinds:
             role_counts["direct_sql"] += 1
         if kinds == {"select"}:
             role_counts["select_only"] += 1
+        if p["called_by_count"] > 0:
+            role_counts["called"] += 1
 
     term = usage_q.strip().lower()
     id_term = term[1:].strip() if term.startswith("#") else term
@@ -1193,15 +1449,27 @@ def get_column_detail(
             continue
         elif usage_role == "init" and "init" not in kinds:
             continue
+        elif usage_role == "form" and "form" not in kinds:
+            continue
+        elif usage_role == "call_arg" and "call_arg" not in kinds:
+            continue
+        elif usage_role == "sql_where" and "sql_where" not in kinds:
+            continue
         elif usage_role == "expr_ref" and "expr_ref" not in kinds:
             continue
         elif usage_role == "direct_sql" and "direct_sql" not in kinds:
             continue
         elif usage_role == "select_only" and kinds != {"select"}:
             continue
+        elif usage_role == "called" and p["called_by_count"] == 0:
+            continue
         if term:
-            hay = f"{p['program_name']} {p['program_file']} {p['program_folder']} {' '.join(p['sample_tasks'])}".lower()
-            if term not in hay and str(p["program_id"]) != id_term:
+            callers_hay = " ".join(
+                f"{c['program_name']} {c['program_id']}" for c in p["called_by"]
+            )
+            hay = f"{p['program_name']} {p['program_file']} {p['program_folder']} {' '.join(p['sample_tasks'])} {callers_hay}".lower()
+            caller_id_match = any(str(c["program_id"]) == id_term for c in p["called_by"])
+            if term not in hay and str(p["program_id"]) != id_term and not caller_id_match:
                 continue
         filtered_programs.append(p)
 
@@ -1214,6 +1482,8 @@ def get_column_detail(
         "indexes": indexes,
         "programs": filtered_programs[:500],
         "programs_total": len(filtered_programs),
+        "caller_programs": caller_programs[:200],
+        "caller_programs_total": len(caller_programs),
         "role_counts": role_counts,
     }
 
@@ -1226,8 +1496,10 @@ def get_column_graph(
     scope: str = Query(default="all", pattern="^(all|tables|programs)$"),
     min_confidence: str = Query(default="low", pattern="^(high|medium|low)$"),
     program_filter: str = Query(default="all", pattern="^(all|write|active)$"),
+    include_callers: bool = Query(default=True),
     max_tables: int = Query(default=16, ge=4, le=40),
     max_programs: int = Query(default=14, ge=4, le=30),
+    max_callers: int = Query(default=10, ge=2, le=20),
     user=Depends(require_menu("schema_map")),
     conn=Depends(get_db),
 ):
@@ -1399,6 +1671,7 @@ def get_column_graph(
                 )
 
     all_programs = _fetch_column_program_usages(conn, scan_id, table_id, crow, has_full_scan)
+    callers_by_prog, caller_programs = _fetch_callers_for_programs(conn, scan_id, all_programs)
     write_programs_total = sum(1 for p in all_programs if p["access_mode"] == "W")
     if program_filter == "write":
         prog_candidates = [p for p in all_programs if p["access_mode"] == "W"]
@@ -1407,9 +1680,12 @@ def get_column_graph(
     else:
         prog_candidates = all_programs
 
+    shown_progs: dict[int, dict[str, Any]] = {}
     if scope in ("all", "programs"):
         for p in prog_candidates[:max_programs]:
-            pkey = f"prog:{p['program_id']}"
+            pid = int(p["program_id"])
+            shown_progs[pid] = p
+            pkey = f"prog:{pid}"
             is_write = p["access_mode"] == "W"
             kinds = p["usage_kinds"]
             label = "WRITE" if is_write else (kinds[0].upper() if kinds else "READ")
@@ -1417,7 +1693,7 @@ def get_column_graph(
                 n_obj = {
                     "key": pkey,
                     "kind": "program",
-                    "id": p["program_id"],
+                    "id": pid,
                     "name": p["program_name"],
                     "meta": f"{p['program_file']} · {p['task_count']}t",
                     "role": "program",
@@ -1427,11 +1703,11 @@ def get_column_graph(
                 nodes.append(n_obj)
             edges.append(
                 {
-                    "id": f"cp-{p['program_id']}",
+                    "id": f"cp-{pid}",
                     "kind": "program_usage",
                     "from_key": center_key,
                     "to_key": pkey,
-                    "program_id": p["program_id"],
+                    "program_id": pid,
                     "program_name": p["program_name"],
                     "program_file": p["program_file"],
                     "has_write": is_write,
@@ -1442,37 +1718,115 @@ def get_column_graph(
                 }
             )
 
+        # Gene - Dec 22, 2026: Add upstream caller programs (Called By) connected to displayed direct programs
+        if include_callers and shown_progs:
+            shown_ids = set(shown_progs.keys())
+            caller_candidates: dict[int, dict[str, Any]] = {}
+            for tpid, c_list in callers_by_prog.items():
+                if tpid not in shown_ids:
+                    continue
+                t_is_write = shown_progs[tpid]["access_mode"] == "W"
+                for c in c_list:
+                    cid = int(c["program_id"])
+                    if cid == tpid:
+                        continue
+                    ce = caller_candidates.get(cid)
+                    if ce is None:
+                        caller_candidates[cid] = {
+                            "program_id": cid,
+                            "program_name": c["program_name"],
+                            "program_file": c["program_file"],
+                            "targets": {tpid: list(c["call_kinds"])},
+                            "write_count": 1 if t_is_write else 0,
+                        }
+                    else:
+                        if tpid not in ce["targets"]:
+                            ce["targets"][tpid] = list(c["call_kinds"])
+                            if t_is_write:
+                                ce["write_count"] += 1
+            ranked_callers = sorted(
+                caller_candidates.values(),
+                key=lambda x: (-x["write_count"], -len(x["targets"]), x["program_name"].lower()),
+            )[:max_callers]
+            for c in ranked_callers:
+                cid = int(c["program_id"])
+                direct_key = f"prog:{cid}"
+                if direct_key in node_by_key:
+                    from_key = direct_key
+                else:
+                    from_key = f"caller:{cid}"
+                    if from_key not in node_by_key:
+                        n_obj = {
+                            "key": from_key,
+                            "kind": "caller",
+                            "id": cid,
+                            "name": c["program_name"],
+                            "meta": f"{c['program_file']} · calls {len(c['targets'])}p",
+                            "role": "caller",
+                            "has_write": c["write_count"] > 0,
+                        }
+                        node_by_key[from_key] = n_obj
+                        nodes.append(n_obj)
+                for tpid, ckinds in c["targets"].items():
+                    tp = shown_progs[tpid]
+                    edges.append(
+                        {
+                            "id": f"cc-{cid}-{tpid}",
+                            "kind": "program_call",
+                            "from_key": from_key,
+                            "to_key": f"prog:{tpid}",
+                            "caller_id": cid,
+                            "caller_name": c["program_name"],
+                            "caller_file": c["program_file"],
+                            "program_id": tpid,
+                            "program_name": tp["program_name"],
+                            "program_file": tp["program_file"],
+                            "call_kinds": ckinds,
+                            "label": "calls",
+                        }
+                    )
+
     m_lines = ["flowchart LR"]
     center_mid = f"C_{table_id}_{column_id}"
     m_lines.append(f'  {center_mid}["{trow["name"]}.{crow["name"]}"]')
+    emitted_mids: set[str] = {center_mid}
     for n in nodes:
         if n["role"] == "center":
             continue
         safe_n = str(n["name"]).replace('"', "'")
         if n["kind"] == "column":
             nid = f"C_{n['table_id']}_{n['column_id'] or _mermaid_ident(n['column_name'])}"
-            m_lines.append(f'  {nid}[("{safe_n}")]')
+            if nid not in emitted_mids:
+                emitted_mids.add(nid)
+                m_lines.append(f'  {nid}[("{safe_n}")]')
         else:
-            m_lines.append(f'  P_{n["id"]}["{safe_n}"]')
+            nid = f"P_{n['id']}"
+            if nid not in emitted_mids:
+                emitted_mids.add(nid)
+                m_lines.append(f'  {nid}["{safe_n}"]')
     for e in edges[:30]:
-        f_id = (
-            center_mid
-            if e["from_key"] == center_key
-            else (
-                f"P_{e['program_id']}"
-                if e["from_key"].startswith("prog:")
-                else f"C_{e['from_table_id']}_{e['from_column_id'] or _mermaid_ident(e['from_column'])}"
+        if e["kind"] == "program_call":
+            f_id = f"P_{e['caller_id']}"
+            t_id = f"P_{e['program_id']}"
+        else:
+            f_id = (
+                center_mid
+                if e["from_key"] == center_key
+                else (
+                    f"P_{e['program_id']}"
+                    if e["from_key"].startswith("prog:")
+                    else f"C_{e['from_table_id']}_{e['from_column_id'] or _mermaid_ident(e['from_column'])}"
+                )
             )
-        )
-        t_id = (
-            center_mid
-            if e["to_key"] == center_key
-            else (
-                f"P_{e['program_id']}"
-                if e["to_key"].startswith("prog:")
-                else f"C_{e['to_table_id']}_{e['to_column_id'] or _mermaid_ident(e['to_column'])}"
+            t_id = (
+                center_mid
+                if e["to_key"] == center_key
+                else (
+                    f"P_{e['program_id']}"
+                    if e["to_key"].startswith("prog:")
+                    else f"C_{e['to_table_id']}_{e['to_column_id'] or _mermaid_ident(e['to_column'])}"
+                )
             )
-        )
         m_lines.append(f'  {f_id} -->|"{e["label"]}"| {t_id}')
 
     return {
@@ -1493,6 +1847,7 @@ def get_column_graph(
             "programs": len(all_programs),
             "write_programs": write_programs_total,
             "filtered_programs": len(prog_candidates),
+            "caller_programs": len(caller_programs),
         },
         "mermaid": "\n".join(m_lines),
     }

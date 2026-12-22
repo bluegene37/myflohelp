@@ -152,10 +152,13 @@ function linkTotal(col) {
 }
 
 const linkedCount = computed(() => props.columns.filter((c) => linkTotal(c) > 0).length)
+// Gene - Dec 22, 2026: Count columns used by at least one program (even with zero table links)
+const usedCount = computed(() => props.columns.filter((c) => Number(c.program_usage_count || 0) > 0).length)
 const keysCount = computed(() => props.columns.filter((c) => c.is_pk_sql || c.is_pk_xml || c.is_fk_sql).length)
 
 const filterPills = computed(() => [
   { id: 'all', label: 'All', count: props.columns.length },
+  { id: 'used', label: 'Used', count: usedCount.value },
   { id: 'linked', label: 'Linked', count: linkedCount.value },
   { id: 'keys', label: 'Keys', count: keysCount.value }
 ])
@@ -163,6 +166,7 @@ const filterPills = computed(() => [
 const filteredColumns = computed(() => {
   const q = colSearch.value.trim().toLowerCase()
   return props.columns.filter((c) => {
+    if (colFilter.value === 'used' && Number(c.program_usage_count || 0) === 0) return false
     if (colFilter.value === 'linked' && linkTotal(c) === 0) return false
     if (colFilter.value === 'keys' && !(c.is_pk_sql || c.is_pk_xml || c.is_fk_sql)) return false
     if (q) {

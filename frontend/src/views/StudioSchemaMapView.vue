@@ -378,6 +378,25 @@
         </button>
       </div>
 
+      <!-- Gene - Dec 22, 2026: Prompt rescan when loaded snapshot predates full per-column program tracking -->
+      <div
+        v-if="scan && !scan.column_usages_count"
+        class="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-xs text-amber-900 dark:border-amber-900/60 dark:bg-amber-950/30 dark:text-amber-200"
+      >
+        <span>
+          This scan predates full per-column program tracking, so unlinked columns only preview matches from converted SQL. Rescan XML to index every program that reads, selects, displays on a form, updates, passes, or queries each column.
+        </span>
+        <button
+          v-if="canScan && capabilities.local_scan_enabled && defaultFolder"
+          type="button"
+          :disabled="scanning"
+          @click="triggerQuickScan(defaultFolder)"
+          class="shrink-0 rounded-lg bg-amber-600 px-3 py-1 text-[11px] font-bold text-white hover:bg-amber-700 disabled:opacity-60"
+        >
+          {{ scanning ? 'Scanning...' : 'Scan Now' }}
+        </button>
+      </div>
+
       <!-- Main Tabs & View Mode Toggle -->
       <div class="flex flex-wrap items-center justify-between gap-2 border-b border-[#E2EDE7] pb-2 dark:border-[#1E332B]">
         <div class="flex flex-wrap items-center gap-1.5">
@@ -728,14 +747,21 @@
             :scope="columnGraphScope"
             :min-confidence="columnGraphMinConf"
             :program-filter="columnGraphProgFilter"
+            :has-full-column-scan="!!(columnGraph?.has_full_column_scan ?? columnDetail?.has_full_column_scan ?? scan?.column_usages_count)"
+            :show-callers="columnGraphShowCallers"
+            :can-scan="canScan && capabilities.local_scan_enabled && !!defaultFolder"
+            :scanning="scanning"
             :expanded="true"
             @update:scope="columnGraphScope = $event; loadColumnGraph(selectedTableId, selectedColumnId)"
             @update:min-confidence="columnGraphMinConf = $event; loadColumnGraph(selectedTableId, selectedColumnId)"
             @update:program-filter="columnGraphProgFilter = $event; loadColumnGraph(selectedTableId, selectedColumnId)"
+            @update:show-callers="columnGraphShowCallers = $event; loadColumnGraph(selectedTableId, selectedColumnId)"
             @select-column="handleSelectColumnEvent"
             @select-program="openProgram"
             @open-program-sql="openProgram($event, { tab: 'sql' })"
             @inspect-link="openLinkUsagesModal"
+            @open-all-programs="setTableViewMode('split'); columnDetailTab = 'programs'; colProgramView = 'direct'"
+            @trigger-scan="triggerQuickScan(defaultFolder)"
           />
           <SchemaGraphCanvas
             v-else
@@ -799,6 +825,9 @@
           <div class="rounded-2xl border border-[#E2EDE7] bg-white p-4 space-y-2.5 dark:border-[#1E332B] dark:bg-[#121F1A]">
             <h3 class="text-xs font-bold uppercase tracking-wide text-purple-700 dark:text-purple-300">
               Programs Using Column ({{ columnDetail.programs_total }})
+              <span v-if="columnDetail.caller_programs_total" class="ml-1 font-normal normal-case text-indigo-700 dark:text-indigo-300">
+                &bull; {{ columnDetail.caller_programs_total }} caller{{ columnDetail.caller_programs_total === 1 ? '' : 's' }}
+              </span>
             </h3>
             <div v-if="!columnDetail.programs.length" class="text-xs text-[#4B6359]">No program usages recorded.</div>
             <div v-else class="grid grid-cols-1 gap-2 max-h-[360px] overflow-y-auto">
@@ -820,6 +849,20 @@
                 </div>
                 <div class="flex flex-wrap gap-1">
                   <span v-for="uk in p.usage_kinds" :key="uk" :class="colUsageKindBadgeClass(uk)">{{ colUsageKindLabel(uk) }}</span>
+                </div>
+                <div v-if="p.called_by?.length" class="flex flex-wrap items-center gap-1 pt-0.5 text-[10px]">
+                  <span class="font-semibold text-indigo-700 dark:text-indigo-300">Called by:</span>
+                  <button
+                    v-for="caller in p.called_by.slice(0, 2)"
+                    :key="`mcpc-${p.program_id}-${caller.program_id}`"
+                    type="button"
+                    @click="openProgram(caller.program_id)"
+                    class="max-w-[140px] truncate rounded border border-indigo-200 bg-indigo-50 px-1.5 py-0 text-indigo-700 hover:bg-indigo-100 dark:border-indigo-900/60 dark:bg-indigo-950/40 dark:text-indigo-300"
+                    :title="caller.program_name"
+                  >
+                    {{ caller.program_name }}
+                  </button>
+                  <span v-if="p.called_by_count > 2" class="text-indigo-700 dark:text-indigo-300">+{{ p.called_by_count - 2 }}</span>
                 </div>
               </div>
             </div>
@@ -1197,6 +1240,31 @@
                       <span v-if="columnDetail.column.sql_data_type"> &bull; SQL: <code class="font-mono text-blue-700 dark:text-blue-300">{{ columnDetail.column.sql_data_type }}</code></span>
                       <span v-if="columnDetail.column.default_value"> &bull; Default: <code class="font-mono">{{ columnDetail.column.default_value }}</code></span>
                     </p>
+                    <!-- Gene - Dec 22, 2026: Clickable impact summary strip for links, direct programs, and callers -->
+                    <div class="flex flex-wrap items-center gap-1.5 pt-1 text-[10.5px]">
+                      <button
+                        type="button"
+                        @click="columnDetailTab = 'connections'"
+                        class="rounded-full border border-[#C8E9D7] bg-[#ECF7F1] px-2 py-0.5 font-semibold text-[#077349] hover:bg-[#D4EFE0] dark:border-[#1E332B] dark:bg-[#173026] dark:text-[#72CA9B]"
+                      >
+                        {{ columnDetail.outgoing_links.length + columnDetail.incoming_links.length }} table link{{ (columnDetail.outgoing_links.length + columnDetail.incoming_links.length) === 1 ? '' : 's' }}
+                      </button>
+                      <button
+                        type="button"
+                        @click="columnDetailTab = 'programs'; colProgramView = 'direct'"
+                        class="rounded-full border border-purple-200 bg-purple-50 px-2 py-0.5 font-semibold text-purple-700 hover:bg-purple-100 dark:border-purple-900/60 dark:bg-purple-950/40 dark:text-purple-300"
+                      >
+                        {{ columnDetail.role_counts?.all ?? columnDetail.programs_total }} direct program{{ (columnDetail.role_counts?.all ?? columnDetail.programs_total) === 1 ? '' : 's' }}
+                        <span v-if="columnDetail.role_counts?.write" class="text-amber-700 dark:text-amber-300">({{ columnDetail.role_counts.write }} write)</span>
+                      </button>
+                      <button
+                        type="button"
+                        @click="columnDetailTab = 'programs'; colProgramView = 'callers'"
+                        class="rounded-full border border-indigo-200 bg-indigo-50 px-2 py-0.5 font-semibold text-indigo-700 hover:bg-indigo-100 dark:border-indigo-900/60 dark:bg-indigo-950/40 dark:text-indigo-300"
+                      >
+                        {{ columnDetail.caller_programs_total || 0 }} caller{{ (columnDetail.caller_programs_total || 0) === 1 ? '' : 's' }}
+                      </button>
+                    </div>
                   </div>
 
                   <div class="flex flex-wrap items-center gap-1.5 text-[11px]">
@@ -1226,7 +1294,7 @@
                   v-if="!columnDetail.has_full_column_scan"
                   class="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-[11px] text-amber-900 dark:border-amber-900/60 dark:bg-amber-950/30 dark:text-amber-200"
                 >
-                  <span>Showing programs from inferred column links only. Rescan XML to capture all reads, filters, updates, expressions, and Direct SQL usages.</span>
+                  <span>Showing a preview from inferred links and converted SQL. Rescan XML to capture every Form control, Select, Update, Init, Call Arg, SQL Where, and Direct SQL usage.</span>
                   <button
                     v-if="canScan && capabilities.local_scan_enabled && defaultFolder"
                     type="button"
@@ -1269,13 +1337,20 @@
                     :scope="columnGraphScope"
                     :min-confidence="columnGraphMinConf"
                     :program-filter="columnGraphProgFilter"
+                    :has-full-column-scan="!!(columnGraph?.has_full_column_scan ?? columnDetail?.has_full_column_scan ?? scan?.column_usages_count)"
+                    :show-callers="columnGraphShowCallers"
+                    :can-scan="canScan && capabilities.local_scan_enabled && !!defaultFolder"
+                    :scanning="scanning"
                     @update:scope="columnGraphScope = $event; loadColumnGraph(selectedTableId, selectedColumnId)"
                     @update:min-confidence="columnGraphMinConf = $event; loadColumnGraph(selectedTableId, selectedColumnId)"
                     @update:program-filter="columnGraphProgFilter = $event; loadColumnGraph(selectedTableId, selectedColumnId)"
+                    @update:show-callers="columnGraphShowCallers = $event; loadColumnGraph(selectedTableId, selectedColumnId)"
                     @select-column="handleSelectColumnEvent"
                     @select-program="openProgram"
                     @open-program-sql="openProgram($event, { tab: 'sql' })"
                     @inspect-link="openLinkUsagesModal"
+                    @open-all-programs="columnDetailTab = 'programs'; colProgramView = 'direct'"
+                    @trigger-scan="triggerQuickScan(defaultFolder)"
                   />
                 </div>
 
@@ -1364,102 +1439,231 @@
                 </div>
 
                 <div v-else-if="columnDetailTab === 'programs'" class="space-y-3">
-                  <div class="flex flex-wrap items-center gap-2 text-xs">
-                    <input
-                      v-model="colUsageFilters.q"
-                      @input="debouncedReloadColumnDetail"
-                      type="text"
-                      placeholder="Filter program, #ID, file, folder, or subtask..."
-                      class="w-full sm:w-72 rounded-lg border border-[#DCEAE2] bg-[#F6FAF8] px-3 py-1.5 focus:border-[#0A8F5C] focus:outline-none dark:border-[#1E332B] dark:bg-[#0B1411]"
-                    />
-                    <select
-                      v-model="colUsageFilters.access"
-                      @change="loadColumnDetail(selectedTableId, selectedColumnId)"
-                      class="rounded-lg border border-[#DCEAE2] bg-[#F6FAF8] px-2.5 py-1.5 dark:border-[#1E332B] dark:bg-[#0B1411]"
-                    >
-                      <option value="all">All Access</option>
-                      <option value="W">WRITE Only</option>
-                      <option value="R">READ Only</option>
-                    </select>
-                    <span class="ml-auto text-[11px] text-[#4B6359] dark:text-[#98B3A7]">
-                      Showing {{ columnDetail.programs.length }} of {{ columnDetail.programs_total }}
-                    </span>
+                  <!-- Gene - Dec 22, 2026: Switch between Direct Programs using the column and Calling Programs invoking them -->
+                  <div class="flex flex-wrap items-center justify-between gap-2">
+                    <div class="inline-flex rounded-xl border border-[#DCEAE2] bg-[#F6FAF8] p-0.5 text-xs dark:border-[#1E332B] dark:bg-[#0D1714]">
+                      <button
+                        type="button"
+                        @click="colProgramView = 'direct'"
+                        class="rounded-lg px-3 py-1 font-semibold transition"
+                        :class="colProgramView === 'direct'
+                          ? 'bg-white text-[#077349] shadow-sm dark:bg-[#173026] dark:text-[#72CA9B]'
+                          : 'text-[#4B6359] hover:text-[#0A8F5C] dark:text-[#98B3A7]'"
+                      >
+                        Direct Programs ({{ columnDetail.role_counts?.all ?? columnDetail.programs_total }})
+                      </button>
+                      <button
+                        type="button"
+                        @click="colProgramView = 'callers'"
+                        class="rounded-lg px-3 py-1 font-semibold transition"
+                        :class="colProgramView === 'callers'
+                          ? 'bg-white text-indigo-700 shadow-sm dark:bg-[#1E2240] dark:text-indigo-300'
+                          : 'text-[#4B6359] hover:text-indigo-700 dark:text-[#98B3A7]'"
+                      >
+                        Calling Programs / Called By ({{ columnDetail.caller_programs_total || 0 }})
+                      </button>
+                    </div>
                   </div>
 
-                  <div class="flex flex-wrap gap-1.5">
-                    <button
-                      v-for="rp in colRolePills"
-                      :key="rp.id"
-                      type="button"
-                      @click="colUsageFilters.role = rp.id; loadColumnDetail(selectedTableId, selectedColumnId)"
-                      class="rounded-full border px-2.5 py-0.5 text-[10.5px] font-semibold transition"
-                      :class="colUsageFilters.role === rp.id
-                        ? 'border-[#0A8F5C] bg-[#ECF7F1] text-[#077349] dark:bg-[#173026] dark:text-[#72CA9B]'
-                        : 'border-[#DCEAE2] text-[#4B6359] hover:border-[#0A8F5C] dark:border-[#1E332B] dark:text-[#98B3A7]'"
-                    >
-                      {{ rp.label }} ({{ rp.count }})
-                    </button>
-                  </div>
+                  <template v-if="colProgramView === 'direct'">
+                    <div class="flex flex-wrap items-center gap-2 text-xs">
+                      <input
+                        v-model="colUsageFilters.q"
+                        @input="debouncedReloadColumnDetail"
+                        type="text"
+                        placeholder="Filter program, caller, #ID, file, folder, or subtask..."
+                        class="w-full sm:w-80 rounded-lg border border-[#DCEAE2] bg-[#F6FAF8] px-3 py-1.5 focus:border-[#0A8F5C] focus:outline-none dark:border-[#1E332B] dark:bg-[#0B1411]"
+                      />
+                      <select
+                        v-model="colUsageFilters.access"
+                        @change="loadColumnDetail(selectedTableId, selectedColumnId)"
+                        class="rounded-lg border border-[#DCEAE2] bg-[#F6FAF8] px-2.5 py-1.5 dark:border-[#1E332B] dark:bg-[#0B1411]"
+                      >
+                        <option value="all">All Access</option>
+                        <option value="W">WRITE Only</option>
+                        <option value="R">READ Only</option>
+                      </select>
+                      <span class="ml-auto text-[11px] text-[#4B6359] dark:text-[#98B3A7]">
+                        Showing {{ columnDetail.programs.length }} of {{ columnDetail.programs_total }}
+                      </span>
+                    </div>
 
-                  <div v-if="!columnDetail.programs.length" class="text-xs text-[#4B6359] dark:text-[#98B3A7]">No programs match this filter.</div>
-                  <div v-else class="overflow-x-auto max-h-[520px] overflow-y-auto">
-                    <table class="w-full text-left text-xs">
-                      <thead class="sticky top-0 bg-white border-b border-[#E2EDE7] text-[11px] text-[#4B6359] dark:bg-[#121F1A] dark:border-[#1E332B] dark:text-[#98B3A7]">
-                        <tr>
-                          <th class="py-2 pr-3">Program</th>
-                          <th class="py-2 pr-3">Subtasks</th>
-                          <th class="py-2 pr-3">Roles</th>
-                          <th class="py-2">Access</th>
-                        </tr>
-                      </thead>
-                      <tbody class="divide-y divide-[#EEF4F1] dark:divide-[#1E332B]">
-                        <tr v-for="p in columnDetail.programs" :key="`cp-row-${p.program_id}`" class="align-top">
-                          <td class="py-2 pr-3">
-                            <div class="flex flex-wrap items-center gap-1.5">
-                              <button type="button" @click="openProgram(p.program_id)" class="font-semibold text-[#0A8F5C] hover:underline text-left">
-                                {{ p.program_name }}
-                              </button>
-                              <button
-                                type="button"
-                                @click="openProgram(p.program_id, { tab: 'sql' })"
-                                class="inline-flex items-center gap-0.5 rounded border border-[#C8E9D7] bg-[#ECF7F1] px-1.5 py-0.5 text-[10px] font-semibold text-[#077349] transition hover:bg-[#D4EFE0] dark:border-[#1E332B] dark:bg-[#173026] dark:text-[#72CA9B]"
-                                title="View SQL conversion"
+                    <div class="flex flex-wrap gap-1.5">
+                      <button
+                        v-for="rp in colRolePills"
+                        :key="rp.id"
+                        type="button"
+                        @click="colUsageFilters.role = rp.id; loadColumnDetail(selectedTableId, selectedColumnId)"
+                        class="rounded-full border px-2.5 py-0.5 text-[10.5px] font-semibold transition"
+                        :class="colUsageFilters.role === rp.id
+                          ? 'border-[#0A8F5C] bg-[#ECF7F1] text-[#077349] dark:bg-[#173026] dark:text-[#72CA9B]'
+                          : 'border-[#DCEAE2] text-[#4B6359] hover:border-[#0A8F5C] dark:border-[#1E332B] dark:text-[#98B3A7]'"
+                      >
+                        {{ rp.label }} ({{ rp.count }})
+                      </button>
+                    </div>
+
+                    <div v-if="!columnDetail.programs.length" class="text-xs text-[#4B6359] dark:text-[#98B3A7]">No programs match this filter.</div>
+                    <div v-else class="overflow-x-auto max-h-[520px] overflow-y-auto">
+                      <table class="w-full text-left text-xs">
+                        <thead class="sticky top-0 bg-white border-b border-[#E2EDE7] text-[11px] text-[#4B6359] dark:bg-[#121F1A] dark:border-[#1E332B] dark:text-[#98B3A7]">
+                          <tr>
+                            <th class="py-2 pr-3">Program</th>
+                            <th class="py-2 pr-3">Called By</th>
+                            <th class="py-2 pr-3">Subtasks</th>
+                            <th class="py-2 pr-3">Roles</th>
+                            <th class="py-2">Access</th>
+                          </tr>
+                        </thead>
+                        <tbody class="divide-y divide-[#EEF4F1] dark:divide-[#1E332B]">
+                          <tr v-for="p in columnDetail.programs" :key="`cp-row-${p.program_id}`" class="align-top">
+                            <td class="py-2 pr-3">
+                              <div class="flex flex-wrap items-center gap-1.5">
+                                <button type="button" @click="openProgram(p.program_id)" class="font-semibold text-[#0A8F5C] hover:underline text-left">
+                                  {{ p.program_name }}
+                                </button>
+                                <button
+                                  type="button"
+                                  @click="openProgram(p.program_id, { tab: 'sql' })"
+                                  class="inline-flex items-center gap-0.5 rounded border border-[#C8E9D7] bg-[#ECF7F1] px-1.5 py-0.5 text-[10px] font-semibold text-[#077349] transition hover:bg-[#D4EFE0] dark:border-[#1E332B] dark:bg-[#173026] dark:text-[#72CA9B]"
+                                  title="View SQL conversion"
+                                >
+                                  <Code2 class="h-2.5 w-2.5" />
+                                  SQL
+                                </button>
+                              </div>
+                              <div class="font-mono text-[10px] text-[#4B6359] dark:text-[#98B3A7]">
+                                {{ p.program_file }}<span v-if="p.program_folder"> &bull; {{ p.program_folder }}</span>
+                              </div>
+                            </td>
+                            <td class="py-2 pr-3">
+                              <div v-if="!p.called_by?.length" class="text-[11px] text-[#94A3B8]">-</div>
+                              <div v-else class="flex flex-wrap gap-1 max-w-[230px]">
+                                <button
+                                  v-for="caller in p.called_by.slice(0, 3)"
+                                  :key="`cb-${p.program_id}-${caller.program_id}`"
+                                  type="button"
+                                  @click="openProgram(caller.program_id)"
+                                  class="max-w-[160px] truncate rounded-full border border-indigo-200 bg-indigo-50 px-2 py-0.5 text-[10px] font-semibold text-indigo-700 hover:bg-indigo-100 dark:border-indigo-900/60 dark:bg-indigo-950/40 dark:text-indigo-300"
+                                  :title="`${caller.program_name} (${caller.program_file})`"
+                                >
+                                  {{ caller.program_name }}
+                                </button>
+                                <span
+                                  v-if="(p.called_by_count || 0) > 3"
+                                  class="rounded-full bg-indigo-100 px-1.5 py-0.5 text-[9.5px] font-bold text-indigo-800 dark:bg-indigo-950/60 dark:text-indigo-300"
+                                >
+                                  +{{ p.called_by_count - 3 }}
+                                </span>
+                              </div>
+                            </td>
+                            <td class="py-2 pr-3 text-[11px] text-[#4B6359] dark:text-[#98B3A7]">
+                              <div class="font-semibold text-[#10221B] dark:text-[#EDF5F0]">{{ p.task_count }} task{{ p.task_count === 1 ? '' : 's' }}</div>
+                              <div v-if="p.sample_tasks?.length" class="max-w-[240px] truncate text-[10px]" :title="p.sample_tasks.join(' | ')">
+                                {{ p.sample_tasks.slice(0, 2).join(', ') }}
+                              </div>
+                            </td>
+                            <td class="py-2 pr-3">
+                              <div class="flex flex-wrap gap-1">
+                                <span v-for="uk in p.usage_kinds" :key="`${p.program_id}-${uk}`" :class="colUsageKindBadgeClass(uk)">
+                                  {{ colUsageKindLabel(uk) }}
+                                </span>
+                              </div>
+                            </td>
+                            <td class="py-2">
+                              <span
+                                class="rounded px-1.5 py-0.5 text-[10px] font-bold"
+                                :class="p.access_mode === 'W'
+                                  ? 'bg-amber-100 text-amber-800 dark:bg-amber-950/50 dark:text-amber-300'
+                                  : 'bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-300'"
                               >
-                                <Code2 class="h-2.5 w-2.5" />
-                                SQL
-                              </button>
-                            </div>
-                            <div class="font-mono text-[10px] text-[#4B6359] dark:text-[#98B3A7]">
-                              {{ p.program_file }}<span v-if="p.program_folder"> &bull; {{ p.program_folder }}</span>
-                            </div>
-                          </td>
-                          <td class="py-2 pr-3 text-[11px] text-[#4B6359] dark:text-[#98B3A7]">
-                            <div class="font-semibold text-[#10221B] dark:text-[#EDF5F0]">{{ p.task_count }} task{{ p.task_count === 1 ? '' : 's' }}</div>
-                            <div v-if="p.sample_tasks?.length" class="max-w-[260px] truncate text-[10px]" :title="p.sample_tasks.join(' | ')">
-                              {{ p.sample_tasks.slice(0, 2).join(', ') }}
-                            </div>
-                          </td>
-                          <td class="py-2 pr-3">
-                            <div class="flex flex-wrap gap-1">
-                              <span v-for="uk in p.usage_kinds" :key="`${p.program_id}-${uk}`" :class="colUsageKindBadgeClass(uk)">
-                                {{ colUsageKindLabel(uk) }}
+                                {{ p.access_mode === 'W' ? 'WRITE' : 'READ' }}
                               </span>
-                            </div>
-                          </td>
-                          <td class="py-2">
-                            <span
-                              class="rounded px-1.5 py-0.5 text-[10px] font-bold"
-                              :class="p.access_mode === 'W'
-                                ? 'bg-amber-100 text-amber-800 dark:bg-amber-950/50 dark:text-amber-300'
-                                : 'bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-300'"
-                            >
-                              {{ p.access_mode === 'W' ? 'WRITE' : 'READ' }}
-                            </span>
-                          </td>
-                        </tr>
-                      </tbody>
-                    </table>
-                  </div>
+                            </td>
+                          </tr>
+                        </tbody>
+                      </table>
+                    </div>
+                  </template>
+
+                  <template v-else>
+                    <div class="flex flex-wrap items-center gap-2 text-xs">
+                      <input
+                        v-model="callerSearch"
+                        type="text"
+                        placeholder="Filter calling program, #ID, file, folder, or target..."
+                        class="w-full sm:w-80 rounded-lg border border-[#DCEAE2] bg-[#F6FAF8] px-3 py-1.5 focus:border-[#0A8F5C] focus:outline-none dark:border-[#1E332B] dark:bg-[#0B1411]"
+                      />
+                      <span class="ml-auto text-[11px] text-[#4B6359] dark:text-[#98B3A7]">
+                        Showing {{ filteredCallerPrograms.length }} of {{ columnDetail.caller_programs_total || 0 }}
+                      </span>
+                    </div>
+
+                    <div v-if="!filteredCallerPrograms.length" class="text-xs text-[#4B6359] dark:text-[#98B3A7]">
+                      No calling programs found for this column.
+                    </div>
+                    <div v-else class="overflow-x-auto max-h-[520px] overflow-y-auto">
+                      <table class="w-full text-left text-xs">
+                        <thead class="sticky top-0 bg-white border-b border-[#E2EDE7] text-[11px] text-[#4B6359] dark:bg-[#121F1A] dark:border-[#1E332B] dark:text-[#98B3A7]">
+                          <tr>
+                            <th class="py-2 pr-3">Calling Program</th>
+                            <th class="py-2 pr-3">Calls Direct Program(s)</th>
+                            <th class="py-2">Summary</th>
+                          </tr>
+                        </thead>
+                        <tbody class="divide-y divide-[#EEF4F1] dark:divide-[#1E332B]">
+                          <tr v-for="cp in filteredCallerPrograms" :key="`caller-row-${cp.program_id}`" class="align-top">
+                            <td class="py-2 pr-3">
+                              <div class="flex flex-wrap items-center gap-1.5">
+                                <button type="button" @click="openProgram(cp.program_id)" class="font-semibold text-indigo-700 hover:underline text-left dark:text-indigo-300">
+                                  {{ cp.program_name }}
+                                </button>
+                                <span
+                                  v-if="cp.is_also_direct"
+                                  class="rounded bg-purple-100 px-1.5 py-0.5 text-[9.5px] font-bold text-purple-700 dark:bg-purple-950/50 dark:text-purple-300"
+                                >
+                                  Also Direct
+                                </span>
+                                <button
+                                  type="button"
+                                  @click="openProgram(cp.program_id, { tab: 'sql' })"
+                                  class="inline-flex items-center gap-0.5 rounded border border-[#C8E9D7] bg-[#ECF7F1] px-1.5 py-0.5 text-[10px] font-semibold text-[#077349] transition hover:bg-[#D4EFE0] dark:border-[#1E332B] dark:bg-[#173026] dark:text-[#72CA9B]"
+                                  title="View SQL conversion"
+                                >
+                                  <Code2 class="h-2.5 w-2.5" />
+                                  SQL
+                                </button>
+                              </div>
+                              <div class="font-mono text-[10px] text-[#4B6359] dark:text-[#98B3A7]">
+                                {{ cp.program_file }}<span v-if="cp.program_folder"> &bull; {{ cp.program_folder }}</span>
+                              </div>
+                            </td>
+                            <td class="py-2 pr-3">
+                              <div class="flex flex-wrap gap-1">
+                                <button
+                                  v-for="tgt in cp.called_programs"
+                                  :key="`ct-${cp.program_id}-${tgt.program_id}`"
+                                  type="button"
+                                  @click="openProgram(tgt.program_id)"
+                                  class="inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-semibold transition"
+                                  :class="tgt.access_mode === 'W'
+                                    ? 'border-amber-200 bg-amber-50 text-amber-800 hover:bg-amber-100 dark:border-amber-900 dark:bg-amber-950/40 dark:text-amber-300'
+                                    : 'border-purple-200 bg-purple-50 text-purple-700 hover:bg-purple-100 dark:border-purple-900/60 dark:bg-purple-950/40 dark:text-purple-300'"
+                                >
+                                  <span>{{ tgt.program_name }}</span>
+                                  <span v-if="tgt.access_mode === 'W'" class="rounded bg-amber-200/80 px-1 text-[8.5px] font-bold dark:bg-amber-900/70">W</span>
+                                </button>
+                              </div>
+                            </td>
+                            <td class="py-2 whitespace-nowrap text-[11px] text-[#4B6359] dark:text-[#98B3A7]">
+                              <span class="font-semibold text-[#10221B] dark:text-[#EDF5F0]">{{ cp.called_count }}</span> direct
+                              <span v-if="cp.called_write_count > 0" class="font-semibold text-amber-700 dark:text-amber-300"> &bull; {{ cp.called_write_count }} write</span>
+                            </td>
+                          </tr>
+                        </tbody>
+                      </table>
+                    </div>
+                  </template>
                 </div>
 
                 <div v-else-if="columnDetailTab === 'indexes'" class="space-y-3">
@@ -3496,6 +3700,9 @@ const columnDetailTab = ref('map')
 const columnGraphScope = ref('all')
 const columnGraphMinConf = ref('low')
 const columnGraphProgFilter = ref('all')
+const columnGraphShowCallers = ref(true)
+const colProgramView = ref('direct')
+const callerSearch = ref('')
 const colUsageFilters = reactive({ q: '', role: 'all', access: 'all' })
 const expandedTableId = ref(null)
 const tableColumnsCache = reactive({})
@@ -3511,13 +3718,28 @@ const colRolePills = computed(() => {
     { id: 'all', label: 'All', count: rc.all || 0 },
     { id: 'write', label: 'Writes', count: rc.write || 0 },
     { id: 'update', label: 'Updates', count: rc.update || 0 },
+    { id: 'form', label: 'Form', count: rc.form || 0 },
+    { id: 'call_arg', label: 'Call Arg', count: rc.call_arg || 0 },
+    { id: 'sql_where', label: 'SQL Where', count: rc.sql_where || 0 },
     { id: 'filter', label: 'Filters', count: rc.filter || 0 },
     { id: 'link', label: 'Links', count: rc.link || 0 },
     { id: 'init', label: 'Init', count: rc.init || 0 },
     { id: 'expr_ref', label: 'Expr Ref', count: rc.expr_ref || 0 },
     { id: 'direct_sql', label: 'Direct SQL', count: rc.direct_sql || 0 },
+    { id: 'called', label: 'Has Callers', count: rc.called || 0 },
     { id: 'select_only', label: 'Select Only', count: rc.select_only || 0 }
   ]
+})
+const filteredCallerPrograms = computed(() => {
+  const list = columnDetail.value?.caller_programs || []
+  const q = callerSearch.value.trim().toLowerCase()
+  if (!q) return list
+  const idTerm = q.startsWith('#') ? q.slice(1).trim() : q
+  return list.filter((cp) => {
+    const targetsHay = (cp.called_programs || []).map((t) => `${t.program_name} ${t.program_id}`).join(' ')
+    const hay = `${cp.program_name || ''} ${cp.program_file || ''} ${cp.program_folder || ''} ${targetsHay}`.toLowerCase()
+    return hay.includes(q) || String(cp.program_id) === idTerm
+  })
 })
 
 // Sub-tab filters
@@ -3707,6 +3929,9 @@ function colUsageKindLabel(k) {
     link: 'Link',
     init: 'Init',
     update: 'Update',
+    form: 'Form',
+    call_arg: 'Call Arg',
+    sql_where: 'SQL Where',
     expr_ref: 'Expr',
     direct_sql: 'Direct SQL'
   }[k] || k
@@ -3716,6 +3941,9 @@ function colUsageKindBadgeClass(k) {
   const base = 'rounded px-1.5 py-0.5 text-[9.5px] font-semibold'
   if (k === 'update') return `${base} bg-amber-100 text-amber-800 dark:bg-amber-950/50 dark:text-amber-300`
   if (k === 'direct_sql') return `${base} bg-sky-100 text-sky-800 dark:bg-sky-950/50 dark:text-sky-300`
+  if (k === 'form') return `${base} bg-teal-50 text-teal-700 dark:bg-teal-950/40 dark:text-teal-300`
+  if (k === 'call_arg') return `${base} bg-indigo-100 text-indigo-800 dark:bg-indigo-950/50 dark:text-indigo-300`
+  if (k === 'sql_where') return `${base} bg-cyan-50 text-cyan-800 dark:bg-cyan-950/40 dark:text-cyan-300`
   if (k === 'link') return `${base} bg-[#ECF7F1] text-[#077349] dark:bg-[#173026] dark:text-[#72CA9B]`
   if (k === 'range' || k === 'locate') return `${base} bg-blue-50 text-blue-700 dark:bg-blue-950/40 dark:text-blue-300`
   if (k === 'init') return `${base} bg-indigo-50 text-indigo-700 dark:bg-indigo-950/40 dark:text-indigo-300`
@@ -4050,6 +4278,8 @@ async function selectColumn(tableId, columnId, opts = {}) {
     colUsageFilters.q = ''
     colUsageFilters.role = 'all'
     colUsageFilters.access = 'all'
+    colProgramView.value = 'direct'
+    callerSearch.value = ''
   }
   if (opts.tab) {
     columnDetailTab.value = opts.tab
@@ -4105,6 +4335,7 @@ async function loadColumnGraph(tableId, columnId) {
       scope: columnGraphScope.value,
       min_confidence: columnGraphMinConf.value,
       program_filter: columnGraphProgFilter.value,
+      include_callers: columnGraphShowCallers.value ? 'true' : 'false',
       max_tables: String(maxTbl),
       max_programs: String(maxPrg)
     })

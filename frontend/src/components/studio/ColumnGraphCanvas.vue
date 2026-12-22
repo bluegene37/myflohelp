@@ -60,6 +60,18 @@
           >
             {{ opt.label }}
           </button>
+          <!-- Gene - Dec 22, 2026: Toggle upstream calling programs (Called By) lane -->
+          <button
+            v-if="(graph?.totals?.caller_programs || 0) > 0"
+            type="button"
+            @click="$emit('update:showCallers', !showCallers)"
+            class="rounded-lg px-2 py-1 text-[11px] font-semibold transition"
+            :class="showCallers
+              ? 'bg-[#4F46E5] text-white'
+              : 'border border-[#DCEAE2] bg-white text-[#4B6359] hover:text-[#4F46E5] dark:border-[#1E332B] dark:bg-[#121F1A] dark:text-[#98B3A7]'"
+          >
+            Callers ({{ graph.totals.caller_programs }})
+          </button>
         </template>
       </div>
 
@@ -69,6 +81,7 @@
           <span class="inline-flex items-center gap-1"><span class="h-2 w-3.5 rounded bg-[#0A8F5C]"></span>Outgoing Col</span>
           <span class="inline-flex items-center gap-1"><span class="h-2 w-3.5 rounded bg-[#7C3AED]"></span>Read Prog</span>
           <span class="inline-flex items-center gap-1"><span class="h-2 w-3.5 rounded bg-[#D97706]"></span>Write Prog</span>
+          <span v-if="quickJump.callers.length" class="inline-flex items-center gap-1"><span class="h-2 w-3.5 rounded bg-[#4F46E5]"></span>Caller Prog</span>
         </div>
         <button type="button" @click="zoom = Math.max(0.6, +(zoom - 0.15).toFixed(2))" class="rounded-lg border border-[#DCEAE2] bg-white px-2 py-1 hover:bg-[#ECF7F1] dark:border-[#1E332B] dark:bg-[#121F1A]" title="Zoom out">
           -
@@ -100,8 +113,35 @@
         Building column connection map...
       </div>
       <div v-else-if="!graph || !graph.edges || !graph.edges.length" class="flex h-80 flex-col items-center justify-center gap-2 px-4 text-center text-xs text-[#4B6359] dark:text-[#98B3A7]">
-        <p class="font-semibold text-[#10221B] dark:text-[#EDF5F0]">No matching connections for this filter.</p>
-        <p>Try switching to "All" or lowering the confidence / program filter.</p>
+        <!-- Gene - Dec 22, 2026: Context-aware empty states for pre-rescan scans, unused columns, and filtered views -->
+        <template v-if="!hasFullColumnScan">
+          <p class="font-semibold text-[#10221B] dark:text-[#EDF5F0]">No connections or SQL references found in this older scan.</p>
+          <p class="max-w-md">Rescan the uniPaaS XML source to index every program that reads, selects, displays on a form, updates, passes, or queries this column—even without table links.</p>
+          <button
+            v-if="canScan"
+            type="button"
+            :disabled="scanning"
+            @click="$emit('trigger-scan')"
+            class="myflo-btn-primary mt-1 !py-1.5 !px-3 !text-xs disabled:opacity-60"
+          >
+            {{ scanning ? 'Scanning...' : 'Scan Now' }}
+          </button>
+        </template>
+        <template v-else-if="totalConnections === 0">
+          <p class="font-semibold text-[#10221B] dark:text-[#EDF5F0]">No active programs or table links reference this column.</p>
+          <p>This column may be unused, deprecated, or only referenced inside skipped NU/BU/Backup programs.</p>
+        </template>
+        <template v-else>
+          <p class="font-semibold text-[#10221B] dark:text-[#EDF5F0]">No matching connections for this filter.</p>
+          <p>Try switching to "All" or lowering the confidence / program filter.</p>
+          <button
+            type="button"
+            @click="$emit('update:scope', 'all'); $emit('update:minConfidence', 'low'); $emit('update:programFilter', 'all')"
+            class="myflo-btn-secondary mt-1 !py-1 !px-2.5 !text-[11px]"
+          >
+            Reset Filters
+          </button>
+        </template>
       </div>
       <svg
         v-else
@@ -122,6 +162,9 @@
           </marker>
           <marker id="col-arrow-write" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto">
             <polygon points="0 0, 8 3, 0 6" fill="#D97706" />
+          </marker>
+          <marker id="col-arrow-caller" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto">
+            <polygon points="0 0, 8 3, 0 6" fill="#4F46E5" />
           </marker>
         </defs>
 
@@ -156,7 +199,7 @@
               fill="none"
               :stroke="edgeColor(edge)"
               :stroke-width="isEdgeActive(edge) ? 3 : 1.75"
-              :stroke-dasharray="edge.kind === 'table_link' && edge.confidence === 'low' ? '5 4' : 'none'"
+              :stroke-dasharray="(edge.kind === 'table_link' && edge.confidence === 'low') ? '5 4' : (edge.kind === 'program_call' ? '4 3' : 'none')"
               :opacity="activeEdgeId && !isEdgeActive(edge) ? 0.25 : 0.9"
               :marker-end="`url(#col-arrow-${edgeMarkerKey(edge)})`"
             />
@@ -205,23 +248,23 @@
             />
             <rect
               v-if="node.role !== 'center'"
-              :x="node.x + node.w - 46"
+              :x="node.x + node.w - 50"
               :y="node.y + 6"
-              width="38"
+              width="44"
               height="14"
               rx="4"
               :fill="nodeBadgeBg(node)"
             />
             <text
               v-if="node.role !== 'center'"
-              :x="node.x + node.w - 27"
+              :x="node.x + node.w - 28"
               :y="node.y + 16"
               text-anchor="middle"
               font-size="8"
               font-weight="700"
               :fill="nodeStroke(node)"
             >
-              {{ node.kind === 'column' ? 'TBL' : (node.has_write ? 'WRITE' : 'PROG') }}
+              {{ nodeBadgeText(node) }}
             </text>
             <text
               :x="node.role === 'center' ? node.x + node.w / 2 : node.x + 12"
@@ -267,6 +310,17 @@
           <span v-if="selectedEdge.fk_name"> &bull; FK: {{ selectedEdge.fk_name }}</span>
         </div>
       </div>
+      <div v-else-if="selectedEdge.kind === 'program_call'" class="min-w-0 space-y-0.5">
+        <div class="font-bold text-indigo-700 dark:text-indigo-300">
+          {{ selectedEdge.caller_name }}
+          &rarr;
+          {{ selectedEdge.program_name }}
+        </div>
+        <div class="text-[11px] text-[#4B6359] dark:text-[#98B3A7]">
+          Caller: <span class="font-mono">{{ selectedEdge.caller_file }}</span>
+          &bull; Via: {{ (selectedEdge.call_kinds || []).join(', ') || 'call_prog' }}
+        </div>
+      </div>
       <div v-else class="min-w-0 space-y-0.5">
         <div class="font-bold text-[#055C3A] dark:text-[#72CA9B]">
           {{ selectedEdge.program_name }}
@@ -299,6 +353,22 @@
           Focus Target Column
         </button>
       </div>
+      <div v-else-if="selectedEdge.kind === 'program_call'" class="flex shrink-0 items-center gap-2">
+        <button
+          type="button"
+          @click="$emit('select-program', selectedEdge.caller_id)"
+          class="myflo-btn-primary !py-1 !px-2.5 !text-[11px]"
+        >
+          Open Caller
+        </button>
+        <button
+          type="button"
+          @click="$emit('select-program', selectedEdge.program_id)"
+          class="myflo-btn-secondary !py-1 !px-2.5 !text-[11px]"
+        >
+          Open Target
+        </button>
+      </div>
       <div v-else class="flex shrink-0 items-center gap-2">
         <button
           type="button"
@@ -320,13 +390,23 @@
     <!-- Truncation notice -->
     <div
       v-if="graph?.totals && (graph.totals.incoming_links + graph.totals.outgoing_links > shownLinksCount || graph.totals.programs > shownProgramsCount)"
-      class="text-[11px] text-[#4B6359] dark:text-[#98B3A7]"
+      class="flex flex-wrap items-center gap-2 text-[11px] text-[#4B6359] dark:text-[#98B3A7]"
     >
-      Showing {{ shownLinksCount }} of {{ graph.totals.incoming_links + graph.totals.outgoing_links }} table column links and {{ shownProgramsCount }} of {{ graph.totals.programs }} programs. See the Table Connections and All Programs tabs for the complete list.
+      <span>
+        Showing {{ shownLinksCount }} of {{ graph.totals.incoming_links + graph.totals.outgoing_links }} table column links and {{ shownProgramsCount }} of {{ graph.totals.programs }} programs.
+      </span>
+      <button
+        v-if="graph.totals.programs > shownProgramsCount"
+        type="button"
+        @click="$emit('open-all-programs')"
+        class="font-semibold text-[#0A8F5C] hover:underline"
+      >
+        View All {{ graph.totals.programs }} Programs
+      </button>
     </div>
 
     <!-- Quick-Jump Pills Strip -->
-    <div v-if="quickJump.incoming.length || quickJump.outgoing.length || quickJump.programs.length" class="flex flex-wrap items-center gap-1.5 pt-1 text-[11px]">
+    <div v-if="quickJump.incoming.length || quickJump.outgoing.length || quickJump.programs.length || quickJump.callers.length" class="flex flex-wrap items-center gap-1.5 pt-1 text-[11px]">
       <template v-if="quickJump.incoming.length">
         <span class="mr-0.5 font-semibold text-blue-700 dark:text-blue-300">Incoming:</span>
         <button
@@ -366,6 +446,18 @@
           {{ n.name }}
         </button>
       </template>
+      <template v-if="quickJump.callers.length">
+        <span class="ml-1.5 mr-0.5 font-semibold text-indigo-700 dark:text-indigo-300">Called By:</span>
+        <button
+          v-for="n in quickJump.callers"
+          :key="`cj-c-${n.key}`"
+          type="button"
+          @click="$emit('select-program', n.id)"
+          class="rounded-full border border-indigo-200 bg-indigo-50 px-2.5 py-0.5 text-[10px] font-semibold text-indigo-700 transition hover:bg-indigo-100 dark:border-indigo-900/60 dark:bg-indigo-950/40 dark:text-indigo-300"
+        >
+          {{ n.name }}
+        </button>
+      </template>
     </div>
   </div>
 </template>
@@ -380,17 +472,24 @@ const props = defineProps({
   scope: { type: String, default: 'all' },
   minConfidence: { type: String, default: 'low' },
   programFilter: { type: String, default: 'all' },
-  expanded: { type: Boolean, default: false }
+  expanded: { type: Boolean, default: false },
+  hasFullColumnScan: { type: Boolean, default: true },
+  showCallers: { type: Boolean, default: true },
+  canScan: { type: Boolean, default: false },
+  scanning: { type: Boolean, default: false }
 })
 
 const emit = defineEmits([
   'update:scope',
   'update:minConfidence',
   'update:programFilter',
+  'update:showCallers',
   'select-column',
   'select-program',
   'open-program-sql',
-  'inspect-link'
+  'inspect-link',
+  'open-all-programs',
+  'trigger-scan'
 ])
 
 const zoom = ref(1)
@@ -416,8 +515,15 @@ const quickJump = computed(() => {
   return {
     incoming: nodes.filter((n) => n.kind === 'column' && (n.role === 'incoming' || n.role === 'both')),
     outgoing: nodes.filter((n) => n.kind === 'column' && (n.role === 'outgoing' || n.role === 'both')),
-    programs: nodes.filter((n) => n.kind === 'program')
+    programs: nodes.filter((n) => n.kind === 'program'),
+    callers: nodes.filter((n) => n.kind === 'caller')
   }
+})
+
+const totalConnections = computed(() => {
+  const t = props.graph?.totals
+  if (!t) return 0
+  return Number(t.incoming_links || 0) + Number(t.outgoing_links || 0) + Number(t.programs || 0)
 })
 
 const shownLinksCount = computed(() =>
@@ -439,16 +545,25 @@ function originLabel(origin) {
 function nodeStroke(node) {
   if (node.role === 'center') return '#077349'
   if (node.kind === 'column') return node.role === 'incoming' ? '#2563EB' : '#0A8F5C'
+  if (node.kind === 'caller') return '#4F46E5'
   return node.has_write ? '#D97706' : '#7C3AED'
 }
 
 function nodeBadgeBg(node) {
   if (node.kind === 'column') return node.role === 'incoming' ? '#EFF6FF' : '#ECF7F1'
+  if (node.kind === 'caller') return '#EEF2FF'
   return node.has_write ? '#FEF3C7' : '#F5F3FF'
+}
+
+function nodeBadgeText(node) {
+  if (node.kind === 'column') return 'TBL'
+  if (node.kind === 'caller') return 'CALLER'
+  return node.has_write ? 'WRITE' : 'PROG'
 }
 
 function edgeMarkerKey(edge) {
   if (edge.kind === 'table_link') return edge.direction === 'in' ? 'in' : 'out'
+  if (edge.kind === 'program_call') return 'caller'
   return edge.has_write ? 'write' : 'read'
 }
 
@@ -457,6 +572,7 @@ function edgeColor(edge) {
   if (k === 'in') return '#2563EB'
   if (k === 'out') return '#0A8F5C'
   if (k === 'write') return '#D97706'
+  if (k === 'caller') return '#4F46E5'
   return '#7C3AED'
 }
 
@@ -496,20 +612,46 @@ const layout = computed(() => {
   const incoming = g.nodes.filter((n) => n.kind === 'column' && (n.role === 'incoming' || n.role === 'both'))
   const outgoing = g.nodes.filter((n) => n.kind === 'column' && n.role === 'outgoing')
   const programs = g.nodes.filter((n) => n.kind === 'program')
+  const callers = g.nodes.filter((n) => n.kind === 'caller')
 
   const leftH = incoming.length ? incoming.length * nodeH + (incoming.length - 1) * gapY + 50 : 0
   const outH = outgoing.length ? outgoing.length * nodeH + (outgoing.length - 1) * gapY : 0
   const progH = programs.length ? programs.length * nodeH + (programs.length - 1) * gapY : 0
-  const rightH = outH + progH + (outH && progH ? groupGap : 0) + (outH || progH ? 50 : 0)
+  const midH = outH + progH + (outH && progH ? groupGap : 0) + (outH || progH ? 50 : 0)
+  const callerH = callers.length ? callers.length * nodeH + (callers.length - 1) * gapY + 50 : 0
 
-  const height = Math.max(props.expanded ? 460 : 380, leftH + 70, rightH + 70)
-  const width = props.expanded ? 1140 : 940
+  const height = Math.max(props.expanded ? 460 : 380, leftH + 70, midH + 70, callerH + 70)
+  const has4Lanes = incoming.length > 0 && callers.length > 0
+  const width = has4Lanes ? (props.expanded ? 1320 : 1140) : (props.expanded ? 1140 : 940)
 
   const posMap = {}
   const placed = []
   const labels = []
 
-  const cx = Math.round((width - nodeW) / 2)
+  // Gene - Dec 22, 2026: Place unlinked columns on the left lane so programs and callers breathe cleanly across 3 or 4 lanes
+  const padX = 40
+  let cx
+  let midX
+  let callerX = width - nodeW - padX
+
+  if (has4Lanes) {
+    const gap = Math.round((width - 2 * padX - 4 * nodeW) / 3)
+    cx = padX + nodeW + gap
+    midX = cx + nodeW + gap
+    callerX = midX + nodeW + gap
+  } else if (incoming.length === 0 && callers.length > 0) {
+    const gap = Math.round((width - 2 * padX - 3 * nodeW) / 2)
+    cx = padX
+    midX = cx + nodeW + gap
+    callerX = midX + nodeW + gap
+  } else if (incoming.length === 0) {
+    cx = padX
+    midX = width - nodeW - padX
+  } else {
+    cx = Math.round((width - nodeW) / 2)
+    midX = width - nodeW - padX
+  }
+
   const cy = Math.round((height - nodeH) / 2)
   const cObj = { ...centerNode, x: cx, y: cy, w: nodeW, h: nodeH }
   posMap[centerNode.key] = cObj
@@ -517,30 +659,39 @@ const layout = computed(() => {
 
   if (incoming.length) {
     const startY = Math.round((height - (incoming.length * nodeH + (incoming.length - 1) * gapY)) / 2)
-    labels.push({ id: 'lbl-in', x: 40 + nodeW / 2, y: startY - 14, text: 'INCOMING COLUMNS', color: '#2563EB' })
+    labels.push({ id: 'lbl-in', x: padX + nodeW / 2, y: startY - 14, text: 'INCOMING COLUMNS', color: '#2563EB' })
     incoming.forEach((n, idx) => {
-      const obj = { ...n, x: 40, y: startY + idx * (nodeH + gapY), w: nodeW, h: nodeH }
+      const obj = { ...n, x: padX, y: startY + idx * (nodeH + gapY), w: nodeW, h: nodeH }
       posMap[n.key] = obj
       placed.push(obj)
     })
   }
 
-  const rightX = width - nodeW - 40
-  const rightInnerH = outH + progH + (outH && progH ? groupGap : 0)
-  let curY = Math.round((height - rightInnerH) / 2)
+  const midInnerH = outH + progH + (outH && progH ? groupGap : 0)
+  let curY = Math.round((height - midInnerH) / 2)
   if (outgoing.length) {
-    labels.push({ id: 'lbl-out', x: rightX + nodeW / 2, y: curY - 14, text: 'OUTGOING COLUMNS', color: '#077349' })
+    labels.push({ id: 'lbl-out', x: midX + nodeW / 2, y: curY - 14, text: 'OUTGOING COLUMNS', color: '#077349' })
     outgoing.forEach((n, idx) => {
-      const obj = { ...n, x: rightX, y: curY + idx * (nodeH + gapY), w: nodeW, h: nodeH }
+      const obj = { ...n, x: midX, y: curY + idx * (nodeH + gapY), w: nodeW, h: nodeH }
       posMap[n.key] = obj
       placed.push(obj)
     })
     curY += outH + groupGap
   }
   if (programs.length) {
-    labels.push({ id: 'lbl-prog', x: rightX + nodeW / 2, y: curY - 14, text: 'PROGRAMS USING COLUMN', color: '#7C3AED' })
+    labels.push({ id: 'lbl-prog', x: midX + nodeW / 2, y: curY - 14, text: 'PROGRAMS USING COLUMN', color: '#7C3AED' })
     programs.forEach((n, idx) => {
-      const obj = { ...n, x: rightX, y: curY + idx * (nodeH + gapY), w: nodeW, h: nodeH }
+      const obj = { ...n, x: midX, y: curY + idx * (nodeH + gapY), w: nodeW, h: nodeH }
+      posMap[n.key] = obj
+      placed.push(obj)
+    })
+  }
+
+  if (callers.length) {
+    const startY = Math.round((height - (callers.length * nodeH + (callers.length - 1) * gapY)) / 2)
+    labels.push({ id: 'lbl-caller', x: callerX + nodeW / 2, y: startY - 14, text: 'CALLED BY PROGRAMS', color: '#4F46E5' })
+    callers.forEach((n, idx) => {
+      const obj = { ...n, x: callerX, y: startY + idx * (nodeH + gapY), w: nodeW, h: nodeH }
       posMap[n.key] = obj
       placed.push(obj)
     })
@@ -566,6 +717,20 @@ const layout = computed(() => {
         labelY: src.y - 40 - selfIdx * 20
       })
       selfIdx += 1
+      continue
+    }
+    if (Math.abs(src.x - dst.x) < 10) {
+      const y1 = src.y + src.h / 2
+      const y2 = dst.y + dst.h / 2
+      const arcX = src.x + src.w + 46
+      const path = `M ${src.x + src.w} ${y1} C ${arcX} ${y1}, ${arcX} ${y2}, ${dst.x + dst.w} ${y2}`
+      edges.push({
+        ...e,
+        path,
+        labelW,
+        labelX: src.x + src.w + 34,
+        labelY: (y1 + y2) / 2
+      })
       continue
     }
     const goingRight = dst.x >= src.x
