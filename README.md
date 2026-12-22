@@ -7,7 +7,7 @@ Standalone, **100% portable** User Manual, Help Screen, and Knowledge Base appli
 - **Single & Bulk Document Converter:** Converts `.docx`, `.md`, `.pdf`, `.html`, and `.zip` archives into standardized Markdown with automatic visual-heading detection, SHA-256 screenshot deduplication, and `Figure N:` caption preservation.
 - **2018–2026 Archive Triage Queue:** Groups version variants (`V1`, `_Orig`, `\Sent\`) into duplicate clusters with similarity scoring, year tags, and bulk Approve / Publish / Supersede / Archive actions.
 - **Hybrid Visual & Markdown Editor:** TipTap WYSIWYG editor with screenshot paste/drag-and-drop upload, Markdown source toggle, full revision diffs, and one-click rollback.
-- **Ultra-Fast `Ctrl+K` Search & Optional AI:** Two-tier search combining client-side `MiniSearch` (0ms fuzzy autocomplete) and SQLite FTS5 BM25 highlighted snippets, plus optional Google Gemini AI (`AI Standardize` & grounded `Ask myFLO AI`).
+- **Ultra-Fast `Ctrl+K` Search:** Two-tier search combining client-side `MiniSearch` (0ms fuzzy autocomplete) and SQLite FTS5 BM25 highlighted snippets.
 - **Branded Exports:** Download any guide as branded **Word (`.docx`)** (using the official myFLO letterhead template) or **PDF**.
 - **Future `Chips` Integration Hooks:** Built-in `/help?screen=...`, `/help?legacyDocId=...`, chromeless `/embed?screen=...` (with `postMessage` resize), and `GET /api/v1/context`.
 - **Database Map & uniPaaS SQL Converter:** Scans uniPaaS XML (and optional SQL Server metadata) to map table connections (`locate`, `range`, `link_write_init`, SQL FKs), Where Used program usages, program call graphs, and converted T-SQL with inline child tasks.
@@ -62,7 +62,6 @@ This repository includes `vercel.json`, `api/index.py`, and root `requirements.t
    - `MYFLO_STAGING_BANNER` *(defaults to `true` on preview/staging; set `false` or `MYFLO_APP_ENV=production` to hide the top staging banner)*
    - `MYFLO_STAGING_BANNER_TEXT` *(optional custom message for the top staging banner)*
    - `MYFLO_SEED_DEMO_DATA` *(defaults to `true` on Vercel so preview deployments start with sample public, internal, and developer guides)*
-   - `GEMINI_API_KEY` *(optional: enables Ask AI and AI Standardize)*
 3. **Serverless Testing Behavior & Limitations:**
    - **Staging Banner:** A dismissible top staging banner (`PREVIEW ENVIRONMENT` / `STAGING ENVIRONMENT`) displays across public and studio views (excluded on chromeless `/embed` routes and printouts).
    - **Ephemeral `/tmp` Storage:** On Vercel, SQLite and uploaded `/media/*` files reside in `/tmp/myflo-help-data` and reset between cold starts or redeploys. Use **Studio → Settings → Download Full Backup (.zip)** to export test data.

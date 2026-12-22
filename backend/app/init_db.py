@@ -15,7 +15,7 @@ DEFAULT_CATEGORIES = [
     ("Job Management & Scheduler", "job-management-scheduler", "Calendar", "Dispatching jobs, scheduler date ranges, technician routes, and workflows.", 20, "public"),
     ("Dashboards & Reporting", "dashboards-reporting", "BarChart3", "MyFlo Dashboard Studio, live KPI views, custom reports, and drill-downs.", 30, "public"),
     ("Mobile App & Field Operations", "mobile-app-field-operations", "Smartphone", "Field technician mobile app, offline sync, maps, photos, and Tap to Pay.", 40, "public"),
-    ("Integrations & Email", "integrations-email", "Plug", "Gmail integration, FTP automation, Google SSO, Gemini AI, and calendar sync.", 50, "public"),
+    ("Integrations & Email", "integrations-email", "Plug", "Gmail integration, FTP automation, Google SSO, and calendar sync.", 50, "public"),
     ("Billing, Invoicing & Payments", "billing-invoicing-payments", "CreditCard", "Invoices, Stripe NFC payments, credit management, and supplier billing.", 60, "public"),
     ("Release Notes & Updates", "release-notes-updates", "Sparkles", "Monthly feature highlights, enhancements, and customer release notes.", 70, "public"),
     ("Internal Support & Setup", "internal-support-setup", "Shield", "Internal onboarding SOPs, VM configuration, and support playbooks.", 80, "internal"),
@@ -66,7 +66,7 @@ The myFLO Help Center combines instant client-side fuzzy matching with server-si
 3. Use the arrow keys to highlight a match and press `Enter` to open it.
 
 > [!TIP]
-> You can also click the top search bar at any time to switch between **Instant Search** and **Ask AI** when Gemini AI is configured.
+> You can also click the top search bar at any time to open **Quick Search** from any page.
 
 ## Deep Search & Filters
 
@@ -627,7 +627,6 @@ def initialize_database(seed_welcome: bool = True) -> None:
             "site_name": "myFLO Help Center",
             "support_email": "support@myflo.com.au",
             "support_phone": "02 9146 6210",
-            "gemini_model": settings.gemini_model,
         }
         for k, v in default_settings.items():
             conn.execute(
@@ -642,7 +641,6 @@ def initialize_database(seed_welcome: bool = True) -> None:
             ENV_ONLY_SECRET_KEYS,
         ).fetchall()
         env_map = {
-            "gemini_api_key": (settings.gemini_api_key or "").strip(),
             "resend_api_key": (settings.resend_api_key or "").strip(),
             "smtp_username": (settings.myflo_smtp_username or "").strip(),
             "smtp_password": (settings.myflo_smtp_password or "").strip(),
@@ -660,6 +658,20 @@ def initialize_database(seed_welcome: bool = True) -> None:
                 "WARNING: Removed legacy SQLite app_settings credentials not yet set in .env: "
                 + ", ".join(sorted(missing_in_env))
             )
+
+        # Gene - Dec 22, 2026: Quietly remove retired Gemini settings and ai.standardize permission from upgraded DBs
+        conn.execute("DELETE FROM app_settings WHERE key IN ('gemini_api_key', 'gemini_model')")
+        for lvl_row in conn.execute("SELECT id, permissions_json FROM access_levels").fetchall():
+            try:
+                lvl_perms = json.loads(lvl_row["permissions_json"] or "{}")
+            except json.JSONDecodeError:
+                continue
+            if isinstance(lvl_perms, dict) and "ai.standardize" in lvl_perms:
+                lvl_perms.pop("ai.standardize", None)
+                conn.execute(
+                    "UPDATE access_levels SET permissions_json = ?, updated_at = ? WHERE id = ?",
+                    (json.dumps(lvl_perms), now, lvl_row["id"]),
+                )
 
         # Gene - Dec, 16, 2026: Seed built-in article templates and snippets idempotently
         for tpl in DEFAULT_TEMPLATES:

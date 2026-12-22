@@ -27,7 +27,6 @@ from ..rate_limit import feedback_limiter
 # Gene - Dec, 17, 2026: Read and validate SMTP config alongside general settings
 from ..services.audit_service import compute_field_changes, format_changes_summary, log_audit
 from ..services.email_service import get_smtp_config, is_valid_email, sanitize_email_header_value
-from ..services.gemini_service import get_gemini_config
 # Gene - Dec 21, 2026: Super Admin environment & file location config table service
 from ..services.runtime_config import apply_env_config_overrides, list_env_config_rows
 
@@ -278,17 +277,12 @@ def studio_analytics(
 def get_app_settings(user=Depends(require_permission("settings.manage")), conn=Depends(get_db)):
     rows = conn.execute("SELECT key, value FROM app_settings").fetchall()
     kv = {r["key"]: r["value"] for r in rows}
-    api_key, model = get_gemini_config(conn)
-    masked_key = f"...{api_key[-4:]}" if len(api_key) >= 4 else ("set" if api_key else "")
     # Gene - Dec, 17, 2026: Expose non-secret SMTP settings and status flags
     smtp = get_smtp_config(conn)
     return {
         "site_name": kv.get("site_name", "myFLO Help Center"),
         "support_email": kv.get("support_email", "support@myflo.com.au"),
         "support_phone": kv.get("support_phone", "02 9146 6210"),
-        "gemini_model": model,
-        "gemini_configured": bool(api_key),
-        "gemini_key_masked": masked_key,
         "public_base_url": smtp["public_base_url"],
         "email_enabled": smtp["enabled"],
         "email_provider": smtp["provider"],
@@ -323,8 +317,7 @@ def update_app_settings(body: SettingsUpdateRequest, request: Request, user=Depe
     now = utc_now_iso()
     # Gene - Dec 18, 2026: Reject attempts to modify or store .env-only integration credentials in SQLite
     if (
-        body.gemini_api_key is not None
-        or body.resend_api_key is not None
+        body.resend_api_key is not None
         or body.clear_resend_api_key is not None
         or body.smtp_username is not None
         or body.smtp_password is not None
@@ -332,14 +325,13 @@ def update_app_settings(body: SettingsUpdateRequest, request: Request, user=Depe
     ):
         raise HTTPException(
             status_code=400,
-            detail="Integration credentials (GEMINI_API_KEY, RESEND_API_KEY, MYFLO_SMTP_USERNAME, MYFLO_SMTP_PASSWORD) are managed strictly in .env and cannot be edited or stored in SQLite.",
+            detail="Integration credentials (RESEND_API_KEY, MYFLO_SMTP_USERNAME, MYFLO_SMTP_PASSWORD) are managed strictly in .env and cannot be edited or stored in SQLite.",
         )
 
     updates = {
         "site_name": body.site_name,
         "support_email": body.support_email,
         "support_phone": body.support_phone,
-        "gemini_model": body.gemini_model,
     }
 
     # Gene - Dec, 17, 2026: Validate and store SMTP and public site URL settings

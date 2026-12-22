@@ -1,4 +1,4 @@
-<!-- Gene - Dec 12, 2026: Full article editor with TipTap WYSIWYG, screen-key tagging, AI standardization diff, and revisions -->
+<!-- Gene - Dec 22, 2026: Full article editor with TipTap WYSIWYG, screen-key tagging, and revisions -->
 <template>
   <div class="space-y-5">
     <!-- Top Action Bar -->
@@ -11,17 +11,6 @@
       </div>
 
       <div class="flex flex-wrap items-center gap-2">
-        <button
-          v-if="isEdit && searchStore.aiConfigured"
-          type="button"
-          :disabled="aiLoading"
-          @click="runAiStandardize"
-          class="myflo-btn-secondary !text-xs"
-        >
-          <Sparkles class="h-3.5 w-3.5 text-[#0A8F5C]" />
-          {{ aiLoading ? 'Standardizing...' : 'AI Standardize' }}
-        </button>
-
         <!-- Gene - Dec, 22, 2026: Swap secondary editor toolbar actions for icon buttons with tooltips -->
         <!--
         <button v-if="isEdit" type="button" @click="showRevisions = true" class="myflo-btn-secondary !text-xs">
@@ -290,31 +279,6 @@
       </div>
     </div>
 
-    <!-- AI Standardize Diff Preview Modal -->
-    <Teleport to="body">
-      <div v-if="aiProposal" class="fixed inset-0 z-[75] flex items-center justify-center bg-black/55 p-4 backdrop-blur-sm">
-        <div class="flex max-h-[85vh] w-full max-w-4xl flex-col overflow-hidden rounded-2xl border border-[#DCEAE2] bg-white shadow-2xl dark:border-[#1E332B] dark:bg-[#121F1A]">
-          <div class="flex items-center justify-between border-b border-[#E2EDE7] px-5 py-3.5 dark:border-[#1E332B]">
-            <h3 class="font-bold text-base">AI Standardized Proposal (Screenshots Preserved)</h3>
-            <!-- Gene - Dec, 22, 2026: Use close icon with tooltip on modal header -->
-            <!-- <button type="button" @click="aiProposal = null" class="text-sm text-[#4B6359]">Close</button> -->
-            <ActionIconButton variant="ghost" tooltip="Close" @click="aiProposal = null">
-              <X class="h-4 w-4" :stroke-width="2" />
-            </ActionIconButton>
-          </div>
-          <div class="flex-1 overflow-y-auto p-5 space-y-3 text-xs">
-            <div><strong>Proposed Title:</strong> {{ aiProposal.title }}</div>
-            <div><strong>Proposed Summary:</strong> {{ aiProposal.summary }}</div>
-            <pre class="rounded-xl bg-[#0B1411] p-4 font-mono text-slate-100 whitespace-pre-wrap">{{ aiProposal.content_md }}</pre>
-          </div>
-          <div class="flex justify-end gap-2 border-t border-[#E2EDE7] px-5 py-3 dark:border-[#1E332B]">
-            <button type="button" @click="aiProposal = null" class="myflo-btn-secondary">Discard</button>
-            <button type="button" @click="applyAiProposal" class="myflo-btn-primary">Apply Into Editor</button>
-          </div>
-        </div>
-      </div>
-    </Teleport>
-
     <RevisionDiffModal
       v-if="showRevisions && isEdit"
       :article-id="Number(route.params.id)"
@@ -392,13 +356,10 @@
 </template>
 
 <script setup>
-// Gene - Dec 12, 2026: Article editor state, AI standardization preview, and revision rollback
+// Gene - Dec 22, 2026: Article editor state and revision rollback
 // Gene - Dec, 16, 2026: Add template loading/saving, collapsible metadata inspector, Ctrl+S save, and PDF fallback
 import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-// import { History, LayoutTemplate, PanelRightClose, PanelRightOpen, Sparkles } from 'lucide-vue-next'
-// Gene - Dec, 17, 2026: Import Mail icon and document email modal for editor sharing
-// import { Clock, History, LayoutTemplate, Mail, PanelRightClose, PanelRightOpen, Sparkles } from 'lucide-vue-next'
 // Gene - Dec, 22, 2026: Add icons and tooltip button for editor toolbar and modals
 import {
   BookmarkPlus,
@@ -412,7 +373,6 @@ import {
   PanelRightOpen,
   Save,
   Send,
-  Sparkles,
   X
 } from 'lucide-vue-next'
 import { apiRequest } from '@/services/api'
@@ -446,8 +406,6 @@ const showSaveTemplate = ref(false)
 const showEmailModal = ref(false)
 const savingTemplate = ref(false)
 const editorRef = ref(null)
-const aiLoading = ref(false)
-const aiProposal = ref(null)
 const tagsText = ref('')
 
 const tplForm = reactive({
@@ -584,35 +542,6 @@ async function saveArticle(overrideStatus) {
   } finally {
     saving.value = false
   }
-}
-
-async function runAiStandardize() {
-  aiLoading.value = true
-  try {
-    const res = await apiRequest(`/api/v1/ai/standardize/${route.params.id}`, {
-      method: 'POST',
-      body: { apply_revision: false },
-      timeoutMs: 120000
-    })
-    aiProposal.value = res.proposal
-  } catch (err) {
-    ui.notify(err.message, 'error')
-  } finally {
-    aiLoading.value = false
-  }
-}
-
-function applyAiProposal() {
-  if (!aiProposal.value) return
-  form.title = aiProposal.value.title
-  form.summary = aiProposal.value.summary
-  form.content_md = aiProposal.value.content_md
-  if (aiProposal.value.suggested_tags?.length) {
-    tagsText.value = aiProposal.value.suggested_tags.join(', ')
-  }
-  form.change_note = 'Applied Gemini AI standardization'
-  aiProposal.value = null
-  ui.notify('Standardized content loaded into editor — click Save to keep.')
 }
 
 async function handleRollback(revId) {

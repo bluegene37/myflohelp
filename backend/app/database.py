@@ -182,7 +182,7 @@ CREATE TABLE IF NOT EXISTS article_revisions (
     title TEXT NOT NULL,
     content_md TEXT NOT NULL,
     change_note TEXT NOT NULL DEFAULT '',
-    change_source TEXT NOT NULL DEFAULT 'manual' CHECK(change_source IN ('import','manual','ai_standardize','rollback')),
+    change_source TEXT NOT NULL DEFAULT 'manual' CHECK(change_source IN ('import','manual','rollback')),
     created_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
     created_at TEXT NOT NULL
 );

@@ -97,7 +97,6 @@ def test_support_role_rbac_isolation_and_self_lockout_guard(isolated_env):
     assert client.post(f"/api/v1/articles/{dev_id}/status", json={"status": "archived"}).status_code == 403
     assert client.get(f"/api/v1/articles/{dev_id}/revisions").status_code == 403
     assert client.post(f"/api/v1/articles/{dev_id}/revisions/1/rollback").status_code == 403
-    assert client.post(f"/api/v1/ai/standardize/{dev_id}", json={"apply_revision": False}).status_code == 403
 
     triage_items = client.get("/api/v1/imports/triage").json()["items"]
     assert all(item["article_id"] != triage_dev_id for item in triage_items)
@@ -240,13 +239,6 @@ def test_rate_limiting_and_production_headers_and_openapi_block(isolated_env, mo
     r_login_429 = client.post("/api/v1/auth/login", json={"email": "example_user@example.invalid", "password": bad_pw})
     assert r_login_429.status_code == 429
     assert "retry-after" in r_login_429.headers
-
-    # AI ask rate limiter (15 requests per 60s window -> 16th returns 429)
-    for _ in range(15):
-        r_ai = client.post("/api/v1/ai/ask", json={"question": "How do I log in?"})
-        assert r_ai.status_code == 503  # AI key unconfigured in test fixture
-    r_ai_429 = client.post("/api/v1/ai/ask", json={"question": "How do I log in?"})
-    assert r_ai_429.status_code == 429
 
     # Production mode blocks /docs, /redoc, /openapi.json and sets security headers
     monkeypatch.setenv("MYFLO_APP_ENV", "production")

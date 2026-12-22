@@ -63,7 +63,6 @@ class _FakeSmtpClient:
 @pytest.fixture()
 def fake_smtp(monkeypatch: pytest.MonkeyPatch):
     for var in (
-        "GEMINI_API_KEY",
         "MYFLO_PUBLIC_BASE_URL",
         "MYFLO_SMTP_HOST",
         "MYFLO_SMTP_USERNAME",
@@ -107,15 +106,12 @@ def _set_env_creds(
     monkeypatch: pytest.MonkeyPatch,
     username: str | None = None,
     password: str | None = None,
-    gemini_key: str | None = None,
     resend_key: str | None = None,
 ) -> None:
     if username is not None:
         monkeypatch.setenv("MYFLO_SMTP_USERNAME", username)
     if password is not None:
         monkeypatch.setenv("MYFLO_SMTP_PASSWORD", password)
-    if gemini_key is not None:
-        monkeypatch.setenv("GEMINI_API_KEY", gemini_key)
     if resend_key is not None:
         monkeypatch.setenv("RESEND_API_KEY", resend_key)
     from app.config import get_settings
@@ -421,7 +417,7 @@ def test_gmail_provider_defaults_validation_and_app_password_spaces(isolated_env
 
     with sqlite3.connect(str(data_dir / "myflo_help.db")) as conn:
         secret_rows = conn.execute(
-            "SELECT key FROM app_settings WHERE key IN ('gemini_api_key', 'smtp_username', 'smtp_password')"
+            "SELECT key FROM app_settings WHERE key IN ('smtp_username', 'smtp_password')"
         ).fetchall()
     assert secret_rows == []
 
@@ -468,7 +464,7 @@ def test_gmail_env_autodetect_and_password_normalization(isolated_env, fake_smtp
     assert fake_smtp.sessions[-1]["login"] == ("envdocs@gmail.com", "wxyz1234qwer5678")
 
 
-# Gene - Dec 18, 2026: Reject credential writes via API, ignore legacy DB rows, and purge them on init_db
+# Gene - Dec 22, 2026: Reject credential writes via API, ignore legacy DB rows, and purge them (plus retired Gemini keys) on init_db
 def test_env_only_credentials_reject_api_writes_and_purge_legacy_db_rows(isolated_env, fake_smtp, monkeypatch, capsys):
     client, data_dir = isolated_env
     _login_super_admin(client)
@@ -477,7 +473,6 @@ def test_env_only_credentials_reject_api_writes_and_purge_legacy_db_rows(isolate
         ({"smtp_password": "secret-smtp-value"}, "secret-smtp-value"),
         ({"smtp_username": "user@example.invalid"}, "user@example.invalid"),
         ({"clear_smtp_password": True}, None),
-        ({"gemini_api_key": "AIzaSecretTestValue9999"}, "AIzaSecretTestValue9999"),
         ({"resend_api_key": "re_secret_test_value_8888"}, "re_secret_test_value_8888"),
         ({"clear_resend_api_key": True}, None),
     ]
@@ -490,7 +485,7 @@ def test_env_only_credentials_reject_api_writes_and_purge_legacy_db_rows(isolate
 
     with sqlite3.connect(str(data_dir / "myflo_help.db")) as conn:
         assert conn.execute(
-            "SELECT key FROM app_settings WHERE key IN ('gemini_api_key', 'resend_api_key', 'smtp_username', 'smtp_password')"
+            "SELECT key FROM app_settings WHERE key IN ('resend_api_key', 'smtp_username', 'smtp_password')"
         ).fetchall() == []
         audit_dump = "\n".join(
             f"{r[0]} {r[1]} {r[2]}"
@@ -505,6 +500,7 @@ def test_env_only_credentials_reject_api_writes_and_purge_legacy_db_rows(isolate
             "INSERT OR REPLACE INTO app_settings (key, value, updated_at) VALUES (?, ?, '2026-12-18T00:00:00Z')",
             [
                 ("gemini_api_key", "legacy-gem-1234"),
+                ("gemini_model", "gemini-2.5-flash"),
                 ("resend_api_key", "re_legacy_4321"),
                 ("smtp_username", "legacy@gmail.com"),
                 ("smtp_password", "legacy-pw-9999"),
@@ -513,8 +509,8 @@ def test_env_only_credentials_reject_api_writes_and_purge_legacy_db_rows(isolate
         conn.commit()
 
     ignored = client.get("/api/v1/settings").json()
-    assert ignored["gemini_configured"] is False
-    assert ignored["gemini_key_masked"] == ""
+    assert "gemini_configured" not in ignored
+    assert "gemini_key_masked" not in ignored
     assert ignored["resend_api_key_set"] is False
     assert ignored["resend_api_key_masked"] == ""
     assert ignored["smtp_username"] == ""
@@ -528,8 +524,7 @@ def test_env_only_credentials_reject_api_writes_and_purge_legacy_db_rows(isolate
     out = capsys.readouterr().out
     assert "WARNING: Removed legacy SQLite app_settings credentials" in out
     assert (
-        "gemini_api_key" in out
-        and "resend_api_key" in out
+        "resend_api_key" in out
         and "smtp_password" in out
         and "smtp_username" in out
     )
@@ -538,12 +533,10 @@ def test_env_only_credentials_reject_api_writes_and_purge_legacy_db_rows(isolate
 
     with sqlite3.connect(str(data_dir / "myflo_help.db")) as conn:
         assert conn.execute(
-            "SELECT key FROM app_settings WHERE key IN ('gemini_api_key', 'resend_api_key', 'smtp_username', 'smtp_password')"
+            "SELECT key FROM app_settings WHERE key IN ('gemini_api_key', 'gemini_model', 'resend_api_key', 'smtp_username', 'smtp_password')"
         ).fetchall() == []
 
-    _set_env_creds(monkeypatch, gemini_key="AIzaTestKey5678", resend_key="re_env_live_2468")
+    _set_env_creds(monkeypatch, resend_key="re_env_live_2468")
     env_on = client.get("/api/v1/settings").json()
-    assert env_on["gemini_configured"] is True
-    assert env_on["gemini_key_masked"] == "...5678"
     assert env_on["resend_api_key_set"] is True
     assert env_on["resend_api_key_masked"] == "...2468"

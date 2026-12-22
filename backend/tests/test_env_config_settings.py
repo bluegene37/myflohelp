@@ -55,10 +55,8 @@ def test_env_config_requires_super_admin(isolated_env):
 
 def test_env_config_masks_secrets_and_rejects_readonly_edits(isolated_env, monkeypatch):
     client, _ = isolated_env
-    secret_gemini = "AIzaTestSecretKey9876"
     secret_resend = "re_test_secret_5432"
     secret_smtp = "smtp_super_secret_1111"
-    monkeypatch.setenv("GEMINI_API_KEY", secret_gemini)
     monkeypatch.setenv("RESEND_API_KEY", secret_resend)
     monkeypatch.setenv("MYFLO_SMTP_PASSWORD", secret_smtp)
     get_settings.cache_clear()
@@ -67,21 +65,19 @@ def test_env_config_masks_secrets_and_rejects_readonly_edits(isolated_env, monke
     res = client.get("/api/v1/settings/env-config")
     assert res.status_code == 200, res.text
     raw_text = res.text
-    assert secret_gemini not in raw_text
     assert secret_resend not in raw_text
     assert secret_smtp not in raw_text
 
     by_key = {item["env_key"]: item for item in res.json()["items"]}
-    assert by_key["GEMINI_API_KEY"]["is_secret"] is True
-    assert by_key["GEMINI_API_KEY"]["editable"] is False
-    assert by_key["GEMINI_API_KEY"]["env_value"] == "...9876"
+    # Gene - Dec 22, 2026: Confirm retired Gemini env keys are excluded
+    assert "GEMINI_API_KEY" not in by_key
+    assert "GEMINI_MODEL" not in by_key
     assert by_key["RESEND_API_KEY"]["env_value"] == "...5432"
     assert by_key["MYFLO_SMTP_PASSWORD"]["env_value"] == "...1111"
     assert by_key["MYFLO_JWT_SECRET"]["editable"] is False
     assert by_key["MYFLO_HELP_PORT"]["editable"] is False
 
     for blocked_key in (
-        "GEMINI_API_KEY",
         "RESEND_API_KEY",
         "MYFLO_SMTP_PASSWORD",
         "MYFLO_JWT_SECRET",
@@ -95,7 +91,7 @@ def test_env_config_masks_secrets_and_rejects_readonly_edits(isolated_env, monke
 
     with db_session() as conn:
         rows = conn.execute(
-            "SELECT key FROM app_settings WHERE key IN ('gemini_api_key', 'resend_api_key', 'smtp_password', 'jwt_secret')"
+            "SELECT key FROM app_settings WHERE key IN ('resend_api_key', 'smtp_password', 'jwt_secret')"
         ).fetchall()
     assert rows == []
 

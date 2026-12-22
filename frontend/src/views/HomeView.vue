@@ -23,15 +23,6 @@
             placeholder="Search guides, e.g. Job Scheduler, Dashboard Studio, Gmail, Invoices..."
             class="w-full bg-transparent px-2 py-2 text-sm text-[#10221B] placeholder-[#7B9288] focus:outline-none sm:text-base"
           />
-          <button
-            v-if="search.aiConfigured"
-            type="button"
-            @click="search.openPalette('ai')"
-            class="hidden sm:inline-flex items-center gap-1 rounded-xl bg-[#ECF7F1] px-3 py-2 text-xs font-semibold text-[#0A8F5C] hover:bg-[#D4EFE0]"
-          >
-            <Sparkles class="h-3.5 w-3.5" />
-            Ask AI
-          </button>
           <button type="submit" class="myflo-btn-primary !rounded-xl !px-5 !py-2.5">
             Search
           </button>
@@ -41,7 +32,7 @@
           <span>Quick tip: Press</span>
           <button
             type="button"
-            @click="search.openPalette('search')"
+            @click="search.openPalette()"
             class="rounded bg-white/20 px-2 py-0.5 font-mono font-semibold hover:bg-white/30"
           >
             Ctrl + K

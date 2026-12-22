@@ -22,6 +22,7 @@ def test_health_and_runtime_omit_vercel_fields(isolated_env):
     rt_json = runtime.json()
     assert "environment" in rt_json
     assert rt_json["capabilities"]["folder_scan"] is True
+    assert "ai_configured" not in rt_json["capabilities"]
     assert "staging_banner" in rt_json
     assert "release" in rt_json
     assert "is_vercel" not in rt_json

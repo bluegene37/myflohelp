@@ -90,7 +90,7 @@ MENU_CATALOG: list[dict[str, Any]] = [
     {
         "key": "settings",
         "label": "Settings & Backup",
-        "description": "Manage staff accounts, Gemini AI settings, and database backups.",
+        "description": "Manage staff accounts, site & email settings, and database backups.",
         "super_admin_only": False,
     },
 ]
@@ -129,13 +129,6 @@ PERMISSION_CATALOG: list[dict[str, Any]] = [
         "group": "Articles & Authoring",
         "label": "Scan Server Folders",
         "description": "Run local server folder scans for bulk document ingestion.",
-        "super_admin_only": False,
-    },
-    {
-        "key": "ai.standardize",
-        "group": "Articles & Authoring",
-        "label": "AI Polish & Standardize",
-        "description": "Use Gemini AI to standardize single articles or triage batches.",
         "super_admin_only": False,
     },
     {
@@ -204,8 +197,8 @@ PERMISSION_CATALOG: list[dict[str, Any]] = [
     {
         "key": "settings.manage",
         "group": "Users, Settings & Security",
-        "label": "Manage Site & Gemini AI Settings",
-        "description": "Update Help Center title, contact details, and Gemini API keys.",
+        "label": "Manage Site & Email Settings",
+        "description": "Update Help Center title, contact details, and email delivery settings.",
         "super_admin_only": False,
     },
     {
@@ -380,7 +373,6 @@ DEFAULT_ACCESS_LEVELS: list[dict[str, Any]] = [
                 "articles.delete",
                 "imports.upload",
                 "imports.scan_folder",
-                "ai.standardize",
                 "templates.manage",
                 "templates.delete",
                 "media.upload",
@@ -414,7 +406,6 @@ DEFAULT_ACCESS_LEVELS: list[dict[str, Any]] = [
                 "articles.create_edit",
                 "articles.publish",
                 "imports.upload",
-                "ai.standardize",
                 "templates.manage",
                 "media.upload",
                 "schema_map.scan",
@@ -446,7 +437,6 @@ DEFAULT_ACCESS_LEVELS: list[dict[str, Any]] = [
                 "articles.create_edit",
                 "articles.publish",
                 "imports.upload",
-                "ai.standardize",
                 "templates.manage",
                 "media.upload",
             },

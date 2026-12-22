@@ -128,15 +128,7 @@ ENV_CONFIG_SPECS: tuple[EnvConfigSpec, ...] = (
         min_val=1,
         max_val=168,
     ),
-    # AI & Email
-    EnvConfigSpec(
-        env_key="GEMINI_MODEL",
-        db_key="gemini_model",
-        category="AI & Email",
-        label="Gemini Model",
-        description="Google Gemini model name used for AI drafting and summarization.",
-        value_type="text",
-    ),
+    # Email
     EnvConfigSpec(
         env_key="MYFLO_EMAIL_ENABLED",
         db_key="email_enabled",
@@ -316,15 +308,6 @@ ENV_CONFIG_SPECS: tuple[EnvConfigSpec, ...] = (
         category="Secrets (.env Only)",
         label="Bootstrap Admin Password",
         description="Initial admin password used only when the database has no users (.env only).",
-        editable=False,
-        is_secret=True,
-        restart_required=True,
-    ),
-    EnvConfigSpec(
-        env_key="GEMINI_API_KEY",
-        category="Secrets (.env Only)",
-        label="Gemini API Key",
-        description="Google Gemini API key. Managed strictly in .env; never stored in SQLite.",
         editable=False,
         is_secret=True,
         restart_required=True,

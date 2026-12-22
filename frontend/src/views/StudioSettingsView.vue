@@ -1,11 +1,11 @@
-<!-- Gene - Dec 12, 2026: Admin settings, Gemini AI configuration, RBAC staff users, and portable backup download -->
+<!-- Gene - Dec 22, 2026: Admin settings, RBAC staff users, and portable backup download -->
 <!-- Gene - Dec, 16, 2026: Assign customizable access levels to users and restrict user deletion strictly to Super Admin -->
 <template>
   <div class="space-y-6">
     <div class="flex flex-wrap items-center justify-between gap-3">
       <div>
         <h1 class="text-2xl font-extrabold text-[#10221B] dark:text-[#EDF5F0]">Settings, Users &amp; Portable Backup</h1>
-        <p class="text-xs text-[#4B6359]">Configure optional Google Gemini AI, manage staff accounts &amp; access levels, or download a complete SQLite + media backup.</p>
+        <p class="text-xs text-[#4B6359]">Manage Help Center settings, staff accounts &amp; access levels, or download a complete SQLite + media backup.</p>
       </div>
       <div class="flex flex-wrap items-center gap-2">
         <!-- Gene - Dec, 22, 2026: let users collapse or expand all settings cards at once -->
@@ -45,17 +45,10 @@
     -->
 
     <div class="grid gap-6 lg:grid-cols-2 items-start">
-      <!-- Gene - Dec, 17, 2026: Group General/AI and SMTP settings cards in the left column -->
+      <!-- Gene - Dec 22, 2026: Group General and SMTP settings cards in the left column -->
       <div v-if="canManageSettings" class="space-y-6">
-        <!-- Site & Gemini AI Settings -->
-        <!--
-        <form
-          @submit.prevent="saveSettings"
-          class="rounded-2xl border border-[#E2EDE7] bg-white p-6 space-y-4 text-xs dark:border-[#1E332B] dark:bg-[#121F1A]"
-        >
-        <h2 class="text-base font-bold">General &amp; Google Gemini AI Settings</h2>
-        -->
-        <!-- Gene - Dec, 22, 2026: make General and Gemini settings card collapsible -->
+        <!-- General Settings -->
+        <!-- Gene - Dec, 22, 2026: make General settings card collapsible -->
         <form
           @submit.prevent="saveSettings"
           :class="collapsedCards.general ? 'px-6 py-4' : 'p-6'"
@@ -69,16 +62,9 @@
             aria-controls="settings-card-general"
             class="flex-1 min-w-0 text-left group rounded-lg focus:outline-none focus-visible:ring-2 focus-visible:ring-[#0A8F5C]/35"
           >
-            <h2 class="text-base font-bold transition-colors group-hover:text-[#0A8F5C] dark:group-hover:text-[#72CA9B]">General &amp; Google Gemini AI Settings</h2>
+            <h2 class="text-base font-bold transition-colors group-hover:text-[#0A8F5C] dark:group-hover:text-[#72CA9B]">General Settings</h2>
           </button>
           <div class="flex items-center gap-2 shrink-0">
-            <span
-              v-if="collapsedCards.general"
-              class="rounded-full px-2 py-0.5 text-[10px] font-semibold"
-              :class="settings.gemini_configured ? 'bg-[#ECF7F1] text-[#0A8F5C] dark:bg-[#173026] dark:text-[#72CA9B]' : 'bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300'"
-            >
-              {{ settings.gemini_configured ? 'Gemini Active' : 'Gemini Off' }}
-            </span>
             <ActionIconButton
               variant="neutral"
               :tooltip="collapsedCards.general ? 'Expand section' : 'Collapse section'"
@@ -107,28 +93,6 @@
           <div>
             <label class="block font-semibold mb-1">Support Phone</label>
             <input v-model="settings.support_phone" type="text" class="w-full rounded-lg border border-[#DCEAE2] bg-[#F6FAF8] px-3 py-2 dark:border-[#1E332B] dark:bg-[#0B1411]" />
-          </div>
-        </div>
-        <div class="border-t border-[#E2EDE7] pt-3 space-y-3 dark:border-[#1E332B]">
-          <div class="flex items-center justify-between">
-            <span class="font-bold">Gemini AI Integration</span>
-            <span class="rounded-full px-2 py-0.5 font-semibold" :class="settings.gemini_configured ? 'bg-[#ECF7F1] text-[#0A8F5C]' : 'bg-slate-100 text-slate-600'">
-              {{ settings.gemini_configured ? `Active (${settings.gemini_key_masked})` : 'Not Configured' }}
-            </span>
-          </div>
-          <!-- Gene - Dec 18, 2026: Display .env-only Gemini API key status as read-only -->
-          <div>
-            <label class="block font-semibold mb-1">Gemini API Key</label>
-            <div class="w-full rounded-lg border border-[#DCEAE2] bg-[#F6FAF8] px-3 py-2 font-mono text-[#4B6359] dark:border-[#1E332B] dark:bg-[#0B1411] dark:text-[#98B3A7]">
-              {{ settings.gemini_configured ? `Configured in .env (${settings.gemini_key_masked})` : 'Not set in .env' }}
-            </div>
-            <p class="mt-1 text-[11px] text-[#4B6359] dark:text-[#98B3A7]">
-              Managed via <code class="font-mono">GEMINI_API_KEY</code> in <code class="font-mono">.env</code> (never stored in SQLite). Restart the server after editing.
-            </p>
-          </div>
-          <div>
-            <label class="block font-semibold mb-1">Gemini Model</label>
-            <input v-model="settings.gemini_model" type="text" class="w-full rounded-lg border border-[#DCEAE2] bg-[#F6FAF8] px-3 py-2 font-mono dark:border-[#1E332B] dark:bg-[#0B1411]" />
           </div>
         </div>
         <button type="submit" class="myflo-btn-primary">Save Settings</button>
@@ -1424,13 +1388,11 @@ import RecordHistoryDrawer from '@/components/shared/RecordHistoryDrawer.vue'
 import { apiRequest } from '@/services/api'
 import { useAuthStore } from '@/stores/auth'
 import { useRuntimeStore } from '@/stores/runtime'
-import { useSearchStore } from '@/stores/search'
 import { useUiStore } from '@/stores/ui'
 
 const auth = useAuthStore()
 const runtime = useRuntimeStore()
 const ui = useUiStore()
-const searchStore = useSearchStore()
 
 const canManageSettings = computed(() => auth.hasPermission('settings.manage'))
 const canDownloadBackup = computed(() => auth.hasPermission('backup.download'))
@@ -1519,9 +1481,6 @@ const settings = reactive({
   site_name: '',
   support_email: '',
   support_phone: '',
-  gemini_model: 'gemini-2.5-flash',
-  gemini_configured: false,
-  gemini_key_masked: '',
   // Gene - Dec, 17, 2026: Track SMTP and public site URL fields in Settings
   // Gene - Dec 17, 2026: Track DB-driven email toggle, provider preset, masked key, and Mandrill options
   public_base_url: '',
@@ -1947,25 +1906,21 @@ async function load() {
 }
 
 async function saveSettings() {
-  // Gene - Dec 18, 2026: Omit .env-only GEMINI_API_KEY from settings PATCH payloads
+  // Gene - Dec 22, 2026: Removed Gemini model field from settings PATCH payload
   const body = {
     site_name: settings.site_name,
     support_email: settings.support_email,
-    support_phone: settings.support_phone,
-    gemini_model: settings.gemini_model
+    support_phone: settings.support_phone
   }
   // Gene - Dec, 17, 2026: Catch API validation or network errors on settings save
   const preserveUnsavedEmail = hasUnsavedEmailSettings.value
   try {
     const updated = await apiRequest('/api/v1/settings', { method: 'PATCH', body })
     // Object.assign(settings, updated)
-    // Gene - Dec, 17, 2026: Update general/AI fields without overwriting unsaved email edits
+    // Gene - Dec 22, 2026: Update general fields without overwriting unsaved email edits
     settings.site_name = updated.site_name
     settings.support_email = updated.support_email
     settings.support_phone = updated.support_phone
-    settings.gemini_model = updated.gemini_model
-    settings.gemini_configured = updated.gemini_configured
-    settings.gemini_key_masked = updated.gemini_key_masked
     settings.smtp_configured = updated.smtp_configured
     settings.email_ready = updated.email_ready
     settings.resend_sandbox = Boolean(updated.resend_sandbox)
@@ -1978,7 +1933,6 @@ async function saveSettings() {
       syncSavedEmailSnapshot(updated)
     }
     await runtime.loadRuntime()
-    searchStore.loadSearchIndex(true)
     ui.notify('Settings saved')
   } catch (err) {
     ui.notify(err.message || 'Failed to save settings', 'error')

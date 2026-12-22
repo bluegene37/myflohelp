@@ -24,14 +24,6 @@
       <div class="flex flex-wrap items-center gap-2">
         <button
           type="button"
-          @click="exportMarkdown"
-          class="myflo-btn-secondary !text-xs"
-        >
-          <Download class="h-3.5 w-3.5" />
-          Export .md
-        </button>
-        <button
-          type="button"
           :disabled="loading"
           @click="loadNotes"
           class="myflo-btn-secondary !text-xs disabled:opacity-60"
@@ -223,62 +215,7 @@
           <!-- Actions -->
           <div class="flex flex-wrap items-center gap-1.5 shrink-0">
             <!-- Gene - Dec, 22, 2026: Compact release note actions into icon buttons with tooltips -->
-            <!--
-            <button
-              type="button"
-              @click="copyEntryMarkdown(item)"
-              class="myflo-btn-secondary !py-1 !px-2 !text-[11px]"
-              title="Copy this entry as Markdown"
-            >
-              <Copy class="h-3 w-3" />
-              Copy MD
-            </button>
-            -->
             <!-- Gene - Dec 22, 2026: Open per-record audit history drawer for editable Studio release notes -->
-            <!--
-            <button
-              v-if="item.editable && item.id"
-              type="button"
-              @click="historyNote = item"
-              class="myflo-btn-secondary !py-1 !px-2 !text-[11px]"
-              title="View change history for this release note"
-            >
-              <History class="h-3 w-3" />
-              History
-            </button>
-            <template v-if="canManage">
-              <button
-                v-if="item.editable"
-                type="button"
-                @click="togglePin(item)"
-                class="myflo-btn-secondary !py-1 !px-2 !text-[11px]"
-                :title="item.is_pinned ? 'Unpin note' : 'Pin note to top'"
-              >
-                <Pin class="h-3 w-3" :class="item.is_pinned ? 'text-amber-600' : ''" />
-                {{ item.is_pinned ? 'Unpin' : 'Pin' }}
-              </button>
-              <button
-                type="button"
-                @click="item.editable ? openEditModal(item) : openCustomizeModal(item)"
-                class="myflo-btn-secondary !py-1 !px-2 !text-[11px]"
-              >
-                <Pencil class="h-3 w-3" />
-                {{ item.editable ? 'Edit' : 'Customize' }}
-              </button>
-              <button
-                v-if="item.editable"
-                type="button"
-                @click="deleteNote(item)"
-                class="inline-flex items-center gap-1 rounded-lg border border-rose-200 bg-rose-50 px-2 py-1 text-[11px] font-semibold text-rose-700 hover:bg-rose-100 dark:border-rose-900 dark:bg-rose-950/40 dark:text-rose-300"
-              >
-                <Trash2 class="h-3 w-3" />
-                {{ item.overrides_git ? 'Revert to Git' : 'Delete' }}
-              </button>
-            </template>
-            -->
-            <ActionIconButton variant="neutral" tooltip="Copy as Markdown" @click="copyEntryMarkdown(item)">
-              <Copy class="h-3.5 w-3.5" :stroke-width="1.85" />
-            </ActionIconButton>
             <ActionIconButton
               v-if="item.editable && item.id"
               variant="neutral"
@@ -485,8 +422,6 @@ import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 // Gene - Dec, 22, 2026: Add PinOff, RotateCcw, SquarePen, and tooltip button
 import {
   AlertTriangle,
-  Copy,
-  Download,
   History,
   Pencil,
   Pin,
@@ -751,10 +686,6 @@ async function deleteNote(item) {
   }
 }
 
-function exportMarkdown() {
-  window.location.href = '/api/v1/release-notes/export.md'
-}
-
 async function copyText(text, label) {
   try {
     await navigator.clipboard.writeText(text)
@@ -762,24 +693,6 @@ async function copyText(text, label) {
   } catch {
     ui.notify(`Unable to copy ${label.toLowerCase()}.`, 'error')
   }
-}
-
-function copyEntryMarkdown(item) {
-  const lines = []
-  let header = `## ${formatVersion(item.version)}`
-  if (item.release_date) header += ` (${item.release_date})`
-  if (item.commit_sha) header += ` \`${item.commit_sha}\``
-  lines.push(header)
-  if (item.title) lines.push(`**${item.title}**`)
-  if (item.summary) lines.push('', item.summary)
-  if (item.deploy_notes) lines.push('', `> Deploy note: ${item.deploy_notes}`)
-  if (item.changes?.length) {
-    lines.push('')
-    for (const ch of item.changes) {
-      lines.push(`- [${ch.tag}] ${ch.text}`)
-    }
-  }
-  copyText(lines.join('\n'), 'Markdown')
 }
 
 function handleEsc(e) {

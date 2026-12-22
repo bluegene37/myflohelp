@@ -105,7 +105,7 @@ class ArticleUpdateRequest(BaseModel):
     superseded_by_id: int | None = None
     screen_keys: list[ScreenKeyItem] | None = None
     change_note: str = "Updated article"
-    change_source: Literal["import", "manual", "ai_standardize", "rollback"] = "manual"
+    change_source: Literal["import", "manual", "rollback"] = "manual"
 
 
 class ArticleStatusRequest(BaseModel):
@@ -130,19 +130,6 @@ class TriageBulkActionRequest(BaseModel):
     doc_type: DocType | None = None
 
 
-class AskAiRequest(BaseModel):
-    question: str = Field(min_length=2, max_length=1000)
-
-
-class AiStandardizeRequest(BaseModel):
-    apply_revision: bool = False
-
-
-class AiStandardizeBatchRequest(BaseModel):
-    article_ids: list[int] = Field(min_length=1, max_length=50)
-    apply_revision: bool = True
-
-
 class FeedbackCreateRequest(BaseModel):
     rating: int = Field(ge=1, le=5)
     helpful: bool = True
@@ -154,8 +141,6 @@ class SettingsUpdateRequest(BaseModel):
     site_name: str | None = None
     support_email: str | None = None
     support_phone: str | None = None
-    gemini_api_key: str | None = None
-    gemini_model: str | None = None
     # Gene - Dec, 17, 2026: Add SMTP and public base URL fields to settings update schema
     public_base_url: str | None = None
     smtp_host: str | None = None

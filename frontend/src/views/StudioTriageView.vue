@@ -1,4 +1,4 @@
-<!-- Gene - Dec 12, 2026: Import Triage Queue for deduplicating, classifying, AI-standardizing, and publishing imported docs -->
+<!-- Gene - Dec 22, 2026: Import Triage Queue for deduplicating, classifying, and publishing imported docs -->
 <template>
   <div class="space-y-5">
     <div class="flex flex-wrap items-center justify-between gap-3">
@@ -59,9 +59,6 @@
         <!--
         <button v-if="canCreateEdit" type="button" @click="bulkAction('approve_draft')" class="myflo-btn-secondary !py-1 !text-xs">Move to Draft</button>
         <button v-if="canPublish" type="button" @click="bulkAction('publish')" class="myflo-btn-primary !py-1 !text-xs">Publish Selected</button>
-        <button v-if="aiConfigured && canAiStandardize" type="button" @click="batchAiStandardize" :disabled="aiRunning" class="myflo-btn-secondary !py-1 !text-xs">
-          {{ aiRunning ? 'AI Polishing...' : 'AI Standardize' }}
-        </button>
         <button v-if="canPublish" type="button" @click="bulkAction('archive')" class="myflo-btn-secondary !py-1 !text-xs">Archive</button>
         <button v-if="canDelete" type="button" @click="bulkAction('delete')" class="rounded-lg bg-red-600 px-3 py-1 text-xs font-semibold text-white hover:bg-red-700">Delete</button>
         -->
@@ -72,10 +69,6 @@
         <button v-if="canPublish" type="button" @click="bulkAction('publish')" class="myflo-btn-primary !py-1 !text-xs">
           <Globe class="h-3.5 w-3.5" />
           Publish Selected
-        </button>
-        <button v-if="aiConfigured && canAiStandardize" type="button" @click="batchAiStandardize" :disabled="aiRunning" class="myflo-btn-secondary !py-1 !text-xs">
-          <Sparkles class="h-3.5 w-3.5 text-[#0A8F5C]" />
-          {{ aiRunning ? 'AI Polishing...' : 'AI Standardize' }}
         </button>
         <button v-if="canPublish" type="button" @click="bulkAction('archive')" class="myflo-btn-secondary !py-1 !text-xs">
           <Archive class="h-3.5 w-3.5" />
@@ -176,7 +169,7 @@
 // Gene - Dec, 16, 2026: Gate triage bulk actions and Edit links on access level permissions
 import { computed, onMounted, reactive, ref } from 'vue'
 // Gene - Dec, 22, 2026: Icons and tooltip button for triage actions
-import { Archive, Eye, Globe, Sparkles, SquarePen, Trash2, Upload } from 'lucide-vue-next'
+import { Archive, Eye, Globe, SquarePen, Trash2, Upload } from 'lucide-vue-next'
 import ActionIconButton from '@/components/shared/ActionIconButton.vue'
 import { apiRequest } from '@/services/api'
 import { useAuthStore } from '@/stores/auth'
@@ -191,12 +184,9 @@ const searchStore = useSearchStore()
 const canCreateEdit = computed(() => auth.hasPermission('articles.create_edit'))
 const canPublish = computed(() => auth.hasPermission('articles.publish'))
 const canDelete = computed(() => auth.hasPermission('articles.delete'))
-const canAiStandardize = computed(() => auth.hasPermission('ai.standardize'))
 
 const items = ref([])
 const selectedIds = ref([])
-const aiRunning = ref(false)
-const aiConfigured = computed(() => searchStore.aiConfigured)
 
 const filters = reactive({
   q: '',
@@ -235,23 +225,6 @@ async function bulkAction(action) {
   emit('refresh-counts')
   searchStore.loadSearchIndex(true)
   await loadTriage()
-}
-
-async function batchAiStandardize() {
-  aiRunning.value = true
-  try {
-    const res = await apiRequest('/api/v1/ai/standardize-batch', {
-      method: 'POST',
-      body: { article_ids: selectedIds.value, apply_revision: true }
-    })
-    const okCount = (res.results || []).filter((r) => r.ok).length
-    ui.notify(`AI standardized ${okCount} of ${selectedIds.value.length} article(s)`)
-    await loadTriage()
-  } catch (err) {
-    ui.notify(err.message, 'error')
-  } finally {
-    aiRunning.value = false
-  }
 }
 
 onMounted(loadTriage)

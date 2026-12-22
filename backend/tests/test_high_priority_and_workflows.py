@@ -514,11 +514,10 @@ def test_backup_scrubs_secrets_and_reset_tokens(isolated_env, tmp_path):
     client, data_dir = isolated_env
     super_admin = _login_super_admin(client)
 
-    # Gene - Dec 18, 2026: Verify API rejects secret writes while backup still scrubs any legacy SQLite rows
+    # Gene - Dec 22, 2026: Verify API rejects secret writes while backup still scrubs any legacy SQLite rows
     r_set = client.patch(
         "/api/v1/settings",
         json={
-            "gemini_api_key": f"AIzaFake_{secrets.token_hex(8)}",
             "smtp_password": secrets.token_urlsafe(12),
             "resend_api_key": f"re_fake_{secrets.token_hex(8)}",
         },
@@ -528,7 +527,6 @@ def test_backup_scrubs_secrets_and_reset_tokens(isolated_env, tmp_path):
         live_conn.executemany(
             "INSERT OR REPLACE INTO app_settings (key, value, updated_at) VALUES (?, ?, '2026-12-18T00:00:00Z')",
             [
-                ("gemini_api_key", f"AIzaFake_{secrets.token_hex(8)}"),
                 ("smtp_username", "legacy@example.invalid"),
                 ("smtp_password", secrets.token_urlsafe(12)),
                 ("resend_api_key", f"re_fake_{secrets.token_hex(8)}"),
@@ -547,11 +545,10 @@ def test_backup_scrubs_secrets_and_reset_tokens(isolated_env, tmp_path):
     with sqlite3.connect(extracted_db) as bak_conn:
         kv = dict(
             bak_conn.execute(
-                "SELECT key, value FROM app_settings WHERE key IN ('gemini_api_key', 'smtp_username', 'smtp_password', 'resend_api_key')"
+                "SELECT key, value FROM app_settings WHERE key IN ('smtp_username', 'smtp_password', 'resend_api_key')"
             ).fetchall()
         )
         tok_count = bak_conn.execute("SELECT COUNT(*) FROM password_reset_tokens").fetchone()[0]
-    assert kv["gemini_api_key"] == ""
     assert kv["smtp_username"] == ""
     assert kv["smtp_password"] == ""
     assert kv["resend_api_key"] == ""
@@ -561,11 +558,10 @@ def test_backup_scrubs_secrets_and_reset_tokens(isolated_env, tmp_path):
     with sqlite3.connect(data_dir / "myflo_help.db") as live_conn:
         live_kv = dict(
             live_conn.execute(
-                "SELECT key, value FROM app_settings WHERE key IN ('gemini_api_key', 'smtp_username', 'smtp_password', 'resend_api_key')"
+                "SELECT key, value FROM app_settings WHERE key IN ('smtp_username', 'smtp_password', 'resend_api_key')"
             ).fetchall()
         )
         live_tok_count = live_conn.execute("SELECT COUNT(*) FROM password_reset_tokens").fetchone()[0]
-    assert live_kv["gemini_api_key"] != ""
     assert live_kv["smtp_username"] != ""
     assert live_kv["smtp_password"] != ""
     assert live_kv["resend_api_key"] != ""

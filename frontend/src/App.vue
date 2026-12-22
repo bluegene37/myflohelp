@@ -92,7 +92,7 @@ function handleGlobalKeydown(e) {
     if (search.paletteOpen) {
       search.closePalette()
     } else {
-      search.openPalette('search')
+      search.openPalette()
     }
   }
 }

@@ -235,7 +235,7 @@ export const WORKFLOW_TEMPLATES = [
   {
     id: 'help-center-e2e',
     name: 'Help Center Workflow',
-    description: 'Capture docs, standardize with Gemini AI, publish to FTS5, and gather feedback.',
+    description: 'Capture docs, review in triage, publish to FTS5, and gather feedback.',
     spec: {
       v: 1,
       title: 'myFLO Help Center Workflow',
@@ -244,9 +244,8 @@ export const WORKFLOW_TEMPLATES = [
         { id: 'n1', shape: 'pill', label: 'Upload or Scan', subtitle: 'DOCX, MD, PDF, ZIP', x: 40, y: 60, w: 176, h: 64, color: 'emerald' },
         { id: 'n2', shape: 'rect', label: 'Write in TipTap', subtitle: 'Visual, Split, Markdown', x: 40, y: 236, w: 176, h: 72, color: 'teal' },
         { id: 'n3', shape: 'rect', label: 'Triage Queue', subtitle: 'Batch approve or drop', x: 280, y: 56, w: 176, h: 72, color: 'blue' },
-        { id: 'n4', shape: 'diamond', label: 'Use Gemini?', subtitle: 'ai.standardize', x: 520, y: 44, w: 152, h: 96, color: 'amber' },
-        { id: 'n5', shape: 'rect', label: 'AI Standardize', subtitle: 'Clean format & tags', x: 508, y: 236, w: 176, h: 72, color: 'violet' },
-        { id: 'n6', shape: 'rect', label: 'Draft & Review', subtitle: 'draft -> in_review', x: 280, y: 236, w: 176, h: 72, color: 'slate' },
+        { id: 'n4', shape: 'diamond', label: 'Needs Edits?', subtitle: 'Triage review', x: 520, y: 44, w: 152, h: 96, color: 'amber' },
+        { id: 'n6', shape: 'rect', label: 'Draft & Review', subtitle: 'draft -> in_review', x: 508, y: 236, w: 176, h: 72, color: 'slate' },
         { id: 'n7', shape: 'rect', label: 'Publish Doc', subtitle: 'Slug & audience', x: 744, y: 56, w: 176, h: 72, color: 'emerald' },
         { id: 'n8', shape: 'cylinder', label: 'SQLite + FTS5', subtitle: 'Search & diagram text', x: 752, y: 230, w: 160, h: 84, color: 'dark' },
         { id: 'n9', shape: 'doc', label: 'Share & Export', subtitle: 'Help UI, Email, PDF', x: 984, y: 52, w: 176, h: 80, color: 'blue' },
@@ -255,8 +254,7 @@ export const WORKFLOW_TEMPLATES = [
       edges: [
         { id: 'e1', from: 'n1', to: 'n3', label: 'Import', style: 'solid', arrow: 'forward', color: 'emerald', fromPort: 'right', toPort: 'left' },
         { id: 'e2', from: 'n3', to: 'n4', label: '', style: 'solid', arrow: 'forward', color: 'blue', fromPort: 'right', toPort: 'left' },
-        { id: 'e3', from: 'n4', to: 'n5', label: 'Yes', style: 'solid', arrow: 'forward', color: 'amber', fromPort: 'bottom', toPort: 'top' },
-        { id: 'e4', from: 'n5', to: 'n6', label: '', style: 'solid', arrow: 'forward', color: 'violet', fromPort: 'left', toPort: 'right' },
+        { id: 'e3', from: 'n4', to: 'n6', label: 'Yes', style: 'solid', arrow: 'forward', color: 'amber', fromPort: 'bottom', toPort: 'top' },
         { id: 'e5', from: 'n4', to: 'n7', label: 'Approved', style: 'solid', arrow: 'forward', color: 'emerald', fromPort: 'right', toPort: 'left' },
         { id: 'e6', from: 'n2', to: 'n6', label: 'Edit', style: 'solid', arrow: 'forward', color: 'slate', fromPort: 'right', toPort: 'left' },
         { id: 'e7', from: 'n6', to: 'n7', label: 'Ready', style: 'solid', arrow: 'forward', color: 'emerald', fromPort: 'top', toPort: 'left' },

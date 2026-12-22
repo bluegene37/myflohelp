@@ -15,7 +15,7 @@
       <!-- Ctrl+K Trigger Pill -->
       <button
         type="button"
-        @click="search.openPalette('search')"
+        @click="search.openPalette()"
         class="flex flex-1 max-w-md items-center justify-between gap-3 rounded-xl border border-[#DCEAE2] bg-[#F6FAF8] px-3.5 py-1.5 text-sm text-[#4B6359] transition hover:border-[#0A8F5C] hover:bg-white dark:border-[#1E332B] dark:bg-[#121F1A] dark:text-[#98B3A7] dark:hover:border-[#52B667]"
       >
         <span class="flex items-center gap-2 truncate">
@@ -28,16 +28,6 @@
       </button>
 
       <div class="flex items-center gap-2">
-        <button
-          v-if="search.aiConfigured"
-          type="button"
-          @click="search.openPalette('ai')"
-          class="hidden md:inline-flex items-center gap-1.5 rounded-lg border border-[#A9DFC3] bg-[#ECF7F1] px-2.5 py-1.5 text-xs font-semibold text-[#077349] transition hover:bg-[#D4EFE0] dark:border-[#1E332B] dark:bg-[#122920] dark:text-[#52B667]"
-        >
-          <Sparkles class="h-3.5 w-3.5" />
-          Ask AI
-        </button>
-
         <RouterLink
           to="/search"
           class="hidden lg:inline-flex items-center rounded-lg px-2.5 py-1.5 text-sm font-medium text-[#4B6359] hover:bg-[#ECF7F1] hover:text-[#0A8F5C] dark:text-[#98B3A7] dark:hover:bg-[#121F1A]"
@@ -90,9 +80,8 @@
 
 <script setup>
 // Gene - Dec 12, 2026: TopNav logic
-// import { LayoutDashboard, LogIn, Moon, Search, Sparkles, Sun } from 'lucide-vue-next'
-// Gene - Dec, 17, 2026: Import Workflow icon for public Workflows link
-import { LayoutDashboard, LogIn, Moon, Search, Sparkles, Sun, Workflow } from 'lucide-vue-next'
+// Gene - Dec 22, 2026: Remove unused Sparkles icon after removing Ask AI
+import { LayoutDashboard, LogIn, Moon, Search, Sun, Workflow } from 'lucide-vue-next'
 import { useAuthStore } from '@/stores/auth'
 import { useSearchStore } from '@/stores/search'
 import { useUiStore } from '@/stores/ui'

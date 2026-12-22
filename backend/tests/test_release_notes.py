@@ -91,7 +91,6 @@ def test_release_notes_access_control_crud_override_and_isolation(isolated_env):
     # Unauthenticated visitor gets 401
     client.cookies.clear()
     assert client.get("/api/v1/release-notes").status_code == 401
-    assert client.get("/api/v1/release-notes/export.md").status_code == 401
 
     _login_super_admin(client)
     _create_user_with_level(client, "dev@example.com", "DevPass123!", "developer", "Dev User")
@@ -126,7 +125,6 @@ def test_release_notes_access_control_crud_override_and_isolation(isolated_env):
     for creds in (("editor@example.com", "EditPass123!"), ("support@example.com", "SuppPass123!")):
         _login(client, *creds)
         assert client.get("/api/v1/release-notes").status_code == 403
-        assert client.get("/api/v1/release-notes/export.md").status_code == 403
         assert client.post("/api/v1/release-notes", json={"version": "9.9.9", "title": "Blocked"}).status_code == 403
 
     # Read-only viewer can read/export but cannot mutate
@@ -176,11 +174,8 @@ def test_release_notes_access_control_crud_override_and_isolation(isolated_env):
     assert patched.json()["title"] == "Updated DB Maintenance"
     assert patched.json()["is_pinned"] is False
 
-    # Export markdown includes custom note
-    exp = client.get("/api/v1/release-notes/export.md")
-    assert exp.status_code == 200
-    assert "text/markdown" in exp.headers.get("content-type", "")
-    assert unique_marker in exp.text
+    # Gene - Dec 22, 2026: Confirm Markdown export endpoint was removed
+    assert client.get("/api/v1/release-notes/export.md").status_code == 404
 
     # Customizing shipped 1.2.19 overrides git entry without duplicating version 1.2.19
     override_resp = client.post(

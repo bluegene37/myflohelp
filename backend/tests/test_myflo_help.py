@@ -30,15 +30,15 @@ def _login_admin(client):
     return resp.json()["user"]
 
 
-def test_health_and_ai_graceful_fallback(isolated_env):
+# Gene - Dec 22, 2026: Verify health endpoint and confirm AI endpoints were removed
+def test_health_and_removed_ai_endpoints(isolated_env):
     client, _ = isolated_env
     r = client.get("/api/health")
     assert r.status_code == 200
     assert r.json()["status"] == "ok"
 
     ai = client.get("/api/v1/ai/status")
-    assert ai.status_code == 200
-    assert ai.json()["configured"] is False
+    assert ai.status_code == 404
 
 
 def test_auth_rbac_and_strict_audience_isolation(isolated_env):

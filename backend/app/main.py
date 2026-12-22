@@ -14,16 +14,10 @@ from .database import get_db
 from .init_db import initialize_database
 # Gene - Dec, 16, 2026: Mount templates and media routers and log ephemeral JWT warning
 # Gene - Dec, 16, 2026: Mount access_levels router for RBAC menus and permissions
-# from .routers import ai, articles, auth, categories, context, exports, feedback_settings, imports, media, search, templates
-# from .routers import access_levels, ai, articles, auth, categories, context, exports, feedback_settings, imports, media, search, templates
-# Gene - Dec, 17, 2026: Mount email router and expose email_configured capability
-# Gene - Dec 17, 2026: Mount audit and email_templates routers
-# Gene - Dec 19, 2026: Mount schema_map router for uniPaaS Database Map
-# Gene - Dec 22, 2026: Mount release_notes router for developer and admin changelog
-from .routers import access_levels, ai, articles, audit, auth, categories, context, email, email_templates, exports, feedback_settings, imports, media, release_notes, schema_map, search, templates
+# Gene - Dec 22, 2026: Removed ai router and gemini_service imports
+from .routers import access_levels, articles, audit, auth, categories, context, email, email_templates, exports, feedback_settings, imports, media, release_notes, schema_map, search, templates
 from .services.email_service import get_smtp_config
 from .services.exporter_pdf import find_browser_executable
-from .services.gemini_service import is_ai_configured
 # Gene - Dec 21, 2026: resolve DB-overridden staging banner and folder scan capability dynamically
 from .services.runtime_config import resolve_folder_scan_enabled, resolve_staging_banner
 
@@ -144,7 +138,6 @@ app.include_router(categories.router)
 app.include_router(articles.router)
 app.include_router(search.router)
 app.include_router(imports.router)
-app.include_router(ai.router)
 app.include_router(exports.router)
 app.include_router(context.router)
 app.include_router(feedback_settings.router)
@@ -232,7 +225,6 @@ def runtime_info(conn=Depends(get_db)):
             # Gene - Dec 15, 2026: Reflect production folder_scan policy in runtime capabilities
             "folder_scan": resolve_folder_scan_enabled(conn, current),
             "docx_export": True,
-            "ai_configured": is_ai_configured(conn),
             "email_configured": bool(smtp_cfg["ready"]),
             "email_enabled": bool(smtp_cfg["enabled"]),
             "email_provider": smtp_cfg["provider"],

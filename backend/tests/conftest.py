@@ -23,7 +23,6 @@ def isolated_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
 
     # Gene - Dec 18, 2026: Isolate tests from local .env credentials and mail settings
     for var in (
-        "GEMINI_API_KEY",
         "RESEND_API_KEY",
         "MYFLO_RESEND_WEBHOOK_SECRET",
         "MYFLO_PUBLIC_BASE_URL",

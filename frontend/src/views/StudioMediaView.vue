@@ -1,4 +1,4 @@
-<!-- Gene - Dec, 16, 2026: Studio Media Library for browsing, captioning, copying, and pruning screenshots -->
+<!-- Gene - Dec 22, 2026: Studio Media Library for browsing, captioning, and pruning screenshots -->
 <template>
   <div class="space-y-5">
     <div class="flex flex-wrap items-center justify-between gap-3">
@@ -133,25 +133,7 @@
         <div class="flex items-center justify-between gap-2 border-t border-[#E2EDE7] bg-[#F6FAF8]/60 px-3.5 py-2 text-[11px] dark:border-[#1E332B] dark:bg-[#0B1411]">
           <div class="flex items-center gap-1.5">
             <!-- Gene - Dec, 22, 2026: Swap text-only media actions for icon buttons with tooltips -->
-            <!--
-            <button type="button" @click="copyMarkdown(item)" class="font-semibold text-[#0A8F5C] hover:underline">
-              Copy MD
-            </button>
-            -->
             <!-- Gene - Dec 22, 2026: Open per-record audit history drawer for this media item -->
-            <!--
-            <button type="button" @click="historyMedia = item" class="font-semibold text-[#4B6359] hover:text-[#0A8F5C] dark:text-[#98B3A7]">
-              History
-            </button>
-            -->
-            <ActionIconButton
-              variant="primary"
-              :tooltip="copiedMediaId === item.id ? 'Copied Markdown!' : 'Copy Markdown'"
-              @click="copyMarkdown(item)"
-            >
-              <Check v-if="copiedMediaId === item.id" class="h-3.5 w-3.5" :stroke-width="2" />
-              <ClipboardCopy v-else class="h-3.5 w-3.5" :stroke-width="1.85" />
-            </ActionIconButton>
             <ActionIconButton variant="neutral" tooltip="View audit history" @click="historyMedia = item">
               <History class="h-3.5 w-3.5" :stroke-width="1.85" />
             </ActionIconButton>
@@ -196,7 +178,7 @@
 // import { Upload } from 'lucide-vue-next'
 // Gene - Dec, 22, 2026: Icons, tooltip button, and timer cleanup for copy feedback
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
-import { Check, ClipboardCopy, History, Trash2, Upload } from 'lucide-vue-next'
+import { History, Trash2, Upload } from 'lucide-vue-next'
 import ActionIconButton from '@/components/shared/ActionIconButton.vue'
 // Gene - Dec 22, 2026: Reusable per-record audit history drawer
 import RecordHistoryDrawer from '@/components/shared/RecordHistoryDrawer.vue'
@@ -219,9 +201,6 @@ const unusedOnly = ref(false)
 const fileRef = ref(null)
 // Gene - Dec 22, 2026: Track media asset selected for audit history drawer
 const historyMedia = ref(null)
-// Gene - Dec, 22, 2026: Show brief checkmark feedback after copying Markdown
-const copiedMediaId = ref(null)
-let copiedTimer = null
 let timer = null
 
 // Gene - Dec, 16, 2026: Drive media upload and delete buttons from access level permissions
@@ -324,18 +303,6 @@ async function saveCategory(item, event) {
   }
 }
 
-async function copyMarkdown(item) {
-  const cap = item.alt_text || item.filename || 'Screenshot'
-  await navigator.clipboard.writeText(`![${cap}](${item.url})`)
-  // Gene - Dec, 22, 2026: Flash checkmark icon after copying snippet
-  copiedMediaId.value = item.id
-  clearTimeout(copiedTimer)
-  copiedTimer = setTimeout(() => {
-    if (copiedMediaId.value === item.id) copiedMediaId.value = null
-  }, 1800)
-  ui.notify('Copied Markdown image snippet')
-}
-
 async function deleteAsset(item) {
   const warn = item.usage_count > 0
     ? `"${item.filename}" is still used in ${item.usage_count} article(s). Delete it anyway?`
@@ -361,7 +328,6 @@ onMounted(async () => {
 
 // Gene - Dec, 22, 2026: Clear pending timers on unmount
 onBeforeUnmount(() => {
-  clearTimeout(copiedTimer)
   clearTimeout(timer)
 })
 </script>

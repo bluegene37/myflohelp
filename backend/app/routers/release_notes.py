@@ -4,7 +4,7 @@ import json
 from pathlib import Path
 import re
 from typing import Any
-from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from ..auth import has_permission, require_menu, require_permission
 from ..config import get_settings
 from ..database import get_db, utc_now_iso
@@ -180,41 +180,6 @@ def _merge_release_notes(conn, current_version: str) -> list[dict[str, Any]]:
     return merged
 
 
-def _render_markdown_export(items: list[dict[str, Any]]) -> str:
-    lines = [
-        "# Changelog",
-        "",
-        "Internal developer and admin release history for myFLO Help Center.",
-        "",
-    ]
-    for rel in items:
-        ver = str(rel.get("version") or "").strip()
-        ver_label = ver if ver.lower() == "unreleased" else f"v{ver.lstrip('vV')}"
-        date_str = str(rel.get("release_date") or "").strip()
-        sha_str = str(rel.get("commit_sha") or "").strip()
-        header = f"## {ver_label}"
-        if date_str:
-            header += f" ({date_str})"
-        if sha_str:
-            header += f" `{sha_str}`"
-        lines.append(header)
-        if rel.get("title"):
-            lines.append(f"**{rel['title']}**")
-        if rel.get("summary"):
-            lines.append("")
-            lines.append(str(rel["summary"]))
-        if rel.get("deploy_notes"):
-            lines.append("")
-            lines.append(f"> Deploy note: {rel['deploy_notes']}")
-        changes = rel.get("changes") or []
-        if changes:
-            lines.append("")
-            for ch in changes:
-                lines.append(f"- [{ch.get('tag', 'feature')}] {ch.get('text', '')}")
-        lines.append("")
-    return "\n".join(lines)
-
-
 def _today_utc() -> str:
     return datetime.now(timezone.utc).strftime("%Y-%m-%d")
 
@@ -273,21 +238,6 @@ def list_release_notes(
         "tag_counts": tag_counts,
         "can_manage": has_permission(user, "release_notes.manage"),
     }
-
-
-@router.get("/export.md")
-def export_release_notes_markdown(
-    user=Depends(require_menu("release_notes")),
-    conn=Depends(get_db),
-):
-    current_release = get_settings().release_info
-    items = _merge_release_notes(conn, str(current_release.get("version") or ""))
-    md = _render_markdown_export(items)
-    return Response(
-        content=md,
-        media_type="text/markdown; charset=utf-8",
-        headers={"Content-Disposition": 'attachment; filename="myflo-help-changelog.md"'},
-    )
 
 
 @router.post("", status_code=201)

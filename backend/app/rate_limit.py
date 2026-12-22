@@ -76,9 +76,8 @@ class RateLimiter:
             self._hits.clear()
 
 
-# Gene - Dec 15, 2026: Endpoint-specific rate limiters for auth, public AI, and feedback
+# Gene - Dec 22, 2026: Endpoint-specific rate limiters for auth and feedback
 login_limiter = RateLimiter(max_requests=15, window_seconds=300, name="login")
-ai_ask_limiter = RateLimiter(max_requests=15, window_seconds=60, name="ai_ask")
 feedback_limiter = RateLimiter(max_requests=20, window_seconds=300, name="feedback")
 # Gene - Dec, 17, 2026: Rate limit outgoing emails and password reset token checks
 email_send_limiter = RateLimiter(max_requests=30, window_seconds=300, name="email_send")
@@ -89,12 +88,8 @@ forgot_password_limiter = RateLimiter(max_requests=5, window_seconds=300, name="
 
 def reset_all_rate_limiters() -> None:
     """Reset all rate limiter buckets (used in test fixtures)."""
-    # for limiter in (login_limiter, ai_ask_limiter, feedback_limiter):
-    # Gene - Dec, 17, 2026: Also reset email and password reset rate limiters in tests
-    # for limiter in (login_limiter, ai_ask_limiter, feedback_limiter, email_send_limiter, password_reset_limiter):
     for limiter in (
         login_limiter,
-        ai_ask_limiter,
         feedback_limiter,
         email_send_limiter,
         password_reset_limiter,

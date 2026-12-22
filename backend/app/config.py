@@ -20,7 +20,8 @@ def resolve_base_dir() -> Path:
 
 BASE_DIR: Path = resolve_base_dir()
 # Gene - Dec 18, 2026: Integration credentials stored strictly in .env (never in SQLite app_settings)
-ENV_ONLY_SECRET_KEYS: tuple[str, ...] = ("gemini_api_key", "resend_api_key", "smtp_username", "smtp_password")
+# Gene - Dec 22, 2026: Removed gemini_api_key from env-only integration credentials
+ENV_ONLY_SECRET_KEYS: tuple[str, ...] = ("resend_api_key", "smtp_username", "smtp_password")
 
 
 # Gene - Dec, 16, 2026: Load release version and timestamp from version.json at repo root
@@ -61,8 +62,6 @@ class Settings(BaseSettings):
     myflo_default_admin_email: str = ""
     myflo_default_admin_password: str = ""
     myflo_allowed_origins: str = "*"
-    gemini_api_key: str = ""
-    gemini_model: str = "gemini-2.5-flash"
     # Gene - Dec 14, 2026: Vercel staging and banner configuration flags
     # Gene - Dec, 22, 2026: environment and staging banner flags
     myflo_app_env: str = ""

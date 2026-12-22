@@ -167,16 +167,16 @@ def test_audit_trail_captures_auth_crud_and_masks_secrets(isolated_env):
     uid = r_usr.json()["id"]
     assert client.patch(f"/api/v1/users/{uid}", json={"full_name": "Auditee Renamed"}).status_code == 200
 
-    # Gene - Dec 18, 2026: Reject credential writes via /api/v1/settings and ensure secrets are neither stored nor leaked
+    # Gene - Dec 22, 2026: Reject credential writes via /api/v1/settings and ensure secrets are neither stored nor leaked
     smtp_secret = f"SmtpSec_{secrets.token_urlsafe(12)}"
-    gemini_secret = f"GemSec_{secrets.token_urlsafe(12)}"
+    resend_secret = f"re_sec_{secrets.token_urlsafe(12)}"
     r_reject = client.patch(
         "/api/v1/settings",
-        json={"smtp_password": smtp_secret, "gemini_api_key": gemini_secret},
+        json={"smtp_password": smtp_secret, "resend_api_key": resend_secret},
     )
     assert r_reject.status_code == 400
     assert smtp_secret not in r_reject.text
-    assert gemini_secret not in r_reject.text
+    assert resend_secret not in r_reject.text
 
     # Gene - Dec 17, 2026: Verify secrets never appear anywhere in audit_logs or app_settings
     with sqlite3.connect(str(data_dir / "myflo_help.db")) as conn:
@@ -185,11 +185,11 @@ def test_audit_trail_captures_auth_crud_and_masks_secrets(isolated_env):
             for r in conn.execute("SELECT summary, target_label, details_json FROM audit_logs").fetchall()
         )
         secret_rows = conn.execute(
-            "SELECT key FROM app_settings WHERE key IN ('gemini_api_key', 'resend_api_key', 'smtp_username', 'smtp_password')"
+            "SELECT key FROM app_settings WHERE key IN ('resend_api_key', 'smtp_username', 'smtp_password')"
         ).fetchall()
     assert secret_rows == []
     assert smtp_secret not in dump
-    assert gemini_secret not in dump
+    assert resend_secret not in dump
     assert user_pw not in dump
 
     # Gene - Dec 17, 2026: Filters: failed auth entry is present
