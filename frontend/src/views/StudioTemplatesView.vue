@@ -83,11 +83,13 @@
           </RouterLink>
           <span v-else class="text-[11px] text-[#4B6359]">Insert via / or Snippet menu</span>
 
-          <div class="flex items-center gap-2">
+          <div class="flex items-center gap-1.5">
             <!-- Gene - Dec 22, 2026: Open per-record audit history drawer for this template -->
-            <button type="button" @click="historyTemplate = tpl" class="text-[#4B6359] hover:text-[#0A8F5C] font-medium">History</button>
-            <button v-if="canManageTemplates" type="button" @click="openEdit(tpl)" class="text-[#4B6359] hover:text-[#0A8F5C] font-medium">Edit</button>
-            <button v-if="canManageTemplates" type="button" @click="duplicateTemplate(tpl)" class="text-[#4B6359] hover:text-[#0A8F5C] font-medium">Copy</button>
+            <!-- Gene - Dec, 22, 2026: Swap text-only template actions for icon buttons with tooltips -->
+            <!-- <button type="button" @click="historyTemplate = tpl" class="text-[#4B6359] hover:text-[#0A8F5C] font-medium">History</button> -->
+            <!-- <button v-if="canManageTemplates" type="button" @click="openEdit(tpl)" class="text-[#4B6359] hover:text-[#0A8F5C] font-medium">Edit</button> -->
+            <!-- <button v-if="canManageTemplates" type="button" @click="duplicateTemplate(tpl)" class="text-[#4B6359] hover:text-[#0A8F5C] font-medium">Copy</button> -->
+            <!--
             <button
               v-if="!tpl.is_builtin && canDelete"
               type="button"
@@ -96,6 +98,24 @@
             >
               Delete
             </button>
+            -->
+            <ActionIconButton tooltip="View audit history" variant="neutral" @click="historyTemplate = tpl">
+              <History class="h-3.5 w-3.5" :stroke-width="1.85" />
+            </ActionIconButton>
+            <ActionIconButton v-if="canManageTemplates" tooltip="Edit template" variant="primary" @click="openEdit(tpl)">
+              <SquarePen class="h-3.5 w-3.5" :stroke-width="1.85" />
+            </ActionIconButton>
+            <ActionIconButton v-if="canManageTemplates" tooltip="Duplicate template" variant="neutral" @click="duplicateTemplate(tpl)">
+              <Copy class="h-3.5 w-3.5" :stroke-width="1.85" />
+            </ActionIconButton>
+            <ActionIconButton
+              v-if="!tpl.is_builtin && canDelete"
+              tooltip="Delete template"
+              variant="danger"
+              @click="deleteTemplate(tpl)"
+            >
+              <Trash2 class="h-3.5 w-3.5" :stroke-width="1.85" />
+            </ActionIconButton>
           </div>
         </div>
       </div>
@@ -114,7 +134,11 @@
         >
           <div class="flex items-center justify-between border-b border-[#E2EDE7] px-5 py-3.5 dark:border-[#1E332B]">
             <h3 class="text-base font-bold">{{ editing.id ? 'Edit Template' : 'Create Template' }}</h3>
-            <button type="button" @click="editing = null" class="text-[#4B6359]">Close</button>
+            <!-- Gene - Dec, 22, 2026: Use close icon with tooltip on modal header -->
+            <!-- <button type="button" @click="editing = null" class="text-[#4B6359]">Close</button> -->
+            <ActionIconButton variant="ghost" tooltip="Close" @click="editing = null">
+              <X class="h-4 w-4" :stroke-width="2" />
+            </ActionIconButton>
           </div>
 
           <div class="flex-1 overflow-y-auto p-5 space-y-4">
@@ -212,7 +236,10 @@
 <script setup>
 // Gene - Dec, 16, 2026: Template Studio listing, preview, and CRUD management
 import { computed, onMounted, ref } from 'vue'
-import { Plus } from 'lucide-vue-next'
+// import { Plus } from 'lucide-vue-next'
+// Gene - Dec, 22, 2026: Icons and tooltip button for template card and modal actions
+import { Copy, History, Plus, SquarePen, Trash2, X } from 'lucide-vue-next'
+import ActionIconButton from '@/components/shared/ActionIconButton.vue'
 import ArticleRenderer from '@/components/reader/ArticleRenderer.vue'
 // Gene - Dec 22, 2026: Reusable per-record audit history drawer
 import RecordHistoryDrawer from '@/components/shared/RecordHistoryDrawer.vue'

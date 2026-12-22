@@ -222,6 +222,8 @@
 
           <!-- Actions -->
           <div class="flex flex-wrap items-center gap-1.5 shrink-0">
+            <!-- Gene - Dec, 22, 2026: Compact release note actions into icon buttons with tooltips -->
+            <!--
             <button
               type="button"
               @click="copyEntryMarkdown(item)"
@@ -231,7 +233,9 @@
               <Copy class="h-3 w-3" />
               Copy MD
             </button>
+            -->
             <!-- Gene - Dec 22, 2026: Open per-record audit history drawer for editable Studio release notes -->
+            <!--
             <button
               v-if="item.editable && item.id"
               type="button"
@@ -270,6 +274,46 @@
                 <Trash2 class="h-3 w-3" />
                 {{ item.overrides_git ? 'Revert to Git' : 'Delete' }}
               </button>
+            </template>
+            -->
+            <ActionIconButton variant="neutral" tooltip="Copy as Markdown" @click="copyEntryMarkdown(item)">
+              <Copy class="h-3.5 w-3.5" :stroke-width="1.85" />
+            </ActionIconButton>
+            <ActionIconButton
+              v-if="item.editable && item.id"
+              variant="neutral"
+              tooltip="View audit history"
+              @click="historyNote = item"
+            >
+              <History class="h-3.5 w-3.5" :stroke-width="1.85" />
+            </ActionIconButton>
+            <template v-if="canManage">
+              <ActionIconButton
+                v-if="item.editable"
+                :variant="item.is_pinned ? 'warning' : 'neutral'"
+                :active="item.is_pinned"
+                :tooltip="item.is_pinned ? 'Unpin note' : 'Pin note to top'"
+                @click="togglePin(item)"
+              >
+                <PinOff v-if="item.is_pinned" class="h-3.5 w-3.5" :stroke-width="1.85" />
+                <Pin v-else class="h-3.5 w-3.5" :stroke-width="1.85" />
+              </ActionIconButton>
+              <ActionIconButton
+                variant="primary"
+                :tooltip="item.editable ? 'Edit release note' : 'Customize release note'"
+                @click="item.editable ? openEditModal(item) : openCustomizeModal(item)"
+              >
+                <SquarePen class="h-3.5 w-3.5" :stroke-width="1.85" />
+              </ActionIconButton>
+              <ActionIconButton
+                v-if="item.editable"
+                :variant="item.overrides_git ? 'warning' : 'danger'"
+                :tooltip="item.overrides_git ? 'Revert to Git version' : 'Delete release note'"
+                @click="deleteNote(item)"
+              >
+                <RotateCcw v-if="item.overrides_git" class="h-3.5 w-3.5" :stroke-width="1.85" />
+                <Trash2 v-else class="h-3.5 w-3.5" :stroke-width="1.85" />
+              </ActionIconButton>
             </template>
           </div>
         </div>
@@ -320,9 +364,15 @@
               Saved notes are visible only to developers and admins.
             </p>
           </div>
+          <!-- Gene - Dec, 22, 2026: Use shared close icon button with tooltip -->
+          <!--
           <button type="button" :disabled="saving" @click="modalOpen = false" class="rounded-lg p-1 text-[#4B6359] hover:bg-[#ECF7F1] dark:text-[#98B3A7]">
             <X class="h-4 w-4" />
           </button>
+          -->
+          <ActionIconButton variant="ghost" :disabled="saving" tooltip="Close" @click="modalOpen = false">
+            <X class="h-4 w-4" :stroke-width="2" />
+          </ActionIconButton>
         </div>
 
         <form @submit.prevent="saveNote" class="space-y-3 text-xs">
@@ -388,9 +438,15 @@
                 <option value="infra">Infra</option>
               </select>
               <input v-model="row.text" maxlength="500" placeholder="Describe what changed..." class="flex-1 rounded-lg border border-[#DCEAE2] bg-[#F6FAF8] px-2.5 py-1.5 text-xs dark:border-[#1E332B] dark:bg-[#0B1411]" />
+              <!-- Gene - Dec, 22, 2026: Use shared danger icon button with tooltip -->
+              <!--
               <button type="button" @click="removeChangeRow(idx)" class="rounded-lg p-1.5 text-[#5D7A6E] hover:bg-rose-50 hover:text-rose-700 dark:text-[#98B3A7]" aria-label="Remove change item">
                 <X class="h-3.5 w-3.5" />
               </button>
+              -->
+              <ActionIconButton variant="danger" tooltip="Remove change item" @click="removeChangeRow(idx)">
+                <X class="h-3.5 w-3.5" :stroke-width="2" />
+              </ActionIconButton>
             </div>
           </div>
 
@@ -426,6 +482,7 @@
 <script setup>
 // Gene - Dec 22, 2026: State and API wiring for developer and admin Release Notes & Changelog
 import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
+// Gene - Dec, 22, 2026: Add PinOff, RotateCcw, SquarePen, and tooltip button
 import {
   AlertTriangle,
   Copy,
@@ -433,13 +490,17 @@ import {
   History,
   Pencil,
   Pin,
+  PinOff,
   Plus,
   RefreshCw,
+  RotateCcw,
   Search,
+  SquarePen,
   Trash2,
   X
 } from 'lucide-vue-next'
 import { apiRequest } from '@/services/api'
+import ActionIconButton from '@/components/shared/ActionIconButton.vue'
 // Gene - Dec 22, 2026: Reusable per-record audit history drawer
 import RecordHistoryDrawer from '@/components/shared/RecordHistoryDrawer.vue'
 import { useRuntimeStore } from '@/stores/runtime'

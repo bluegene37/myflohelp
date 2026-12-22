@@ -8,10 +8,21 @@
       </div>
       <!-- Gene - Dec, 16, 2026: Add template picker launch alongside blank article creation -->
       <div v-if="canCreateEdit" class="flex flex-wrap gap-2">
+        <!-- Gene - Dec, 22, 2026: Add icons to header actions -->
+        <!--
         <button type="button" @click="showTemplatePicker = true" class="myflo-btn-secondary">
           New from Template
         </button>
         <RouterLink to="/studio/editor" class="myflo-btn-primary">+ New Article</RouterLink>
+        -->
+        <button type="button" @click="showTemplatePicker = true" class="myflo-btn-secondary">
+          <LayoutTemplate class="h-3.5 w-3.5 text-[#0A8F5C]" />
+          New from Template
+        </button>
+        <RouterLink to="/studio/editor" class="myflo-btn-primary">
+          <Plus class="h-4 w-4" />
+          New Article
+        </RouterLink>
       </div>
     </div>
 
@@ -60,6 +71,8 @@
     >
       <span class="font-bold text-[#077349] dark:text-[#52B667]">{{ selectedIds.length }} selected</span>
       <div class="flex flex-wrap items-center gap-2">
+        <!-- Gene - Dec, 22, 2026: Add icons to bulk action buttons -->
+        <!--
         <button v-if="canPublish" type="button" @click="runBulk('publish')" class="myflo-btn-primary !py-1 !text-xs">Publish</button>
         <button v-if="canCreateEdit" type="button" @click="runBulk('draft')" class="myflo-btn-secondary !py-1 !text-xs">Move to Draft</button>
         <button v-if="canPublish" type="button" @click="runBulk('archive')" class="myflo-btn-secondary !py-1 !text-xs">Archive</button>
@@ -69,6 +82,28 @@
           @click="runBulk('delete')"
           class="rounded-lg bg-red-600 px-3 py-1 text-xs font-semibold text-white hover:bg-red-700"
         >
+          Delete
+        </button>
+        -->
+        <button v-if="canPublish" type="button" @click="runBulk('publish')" class="myflo-btn-primary !py-1 !text-xs">
+          <Globe class="h-3.5 w-3.5" />
+          Publish
+        </button>
+        <button v-if="canCreateEdit" type="button" @click="runBulk('draft')" class="myflo-btn-secondary !py-1 !text-xs">
+          <SquarePen class="h-3.5 w-3.5" />
+          Move to Draft
+        </button>
+        <button v-if="canPublish" type="button" @click="runBulk('archive')" class="myflo-btn-secondary !py-1 !text-xs">
+          <Archive class="h-3.5 w-3.5" />
+          Archive
+        </button>
+        <button
+          v-if="canDelete"
+          type="button"
+          @click="runBulk('delete')"
+          class="inline-flex items-center gap-1.5 rounded-lg bg-red-600 px-3 py-1 text-xs font-semibold text-white hover:bg-red-700"
+        >
+          <Trash2 class="h-3.5 w-3.5" />
           Delete
         </button>
       </div>
@@ -121,17 +156,59 @@
               </td>
               <td class="p-3 font-mono">{{ art.view_count }}</td>
               <td class="p-3 text-[#4B6359]">{{ (art.updated_at || '').slice(0, 10) }}</td>
-              <td class="p-3 text-right space-x-2 whitespace-nowrap">
+              <td class="p-3 text-right whitespace-nowrap">
                 <!-- Gene - Dec, 17, 2026: Prevent reverse tabnabbing on external new-tab preview link -->
                 <!-- <RouterLink :to="`/docs/${art.slug}`" target="_blank" class="text-[#4B6359] hover:text-[#0A8F5C]">View</RouterLink> -->
-                <RouterLink :to="`/docs/${art.slug}`" target="_blank" rel="noopener noreferrer" class="text-[#4B6359] hover:text-[#0A8F5C]">View</RouterLink>
+                <!-- Gene - Dec, 22, 2026: Swap text-only row actions for icon buttons with tooltips -->
+                <!-- <RouterLink :to="`/docs/${art.slug}`" target="_blank" rel="noopener noreferrer" class="text-[#4B6359] hover:text-[#0A8F5C]">View</RouterLink> -->
                 <!-- Gene - Dec, 17, 2026: Open document email popup from Studio article list -->
-                <button type="button" @click="emailArticle = art" class="text-[#4B6359] hover:text-[#0A8F5C]">Email</button>
+                <!-- <button type="button" @click="emailArticle = art" class="text-[#4B6359] hover:text-[#0A8F5C]">Email</button> -->
                 <!-- Gene - Dec 22, 2026: Open per-record audit history drawer for this article -->
-                <button type="button" @click="historyArticle = art" class="text-[#4B6359] hover:text-[#0A8F5C]">History</button>
-                <RouterLink v-if="canCreateEdit" :to="`/studio/editor/${art.id}`" class="font-semibold text-[#0A8F5C] hover:underline">Edit</RouterLink>
-                <button v-if="canCreateEdit" type="button" @click="duplicateArticle(art)" class="text-[#4B6359] hover:text-[#0A8F5C]">Copy</button>
-                <button v-if="canDelete" type="button" @click="removeArticle(art)" class="text-red-600 hover:underline">Delete</button>
+                <!-- <button type="button" @click="historyArticle = art" class="text-[#4B6359] hover:text-[#0A8F5C]">History</button> -->
+                <!-- <RouterLink v-if="canCreateEdit" :to="`/studio/editor/${art.id}`" class="font-semibold text-[#0A8F5C] hover:underline">Edit</RouterLink> -->
+                <!-- <button v-if="canCreateEdit" type="button" @click="duplicateArticle(art)" class="text-[#4B6359] hover:text-[#0A8F5C]">Copy</button> -->
+                <!-- <button v-if="canDelete" type="button" @click="removeArticle(art)" class="text-red-600 hover:underline">Delete</button> -->
+                <div class="inline-flex items-center justify-end gap-1.5">
+                  <ActionIconButton
+                    :to="`/docs/${art.slug}`"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    tooltip="View live article"
+                    variant="neutral"
+                  >
+                    <Eye class="h-3.5 w-3.5" :stroke-width="1.85" />
+                  </ActionIconButton>
+                  <ActionIconButton tooltip="Email article link" variant="info" @click="emailArticle = art">
+                    <Mail class="h-3.5 w-3.5" :stroke-width="1.85" />
+                  </ActionIconButton>
+                  <ActionIconButton tooltip="View audit history" variant="neutral" @click="historyArticle = art">
+                    <History class="h-3.5 w-3.5" :stroke-width="1.85" />
+                  </ActionIconButton>
+                  <ActionIconButton
+                    v-if="canCreateEdit"
+                    :to="`/studio/editor/${art.id}`"
+                    tooltip="Edit article"
+                    variant="primary"
+                  >
+                    <SquarePen class="h-3.5 w-3.5" :stroke-width="1.85" />
+                  </ActionIconButton>
+                  <ActionIconButton
+                    v-if="canCreateEdit"
+                    tooltip="Duplicate article"
+                    variant="neutral"
+                    @click="duplicateArticle(art)"
+                  >
+                    <Copy class="h-3.5 w-3.5" :stroke-width="1.85" />
+                  </ActionIconButton>
+                  <ActionIconButton
+                    v-if="canDelete"
+                    tooltip="Delete article"
+                    variant="danger"
+                    @click="removeArticle(art)"
+                  >
+                    <Trash2 class="h-3.5 w-3.5" :stroke-width="1.85" />
+                  </ActionIconButton>
+                </div>
               </td>
             </tr>
           </tbody>
@@ -168,6 +245,20 @@
 // Gene - Dec, 16, 2026: Added search, bulk actions, duplicate, and template picker modal
 import { computed, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
+// Gene - Dec, 22, 2026: Icons and tooltip button for article actions
+import {
+  Archive,
+  Copy,
+  Eye,
+  Globe,
+  History,
+  LayoutTemplate,
+  Mail,
+  Plus,
+  SquarePen,
+  Trash2
+} from 'lucide-vue-next'
+import ActionIconButton from '@/components/shared/ActionIconButton.vue'
 // Gene - Dec, 17, 2026: Import document email modal for sharing links from All Articles
 import EmailDocumentModal from '@/components/shared/EmailDocumentModal.vue'
 // Gene - Dec 22, 2026: Reusable per-record audit history drawer

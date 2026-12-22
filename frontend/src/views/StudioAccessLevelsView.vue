@@ -125,6 +125,8 @@
 
             <div class="flex flex-wrap items-center gap-2">
               <!-- Gene - Dec 22, 2026: Open per-record audit history drawer for selected access level -->
+              <!-- Gene - Dec, 22, 2026: Swap utility buttons for icon buttons with tooltips -->
+              <!--
               <button
                 v-if="selectedSaved"
                 type="button"
@@ -134,7 +136,18 @@
                 <History class="h-3.5 w-3.5" />
                 History
               </button>
+              -->
+              <ActionIconButton
+                v-if="selectedSaved"
+                size="md"
+                variant="neutral"
+                tooltip="View audit history"
+                @click="showHistory = true"
+              >
+                <History class="h-4 w-4" :stroke-width="1.85" />
+              </ActionIconButton>
               <template v-if="!draft.is_super_admin">
+              <!--
               <button type="button" @click="applyPreset('allow_all')" class="myflo-btn-secondary !px-2.5 !py-1.5 !text-xs">
                 Allow Standard
               </button>
@@ -156,6 +169,30 @@
               >
                 Delete
               </button>
+              -->
+              <button type="button" @click="applyPreset('allow_all')" class="myflo-btn-secondary !px-2.5 !py-1.5 !text-xs">
+                <ShieldCheck class="h-3.5 w-3.5 text-[#0A8F5C]" />
+                Allow Standard
+              </button>
+              <ActionIconButton
+                size="md"
+                variant="warning"
+                :disabled="!hasUnsavedChanges"
+                tooltip="Discard unsaved changes"
+                @click="resetDraft"
+              >
+                <RotateCcw class="h-4 w-4" :stroke-width="1.85" />
+              </ActionIconButton>
+              <ActionIconButton
+                v-if="!draft.is_system"
+                size="md"
+                variant="danger"
+                :disabled="draft.user_count > 0"
+                :tooltip="draft.user_count > 0 ? 'Reassign users before deleting' : 'Delete custom access level'"
+                @click="removeLevel"
+              >
+                <Trash2 class="h-4 w-4" :stroke-width="1.85" />
+              </ActionIconButton>
               <button
                 type="button"
                 @click="saveLevel"
@@ -361,7 +398,11 @@
         >
           <div class="flex items-center justify-between">
             <h3 class="text-base font-bold text-[#10221B] dark:text-[#EDF5F0]">New Custom Access Level</h3>
-            <button type="button" @click="showCreate = false" class="text-[#4B6359] hover:text-[#10221B]">Close</button>
+            <!-- Gene - Dec, 22, 2026: Use close icon with tooltip on modal header -->
+            <!-- <button type="button" @click="showCreate = false" class="text-[#4B6359] hover:text-[#10221B]">Close</button> -->
+            <ActionIconButton variant="ghost" tooltip="Close" @click="showCreate = false">
+              <X class="h-4 w-4" :stroke-width="2" />
+            </ActionIconButton>
           </div>
           <div>
             <label class="block font-semibold mb-1">Level Name</label>
@@ -441,14 +482,19 @@ import {
   Lock,
   Mail,
   Plus,
+  // Gene - Dec, 22, 2026: Add icons for reset, delete, and modal close actions
+  RotateCcw,
   Save,
   ScrollText,
   Settings,
   Shield,
   ShieldCheck,
-  UploadCloud
+  Trash2,
+  UploadCloud,
+  X
 } from 'lucide-vue-next'
 import { apiRequest } from '@/services/api'
+import ActionIconButton from '@/components/shared/ActionIconButton.vue'
 // Gene - Dec 22, 2026: Reusable per-record audit history drawer
 import RecordHistoryDrawer from '@/components/shared/RecordHistoryDrawer.vue'
 import { useAuthStore } from '@/stores/auth'

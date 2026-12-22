@@ -254,6 +254,8 @@
                   Scan
                 </button>
                 <!-- Gene - Dec 22, 2026: Open per-record audit history drawer for this saved scan folder -->
+                <!-- Gene - Dec, 22, 2026: Use shared icon buttons with styled tooltips for saved folders -->
+                <!--
                 <button
                   type="button"
                   @click="historyFolder = f"
@@ -280,6 +282,21 @@
                 >
                   <Trash2 class="h-3.5 w-3.5" />
                 </button>
+                -->
+                <ActionIconButton variant="neutral" tooltip="View folder history" @click="historyFolder = f">
+                  <History class="h-3.5 w-3.5" :stroke-width="1.85" />
+                </ActionIconButton>
+                <ActionIconButton
+                  v-if="capabilities.local_scan_enabled"
+                  variant="primary"
+                  tooltip="Edit folder"
+                  @click="openFolderModal(f)"
+                >
+                  <SquarePen class="h-3.5 w-3.5" :stroke-width="1.85" />
+                </ActionIconButton>
+                <ActionIconButton variant="danger" tooltip="Remove folder" @click="deleteSavedFolder(f)">
+                  <Trash2 class="h-3.5 w-3.5" :stroke-width="1.85" />
+                </ActionIconButton>
               </div>
             </div>
           </div>
@@ -3859,11 +3876,14 @@ import {
   Pencil,
   RefreshCw,
   ScanSearch,
+  // Gene - Dec, 22, 2026: SquarePen and tooltip button for saved folder actions
+  SquarePen,
   Table2,
   Trash2,
   Upload,
   X
 } from 'lucide-vue-next'
+import ActionIconButton from '@/components/shared/ActionIconButton.vue'
 const ProgramGraphCanvas = defineAsyncComponent(() => import('@/components/studio/ProgramGraphCanvas.vue'))
 // Gene - Dec, 19, 2026: SQL viewer panel inside Database Map program details
 const ProgramSqlPanel = defineAsyncComponent(() => import('@/components/studio/ProgramSqlPanel.vue'))

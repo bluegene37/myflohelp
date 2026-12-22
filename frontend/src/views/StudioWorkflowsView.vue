@@ -241,6 +241,8 @@
               <Pencil class="h-3 w-3" />
               Edit Flow
             </button>
+            <!-- Gene - Dec, 22, 2026: Swap secondary workflow text actions for icon buttons with tooltips -->
+            <!--
             <button
               v-if="canCreateEdit"
               type="button"
@@ -271,7 +273,9 @@
             >
               Email
             </button>
+            -->
             <!-- Gene - Dec 22, 2026: Open per-record audit history drawer for this workflow -->
+            <!--
             <button
               type="button"
               @click="historyTarget = entry.item"
@@ -295,6 +299,63 @@
             >
               Delete
             </button>
+            -->
+            <ActionIconButton
+              v-if="canCreateEdit"
+              variant="neutral"
+              tooltip="Edit workflow details"
+              @click="openDetailsModal(entry.item)"
+            >
+              <SlidersHorizontal class="h-3.5 w-3.5" :stroke-width="1.85" />
+            </ActionIconButton>
+            <ActionIconButton
+              v-if="canCreateEdit"
+              :to="`/studio/editor/${entry.item.id}`"
+              variant="neutral"
+              tooltip="Open full document editor"
+            >
+              <FileText class="h-3.5 w-3.5" :stroke-width="1.85" />
+            </ActionIconButton>
+            <ActionIconButton
+              :to="`/docs/${entry.item.slug}`"
+              target="_blank"
+              rel="noopener noreferrer"
+              variant="neutral"
+              tooltip="View live workflow"
+            >
+              <Eye class="h-3.5 w-3.5" :stroke-width="1.85" />
+            </ActionIconButton>
+            <ActionIconButton
+              variant="info"
+              tooltip="Email workflow link"
+              @click="emailTarget = entry.item"
+            >
+              <Mail class="h-3.5 w-3.5" :stroke-width="1.85" />
+            </ActionIconButton>
+            <ActionIconButton
+              variant="neutral"
+              tooltip="View audit history"
+              @click="historyTarget = entry.item"
+            >
+              <History class="h-3.5 w-3.5" :stroke-width="1.85" />
+            </ActionIconButton>
+            <ActionIconButton
+              v-if="canCreateEdit"
+              variant="neutral"
+              tooltip="Duplicate workflow"
+              @click="duplicateWorkflow(entry.item)"
+            >
+              <Copy class="h-3.5 w-3.5" :stroke-width="1.85" />
+            </ActionIconButton>
+            <ActionIconButton
+              v-if="canDelete"
+              variant="danger"
+              tooltip="Delete workflow"
+              class="ml-auto"
+              @click="removeWorkflow(entry.item)"
+            >
+              <Trash2 class="h-3.5 w-3.5" :stroke-width="1.85" />
+            </ActionIconButton>
           </div>
         </div>
       </div>
@@ -325,7 +386,11 @@
         >
           <div class="flex items-center justify-between">
             <h3 class="text-base font-bold text-[#10221B] dark:text-[#EDF5F0]">Save Workflow</h3>
-            <button type="button" @click="closeSaveModal" class="rounded p-1 text-[#4B6359] hover:bg-[#F6FAF8]">Close</button>
+            <!-- Gene - Dec, 22, 2026: Use close icon with tooltip on modal header -->
+            <!-- <button type="button" @click="closeSaveModal" class="rounded p-1 text-[#4B6359] hover:bg-[#F6FAF8]">Close</button> -->
+            <ActionIconButton variant="ghost" tooltip="Close" @click="closeSaveModal">
+              <X class="h-4 w-4" :stroke-width="2" />
+            </ActionIconButton>
           </div>
 
           <div>
@@ -400,7 +465,11 @@
         >
           <div class="flex items-center justify-between">
             <h3 class="text-base font-bold text-[#10221B] dark:text-[#EDF5F0]">Edit Workflow Details</h3>
-            <button type="button" @click="closeDetailsModal" class="rounded p-1 text-[#4B6359] hover:bg-[#F6FAF8]">Close</button>
+            <!-- Gene - Dec, 22, 2026: Use close icon with tooltip on modal header -->
+            <!-- <button type="button" @click="closeDetailsModal" class="rounded p-1 text-[#4B6359] hover:bg-[#F6FAF8]">Close</button> -->
+            <ActionIconButton variant="ghost" tooltip="Close" @click="closeDetailsModal">
+              <X class="h-4 w-4" :stroke-width="2" />
+            </ActionIconButton>
           </div>
 
           <div>
@@ -480,8 +549,25 @@
 </template>
 
 <script setup>
-import { BarChart3, GitBranch, LayoutTemplate, Pencil, Workflow } from 'lucide-vue-next'
+// import { BarChart3, GitBranch, LayoutTemplate, Pencil, Workflow } from 'lucide-vue-next'
+// Gene - Dec, 22, 2026: Icons and tooltip button for workflow card and modal actions
+import {
+  BarChart3,
+  Copy,
+  Eye,
+  FileText,
+  GitBranch,
+  History,
+  LayoutTemplate,
+  Mail,
+  Pencil,
+  SlidersHorizontal,
+  Trash2,
+  Workflow,
+  X
+} from 'lucide-vue-next'
 import { computed, onMounted, reactive, ref } from 'vue'
+import ActionIconButton from '@/components/shared/ActionIconButton.vue'
 import EmailDocumentModal from '@/components/shared/EmailDocumentModal.vue'
 // Gene - Dec 22, 2026: Reusable per-record audit history drawer
 import RecordHistoryDrawer from '@/components/shared/RecordHistoryDrawer.vue'

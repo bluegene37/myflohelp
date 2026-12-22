@@ -645,6 +645,8 @@
                     </option>
                   </select>
                   <!-- Gene - Dec 22, 2026: Open per-record audit history drawer for this staff account -->
+                  <!-- Gene - Dec, 22, 2026: Swap staff row text actions for icon buttons with tooltips -->
+                  <!--
                   <button
                     v-if="canViewUsers || canManageUsers"
                     type="button"
@@ -663,7 +665,9 @@
                   >
                     Reset PW
                   </button>
+                  -->
                   <!-- Gene - Dec, 17, 2026: Send one-time password change and sign-in screen link by email -->
+                  <!--
                   <button
                     v-if="canManageUsers"
                     type="button"
@@ -684,7 +688,9 @@
                   >
                     {{ u.is_active ? 'Disable' : 'Enable' }}
                   </button>
+                  -->
                   <!-- Only Super Admin can delete users -->
+                  <!--
                   <button
                     v-if="auth.isSuperAdmin"
                     type="button"
@@ -694,6 +700,52 @@
                   >
                     Delete
                   </button>
+                  -->
+                  <ActionIconButton
+                    v-if="canViewUsers || canManageUsers"
+                    variant="neutral"
+                    tooltip="View account history"
+                    @click="openHistory('user', u.id, u.full_name || u.email, u.email)"
+                  >
+                    <History class="h-3.5 w-3.5" :stroke-width="1.85" />
+                  </ActionIconButton>
+                  <ActionIconButton
+                    v-if="canManageUsers"
+                    variant="neutral"
+                    :disabled="u.is_super_admin && !auth.isSuperAdmin"
+                    :tooltip="(u.is_super_admin && !auth.isSuperAdmin) ? 'Only Super Admin can reset this password' : 'Reset password'"
+                    @click="startResetPassword(u)"
+                  >
+                    <KeyRound class="h-3.5 w-3.5" :stroke-width="1.85" />
+                  </ActionIconButton>
+                  <ActionIconButton
+                    v-if="canManageUsers"
+                    variant="info"
+                    :disabled="!u.is_active || (u.is_super_admin && !auth.isSuperAdmin)"
+                    :tooltip="!u.is_active ? 'Enable account to send login link' : ((u.is_super_admin && !auth.isSuperAdmin) ? 'Only Super Admin can email this user' : 'Send password setup & login link')"
+                    @click="openUserEmailModal(u)"
+                  >
+                    <Mail class="h-3.5 w-3.5" :stroke-width="1.85" />
+                  </ActionIconButton>
+                  <ActionIconButton
+                    v-if="canManageUsers"
+                    :variant="u.is_active ? 'warning' : 'primary'"
+                    :disabled="u.id === auth.user?.id || (u.is_super_admin && !auth.isSuperAdmin)"
+                    :tooltip="u.id === auth.user?.id ? 'Cannot disable your own account' : (u.is_active ? 'Disable account' : 'Enable account')"
+                    @click="toggleUserActive(u)"
+                  >
+                    <UserRoundX v-if="u.is_active" class="h-3.5 w-3.5" :stroke-width="1.85" />
+                    <UserRoundCheck v-else class="h-3.5 w-3.5" :stroke-width="1.85" />
+                  </ActionIconButton>
+                  <ActionIconButton
+                    v-if="auth.isSuperAdmin"
+                    variant="danger"
+                    :disabled="u.id === auth.user?.id"
+                    :tooltip="u.id === auth.user?.id ? 'Cannot delete your own account' : 'Delete user'"
+                    @click="removeUser(u)"
+                  >
+                    <Trash2 class="h-3.5 w-3.5" :stroke-width="1.85" />
+                  </ActionIconButton>
                 </div>
               </div>
               <form
@@ -881,6 +933,8 @@
                 </template>
               </td>
               <td class="py-2.5 px-3 text-right whitespace-nowrap">
+                <!-- Gene - Dec, 22, 2026: Use reset icon with tooltip for env overrides -->
+                <!--
                 <button
                   v-if="item.editable && item.source === 'db'"
                   type="button"
@@ -890,6 +944,16 @@
                 >
                   Reset
                 </button>
+                -->
+                <ActionIconButton
+                  v-if="item.editable && item.source === 'db'"
+                  :disabled="savingEnvConfig"
+                  variant="warning"
+                  tooltip="Reset to .env default"
+                  @click="resetEnvConfigKey(item.env_key)"
+                >
+                  <RotateCcw class="h-3.5 w-3.5" :stroke-width="1.85" />
+                </ActionIconButton>
                 <span v-else-if="!item.editable" class="text-[10px] text-[#789689]">
                   Read-only (.env)
                 </span>
@@ -1093,8 +1157,23 @@
 // Gene - Dec, 17, 2026: Add Mail/X icons and unmount cleanup for SMTP settings and user email links
 // import { Mail, X } from 'lucide-vue-next'
 // Gene - Dec, 17, 2026: Add Copy, Check, Link2 icons for manual one-time reset link generation
-import { Check, Copy, History, Link2, Mail, X } from 'lucide-vue-next'
+// import { Check, Copy, History, Link2, Mail, X } from 'lucide-vue-next'
+// Gene - Dec, 22, 2026: Add icons and tooltip button for staff and env actions
+import {
+  Check,
+  Copy,
+  History,
+  KeyRound,
+  Link2,
+  Mail,
+  RotateCcw,
+  Trash2,
+  UserRoundCheck,
+  UserRoundX,
+  X
+} from 'lucide-vue-next'
 import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
+import ActionIconButton from '@/components/shared/ActionIconButton.vue'
 // Gene - Dec 22, 2026: Reusable per-record audit history drawer
 import RecordHistoryDrawer from '@/components/shared/RecordHistoryDrawer.vue'
 import { apiRequest } from '@/services/api'

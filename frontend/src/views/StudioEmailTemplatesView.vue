@@ -96,6 +96,8 @@
             </div>
             <div class="flex flex-wrap items-center gap-2">
               <!-- Gene - Dec 22, 2026: Open per-record audit history drawer for selected email template -->
+              <!-- Gene - Dec, 22, 2026: Swap header utility buttons for icon buttons with tooltips -->
+              <!--
               <button
                 v-if="!creatingNew && selectedTemplate"
                 type="button"
@@ -124,6 +126,36 @@
               >
                 Delete
               </button>
+              -->
+              <ActionIconButton
+                v-if="!creatingNew && selectedTemplate"
+                size="md"
+                variant="neutral"
+                tooltip="View audit history"
+                @click="showHistory = true"
+              >
+                <History class="h-4 w-4" :stroke-width="1.85" />
+              </ActionIconButton>
+              <ActionIconButton
+                v-if="!creatingNew && selectedTemplate?.is_builtin"
+                size="md"
+                variant="warning"
+                :disabled="saving"
+                tooltip="Reset to built-in default"
+                @click="resetToDefault"
+              >
+                <RotateCcw class="h-4 w-4" :stroke-width="1.85" />
+              </ActionIconButton>
+              <ActionIconButton
+                v-if="!creatingNew && selectedTemplate && !selectedTemplate.is_builtin"
+                size="md"
+                variant="danger"
+                :disabled="saving"
+                tooltip="Delete email template"
+                @click="deleteCurrentTemplate"
+              >
+                <Trash2 class="h-4 w-4" :stroke-width="1.85" />
+              </ActionIconButton>
               <button type="submit" :disabled="saving" class="myflo-btn-primary !text-xs">
                 <Save class="h-3.5 w-3.5" />
                 {{ saving ? 'Saving...' : creatingNew ? 'Create Template' : 'Save Changes' }}
@@ -401,8 +433,11 @@
 
 <script setup>
 // Gene - Dec 17, 2026: Email template manager with variable insertion, sandboxed HTML preview, and test sending
-import { History, Mail, Plus, RotateCcw, Save } from 'lucide-vue-next'
+// import { History, Mail, Plus, RotateCcw, Save } from 'lucide-vue-next'
+// Gene - Dec, 22, 2026: Add Trash2 icon and tooltip button for email template actions
+import { History, Mail, Plus, RotateCcw, Save, Trash2 } from 'lucide-vue-next'
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
+import ActionIconButton from '@/components/shared/ActionIconButton.vue'
 // Gene - Dec 22, 2026: Reusable per-record audit history drawer
 import RecordHistoryDrawer from '@/components/shared/RecordHistoryDrawer.vue'
 import { apiRequest } from '@/services/api'

@@ -22,17 +22,22 @@
           {{ aiLoading ? 'Standardizing...' : 'AI Standardize' }}
         </button>
 
+        <!-- Gene - Dec, 22, 2026: Swap secondary editor toolbar actions for icon buttons with tooltips -->
+        <!--
         <button v-if="isEdit" type="button" @click="showRevisions = true" class="myflo-btn-secondary !text-xs">
           <History class="h-3.5 w-3.5" />
           Revisions
         </button>
+        -->
         <!-- Gene - Dec 22, 2026: Open field-level per-record Audit History drawer -->
+        <!--
         <button v-if="isEdit" type="button" @click="showAuditHistory = true" class="myflo-btn-secondary !text-xs">
           <Clock class="h-3.5 w-3.5" />
           Audit History
         </button>
-
+        -->
         <!-- Gene - Dec, 16, 2026: Load template, save as reusable template, toggle metadata inspector, and fallback print PDF -->
+        <!--
         <button type="button" @click="showTemplatePicker = true" class="myflo-btn-secondary !text-xs">
           <LayoutTemplate class="h-3.5 w-3.5 text-[#0A8F5C]" />
           Templates
@@ -74,7 +79,9 @@
         >
           Word
         </a>
+        -->
         <!-- Gene - Dec, 17, 2026: Share article link via email modal from the editor toolbar -->
+        <!--
         <button
           v-if="isEdit && form.slug"
           type="button"
@@ -89,6 +96,76 @@
           {{ saving ? 'Saving...' : 'Save Changes' }}
         </button>
         <button type="button" :disabled="saving" @click="saveArticle('published')" class="myflo-btn-primary !text-xs">
+          Save &amp; Publish
+        </button>
+        -->
+        <ActionIconButton v-if="isEdit" size="md" variant="neutral" tooltip="Version revisions" @click="showRevisions = true">
+          <History class="h-4 w-4" :stroke-width="1.85" />
+        </ActionIconButton>
+        <ActionIconButton v-if="isEdit" size="md" variant="neutral" tooltip="Audit history" @click="showAuditHistory = true">
+          <Clock class="h-4 w-4" :stroke-width="1.85" />
+        </ActionIconButton>
+        <ActionIconButton size="md" variant="neutral" tooltip="Load from template" @click="showTemplatePicker = true">
+          <LayoutTemplate class="h-4 w-4" :stroke-width="1.85" />
+        </ActionIconButton>
+        <ActionIconButton size="md" variant="primary" tooltip="Save as template" @click="openSaveTemplateModal">
+          <BookmarkPlus class="h-4 w-4" :stroke-width="1.85" />
+        </ActionIconButton>
+        <ActionIconButton
+          size="md"
+          variant="neutral"
+          :active="showInspector"
+          :tooltip="showInspector ? 'Hide metadata panel' : 'Show metadata panel'"
+          @click="showInspector = !showInspector"
+        >
+          <PanelRightClose v-if="showInspector" class="h-4 w-4" :stroke-width="1.85" />
+          <PanelRightOpen v-else class="h-4 w-4" :stroke-width="1.85" />
+        </ActionIconButton>
+        <ActionIconButton
+          v-if="isEdit && runtime.capabilities.pdf_export"
+          size="md"
+          variant="neutral"
+          :href="`/api/v1/articles/${form.slug}/export/pdf`"
+          tooltip="Download branded PDF"
+        >
+          <FileDown class="h-4 w-4" :stroke-width="1.85" />
+        </ActionIconButton>
+        <ActionIconButton
+          v-else-if="isEdit"
+          size="md"
+          variant="neutral"
+          :href="`/api/v1/articles/${form.slug}/export/print?autoprint=1`"
+          target="_blank"
+          rel="noopener noreferrer"
+          tooltip="Print or save as PDF"
+        >
+          <FileDown class="h-4 w-4" :stroke-width="1.85" />
+        </ActionIconButton>
+        <ActionIconButton
+          v-if="isEdit"
+          size="md"
+          variant="neutral"
+          :href="`/api/v1/articles/${form.slug}/export/docx`"
+          tooltip="Download Word document (.docx)"
+        >
+          <FileText class="h-4 w-4" :stroke-width="1.85" />
+        </ActionIconButton>
+        <ActionIconButton
+          v-if="isEdit && form.slug"
+          size="md"
+          variant="info"
+          tooltip="Email guide link"
+          @click="showEmailModal = true"
+        >
+          <Mail class="h-4 w-4" :stroke-width="1.85" />
+        </ActionIconButton>
+
+        <button type="button" :disabled="saving" @click="saveArticle()" class="myflo-btn-secondary !text-xs">
+          <Save class="h-3.5 w-3.5" />
+          {{ saving ? 'Saving...' : 'Save Changes' }}
+        </button>
+        <button type="button" :disabled="saving" @click="saveArticle('published')" class="myflo-btn-primary !text-xs">
+          <Send class="h-3.5 w-3.5" />
           Save &amp; Publish
         </button>
       </div>
@@ -191,7 +268,11 @@
             <div v-for="(sk, idx) in form.screen_keys" :key="idx" class="flex gap-1.5 items-center">
               <input v-model="sk.screen_key" type="text" placeholder="e.g. JOBSCHEDULER" class="flex-1 rounded-lg border border-[#DCEAE2] bg-[#F6FAF8] px-2 py-1.5 font-mono uppercase dark:border-[#1E332B] dark:bg-[#0B1411]" />
               <input v-model="sk.legacy_doc_id" type="text" placeholder="DocID" class="w-20 rounded-lg border border-[#DCEAE2] bg-[#F6FAF8] px-2 py-1.5 font-mono dark:border-[#1E332B] dark:bg-[#0B1411]" />
-              <button type="button" @click="form.screen_keys.splice(idx, 1)" class="text-red-500 px-1">&times;</button>
+              <!-- Gene - Dec, 22, 2026: Replace x character with icon button and tooltip -->
+              <!-- <button type="button" @click="form.screen_keys.splice(idx, 1)" class="text-red-500 px-1">&times;</button> -->
+              <ActionIconButton size="xs" variant="danger" tooltip="Remove screen key" @click="form.screen_keys.splice(idx, 1)">
+                <X class="h-3.5 w-3.5" :stroke-width="2" />
+              </ActionIconButton>
             </div>
           </div>
 
@@ -215,7 +296,11 @@
         <div class="flex max-h-[85vh] w-full max-w-4xl flex-col overflow-hidden rounded-2xl border border-[#DCEAE2] bg-white shadow-2xl dark:border-[#1E332B] dark:bg-[#121F1A]">
           <div class="flex items-center justify-between border-b border-[#E2EDE7] px-5 py-3.5 dark:border-[#1E332B]">
             <h3 class="font-bold text-base">AI Standardized Proposal (Screenshots Preserved)</h3>
-            <button type="button" @click="aiProposal = null" class="text-sm text-[#4B6359]">Close</button>
+            <!-- Gene - Dec, 22, 2026: Use close icon with tooltip on modal header -->
+            <!-- <button type="button" @click="aiProposal = null" class="text-sm text-[#4B6359]">Close</button> -->
+            <ActionIconButton variant="ghost" tooltip="Close" @click="aiProposal = null">
+              <X class="h-4 w-4" :stroke-width="2" />
+            </ActionIconButton>
           </div>
           <div class="flex-1 overflow-y-auto p-5 space-y-3 text-xs">
             <div><strong>Proposed Title:</strong> {{ aiProposal.title }}</div>
@@ -263,7 +348,11 @@
         >
           <div class="flex items-center justify-between">
             <h3 class="text-base font-bold text-[#10221B] dark:text-[#EDF5F0]">Save as Reusable Template</h3>
-            <button type="button" @click="showSaveTemplate = false" class="text-[#4B6359]">Close</button>
+            <!-- Gene - Dec, 22, 2026: Use close icon with tooltip on modal header -->
+            <!-- <button type="button" @click="showSaveTemplate = false" class="text-[#4B6359]">Close</button> -->
+            <ActionIconButton variant="ghost" tooltip="Close" @click="showSaveTemplate = false">
+              <X class="h-4 w-4" :stroke-width="2" />
+            </ActionIconButton>
           </div>
           <div>
             <label class="block font-semibold mb-1">Template Name</label>
@@ -309,8 +398,25 @@ import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 // import { History, LayoutTemplate, PanelRightClose, PanelRightOpen, Sparkles } from 'lucide-vue-next'
 // Gene - Dec, 17, 2026: Import Mail icon and document email modal for editor sharing
-import { Clock, History, LayoutTemplate, Mail, PanelRightClose, PanelRightOpen, Sparkles } from 'lucide-vue-next'
+// import { Clock, History, LayoutTemplate, Mail, PanelRightClose, PanelRightOpen, Sparkles } from 'lucide-vue-next'
+// Gene - Dec, 22, 2026: Add icons and tooltip button for editor toolbar and modals
+import {
+  BookmarkPlus,
+  Clock,
+  FileDown,
+  FileText,
+  History,
+  LayoutTemplate,
+  Mail,
+  PanelRightClose,
+  PanelRightOpen,
+  Save,
+  Send,
+  Sparkles,
+  X
+} from 'lucide-vue-next'
 import { apiRequest } from '@/services/api'
+import ActionIconButton from '@/components/shared/ActionIconButton.vue'
 import { useRuntimeStore } from '@/stores/runtime'
 import { useSearchStore } from '@/stores/search'
 import { useUiStore } from '@/stores/ui'

@@ -10,9 +10,15 @@
       <form v-if="canManageCategories" @submit.prevent="saveCat" class="rounded-2xl border border-[#E2EDE7] bg-white p-5 space-y-3 text-xs dark:border-[#1E332B] dark:bg-[#121F1A]">
         <div class="flex items-center justify-between">
           <h2 class="text-sm font-bold">{{ editingId ? 'Edit Category' : 'Add Category' }}</h2>
+          <!-- Gene - Dec, 22, 2026: Use close icon with tooltip for cancel editing -->
+          <!--
           <button v-if="editingId" type="button" @click="cancelEdit" class="text-[#4B6359] hover:text-[#0A8F5C]">
             Cancel
           </button>
+          -->
+          <ActionIconButton v-if="editingId" size="xs" variant="ghost" tooltip="Cancel editing" @click="cancelEdit">
+            <X class="h-3.5 w-3.5" :stroke-width="2" />
+          </ActionIconButton>
         </div>
         <input v-model="form.name" required type="text" placeholder="Category Name" class="w-full rounded-lg border border-[#DCEAE2] bg-[#F6FAF8] px-3 py-2 dark:border-[#1E332B] dark:bg-[#0B1411]" />
         <input v-if="editingId" v-model="form.slug" type="text" placeholder="URL Slug" class="w-full rounded-lg border border-[#DCEAE2] bg-[#F6FAF8] px-3 py-2 font-mono dark:border-[#1E332B] dark:bg-[#0B1411]" />
@@ -49,6 +55,8 @@
               <td class="p-3 font-mono whitespace-nowrap">
                 <div class="flex items-center gap-1">
                   <span>{{ c.sort_order }}</span>
+                  <!-- Gene - Dec, 22, 2026: Swap text arrows for icon reorder buttons with tooltips -->
+                  <!--
                   <button
                     v-if="canManageCategories"
                     type="button"
@@ -69,6 +77,27 @@
                   >
                     &darr;
                   </button>
+                  -->
+                  <ActionIconButton
+                    v-if="canManageCategories"
+                    size="xs"
+                    variant="ghost"
+                    :disabled="idx === 0"
+                    tooltip="Move earlier"
+                    @click="bumpOrder(c, -10)"
+                  >
+                    <ArrowUp class="h-3.5 w-3.5" :stroke-width="2" />
+                  </ActionIconButton>
+                  <ActionIconButton
+                    v-if="canManageCategories"
+                    size="xs"
+                    variant="ghost"
+                    :disabled="idx === categories.length - 1"
+                    tooltip="Move later"
+                    @click="bumpOrder(c, 10)"
+                  >
+                    <ArrowDown class="h-3.5 w-3.5" :stroke-width="2" />
+                  </ActionIconButton>
                 </div>
               </td>
               <td class="p-3">
@@ -77,12 +106,34 @@
               </td>
               <td class="p-3 uppercase font-semibold">{{ c.default_audience }}</td>
               <td class="p-3 font-mono font-bold text-[#0A8F5C]">{{ c.published_count }}</td>
-              <td class="p-3 text-right space-x-2 whitespace-nowrap">
+              <td class="p-3 text-right whitespace-nowrap">
                 <!-- Gene - Dec 22, 2026: Open per-record audit history drawer for this category -->
-                <button type="button" @click="historyCategory = c" class="text-[#4B6359] hover:text-[#0A8F5C]">History</button>
-                <button v-if="canManageCategories" type="button" @click="startEdit(c)" class="font-semibold text-[#0A8F5C] hover:underline">Edit</button>
-                <button v-if="canDeleteCategories" type="button" @click="removeCat(c)" class="text-red-600 hover:underline">Delete</button>
-                <span v-if="!canManageCategories && !canDeleteCategories" class="text-[11px] text-[#4B6359]">Read only</span>
+                <!-- Gene - Dec, 22, 2026: Swap text-only category actions for icon buttons with tooltips -->
+                <!-- <button type="button" @click="historyCategory = c" class="text-[#4B6359] hover:text-[#0A8F5C]">History</button> -->
+                <!-- <button v-if="canManageCategories" type="button" @click="startEdit(c)" class="font-semibold text-[#0A8F5C] hover:underline">Edit</button> -->
+                <!-- <button v-if="canDeleteCategories" type="button" @click="removeCat(c)" class="text-red-600 hover:underline">Delete</button> -->
+                <div class="inline-flex items-center justify-end gap-1.5">
+                  <ActionIconButton tooltip="View audit history" variant="neutral" @click="historyCategory = c">
+                    <History class="h-3.5 w-3.5" :stroke-width="1.85" />
+                  </ActionIconButton>
+                  <ActionIconButton
+                    v-if="canManageCategories"
+                    tooltip="Update category"
+                    variant="primary"
+                    @click="startEdit(c)"
+                  >
+                    <SquarePen class="h-3.5 w-3.5" :stroke-width="1.85" />
+                  </ActionIconButton>
+                  <ActionIconButton
+                    v-if="canDeleteCategories"
+                    tooltip="Delete category"
+                    variant="danger"
+                    @click="removeCat(c)"
+                  >
+                    <Trash2 class="h-3.5 w-3.5" :stroke-width="1.85" />
+                  </ActionIconButton>
+                  <span v-if="!canManageCategories && !canDeleteCategories" class="text-[11px] text-[#4B6359]">Read only</span>
+                </div>
               </td>
             </tr>
           </tbody>
@@ -107,6 +158,9 @@
 // Gene - Dec, 16, 2026: Added edit, icon selection, sort reorder, and admin delete
 // Gene - Dec, 16, 2026: Check granular category manage and delete permissions
 import { computed, onMounted, reactive, ref } from 'vue'
+// Gene - Dec, 22, 2026: Icons and tooltip button for category actions
+import { ArrowDown, ArrowUp, History, SquarePen, Trash2, X } from 'lucide-vue-next'
+import ActionIconButton from '@/components/shared/ActionIconButton.vue'
 // Gene - Dec 22, 2026: Reusable per-record audit history drawer
 import RecordHistoryDrawer from '@/components/shared/RecordHistoryDrawer.vue'
 import { apiRequest } from '@/services/api'

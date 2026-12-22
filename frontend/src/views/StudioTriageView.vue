@@ -8,7 +8,12 @@
           Review converted docs grouped by duplicate cluster &amp; year before approving to Draft or Publishing.
         </p>
       </div>
-      <RouterLink to="/studio/import" class="myflo-btn-secondary !text-xs">+ Import More</RouterLink>
+      <!-- Gene - Dec, 22, 2026: Add upload icon to import button -->
+      <!-- <RouterLink to="/studio/import" class="myflo-btn-secondary !text-xs">+ Import More</RouterLink> -->
+      <RouterLink to="/studio/import" class="myflo-btn-secondary !text-xs">
+        <Upload class="h-3.5 w-3.5" />
+        Import More
+      </RouterLink>
     </div>
 
     <!-- Filters -->
@@ -50,6 +55,8 @@
     >
       <span class="font-bold text-[#077349] dark:text-[#52B667]">{{ selectedIds.length }} selected</span>
       <div class="flex flex-wrap items-center gap-2">
+        <!-- Gene - Dec, 22, 2026: Add icons to triage bulk actions -->
+        <!--
         <button v-if="canCreateEdit" type="button" @click="bulkAction('approve_draft')" class="myflo-btn-secondary !py-1 !text-xs">Move to Draft</button>
         <button v-if="canPublish" type="button" @click="bulkAction('publish')" class="myflo-btn-primary !py-1 !text-xs">Publish Selected</button>
         <button v-if="aiConfigured && canAiStandardize" type="button" @click="batchAiStandardize" :disabled="aiRunning" class="myflo-btn-secondary !py-1 !text-xs">
@@ -57,6 +64,27 @@
         </button>
         <button v-if="canPublish" type="button" @click="bulkAction('archive')" class="myflo-btn-secondary !py-1 !text-xs">Archive</button>
         <button v-if="canDelete" type="button" @click="bulkAction('delete')" class="rounded-lg bg-red-600 px-3 py-1 text-xs font-semibold text-white hover:bg-red-700">Delete</button>
+        -->
+        <button v-if="canCreateEdit" type="button" @click="bulkAction('approve_draft')" class="myflo-btn-secondary !py-1 !text-xs">
+          <SquarePen class="h-3.5 w-3.5" />
+          Move to Draft
+        </button>
+        <button v-if="canPublish" type="button" @click="bulkAction('publish')" class="myflo-btn-primary !py-1 !text-xs">
+          <Globe class="h-3.5 w-3.5" />
+          Publish Selected
+        </button>
+        <button v-if="aiConfigured && canAiStandardize" type="button" @click="batchAiStandardize" :disabled="aiRunning" class="myflo-btn-secondary !py-1 !text-xs">
+          <Sparkles class="h-3.5 w-3.5 text-[#0A8F5C]" />
+          {{ aiRunning ? 'AI Polishing...' : 'AI Standardize' }}
+        </button>
+        <button v-if="canPublish" type="button" @click="bulkAction('archive')" class="myflo-btn-secondary !py-1 !text-xs">
+          <Archive class="h-3.5 w-3.5" />
+          Archive
+        </button>
+        <button v-if="canDelete" type="button" @click="bulkAction('delete')" class="inline-flex items-center gap-1.5 rounded-lg bg-red-600 px-3 py-1 text-xs font-semibold text-white hover:bg-red-700">
+          <Trash2 class="h-3.5 w-3.5" />
+          Delete
+        </button>
       </div>
     </div>
 
@@ -109,11 +137,31 @@
                 <span v-if="item.cluster_count <= 1 && !item.similar_article_id" class="text-[#4B6359]">Unique</span>
               </td>
               <td class="p-3 font-mono">{{ item.image_count || 0 }}</td>
-              <td class="p-3 text-right whitespace-nowrap space-x-2">
+              <td class="p-3 text-right whitespace-nowrap">
                 <!-- Gene - Dec, 17, 2026: Prevent reverse tabnabbing on external new-tab preview link -->
                 <!-- <RouterLink :to="`/docs/${item.slug}`" target="_blank" class="text-[#4B6359] hover:text-[#0A8F5C] font-semibold">Preview</RouterLink> -->
-                <RouterLink :to="`/docs/${item.slug}`" target="_blank" rel="noopener noreferrer" class="text-[#4B6359] hover:text-[#0A8F5C] font-semibold">Preview</RouterLink>
-                <RouterLink v-if="canCreateEdit" :to="`/studio/editor/${item.article_id}`" class="text-[#0A8F5C] font-semibold hover:underline">Edit</RouterLink>
+                <!-- Gene - Dec, 22, 2026: Swap text-only triage actions for icon buttons with tooltips -->
+                <!-- <RouterLink :to="`/docs/${item.slug}`" target="_blank" rel="noopener noreferrer" class="text-[#4B6359] hover:text-[#0A8F5C] font-semibold">Preview</RouterLink> -->
+                <!-- <RouterLink v-if="canCreateEdit" :to="`/studio/editor/${item.article_id}`" class="text-[#0A8F5C] font-semibold hover:underline">Edit</RouterLink> -->
+                <div class="inline-flex items-center justify-end gap-1.5">
+                  <ActionIconButton
+                    :to="`/docs/${item.slug}`"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    tooltip="Preview article"
+                    variant="neutral"
+                  >
+                    <Eye class="h-3.5 w-3.5" :stroke-width="1.85" />
+                  </ActionIconButton>
+                  <ActionIconButton
+                    v-if="canCreateEdit"
+                    :to="`/studio/editor/${item.article_id}`"
+                    tooltip="Edit article"
+                    variant="primary"
+                  >
+                    <SquarePen class="h-3.5 w-3.5" :stroke-width="1.85" />
+                  </ActionIconButton>
+                </div>
               </td>
             </tr>
           </tbody>
@@ -127,6 +175,9 @@
 // Gene - Dec 12, 2026: Triage queue filtering and bulk action controller
 // Gene - Dec, 16, 2026: Gate triage bulk actions and Edit links on access level permissions
 import { computed, onMounted, reactive, ref } from 'vue'
+// Gene - Dec, 22, 2026: Icons and tooltip button for triage actions
+import { Archive, Eye, Globe, Sparkles, SquarePen, Trash2, Upload } from 'lucide-vue-next'
+import ActionIconButton from '@/components/shared/ActionIconButton.vue'
 import { apiRequest } from '@/services/api'
 import { useAuthStore } from '@/stores/auth'
 import { useSearchStore } from '@/stores/search'
