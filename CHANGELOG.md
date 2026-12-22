@@ -2,6 +2,11 @@
 
 Internal developer and admin release history for myFLO Help Center.
 
+## v1.2.25 (2026-12-22) `d41b209`
+**Remove AI features and Markdown copy/export actions**
+
+- [feature] Remove AI features and Markdown copy/export actions
+
 ## v1.2.24 (2026-12-22) `3824e95`
 **Split Studio dashboard toggles into 9 colored charts**
 

@@ -2,6 +2,22 @@
   "schema_version": 1,
   "releases": [
     {
+      "version": "1.2.25",
+      "title": "Remove AI features and Markdown copy/export actions",
+      "release_date": "2026-12-22",
+      "commit_sha": "d41b209",
+      "entry_type": "release",
+      "summary": "",
+      "deploy_notes": "",
+      "changes": [
+        {
+          "tag": "feature",
+          "text": "Remove AI features and Markdown copy/export actions"
+        }
+      ],
+      "build_number": 38
+    },
+    {
       "version": "1.2.24",
       "title": "Split Studio dashboard toggles into 9 colored charts",
       "release_date": "2026-12-22",
