@@ -2,6 +2,22 @@
   "schema_version": 1,
   "releases": [
     {
+      "version": "1.2.23",
+      "title": "Make Studio Settings cards collapsible with env collapsed by default",
+      "release_date": "2026-12-22",
+      "commit_sha": "f90ac39",
+      "entry_type": "release",
+      "summary": "",
+      "deploy_notes": "",
+      "changes": [
+        {
+          "tag": "feature",
+          "text": "Make Studio Settings cards collapsible with env collapsed by default"
+        }
+      ],
+      "build_number": 36
+    },
+    {
       "version": "1.2.22",
       "title": "Replace text-only Studio action buttons with Lucide icons and tooltips",
       "release_date": "2026-12-22",
