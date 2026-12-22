@@ -8,6 +8,37 @@
 
 <script setup>
 import { onBeforeUnmount, onMounted, ref, toRaw, watch } from 'vue'
+// Gene - Dec, 22, 2026: register pie, polar area, and radar chart types
+// import {
+//   ArcElement,
+//   BarController,
+//   BarElement,
+//   CategoryScale,
+//   Chart,
+//   DoughnutController,
+//   Filler,
+//   Legend,
+//   LinearScale,
+//   LineController,
+//   LineElement,
+//   PointElement,
+//   Tooltip
+// } from 'chart.js'
+//
+// Chart.register(
+//   LineController,
+//   BarController,
+//   DoughnutController,
+//   LineElement,
+//   BarElement,
+//   ArcElement,
+//   PointElement,
+//   CategoryScale,
+//   LinearScale,
+//   Filler,
+//   Tooltip,
+//   Legend
+// )
 import {
   ArcElement,
   BarController,
@@ -20,7 +51,11 @@ import {
   LinearScale,
   LineController,
   LineElement,
+  PieController,
   PointElement,
+  PolarAreaController,
+  RadarController,
+  RadialLinearScale,
   Tooltip
 } from 'chart.js'
 
@@ -28,12 +63,16 @@ Chart.register(
   LineController,
   BarController,
   DoughnutController,
+  PieController,
+  PolarAreaController,
+  RadarController,
   LineElement,
   BarElement,
   ArcElement,
   PointElement,
   CategoryScale,
   LinearScale,
+  RadialLinearScale,
   Filler,
   Tooltip,
   Legend
