@@ -97,6 +97,108 @@ jobs:
               pkg["version"] = new_version
               pkg_path.write_text(json.dumps(pkg, indent=2) + "\n", encoding="utf-8")
 
+          # Gene - Dec 22, 2026: Promote Unreleased entry or infer changelog entry safely and refresh CHANGELOG.md
+          try:
+              import subprocess
+
+              changelog_json_path = Path("backend/assets/changelog.json")
+              changelog_md_path = Path("CHANGELOG.md")
+              if changelog_json_path.exists():
+                  cl_data = json.loads(changelog_json_path.read_text(encoding="utf-8"))
+                  releases = cl_data.get("releases") if isinstance(cl_data.get("releases"), list) else []
+                  rel_date = released_at[:10]
+                  if releases and str(releases[0].get("version", "")).strip().lower() == "unreleased":
+                      releases[0]["version"] = new_version
+                      releases[0]["release_date"] = rel_date
+                      if short_sha:
+                          releases[0]["commit_sha"] = short_sha
+                      releases[0]["build_number"] = build_number
+                  else:
+                      last_tag = subprocess.run(
+                          ["git", "describe", "--tags", "--abbrev=0"],
+                          capture_output=True,
+                          text=True,
+                      )
+                      log_range = f"{last_tag.stdout.strip()}..HEAD" if last_tag.returncode == 0 and last_tag.stdout.strip() else "-n 10"
+                      log_cmd = ["git", "log", "--no-merges", "--pretty=format:%s"]
+                      if log_range == "-n 10":
+                          log_cmd.extend(["-n", "10"])
+                      else:
+                          log_cmd.append(log_range)
+                      log_res = subprocess.run(log_cmd, capture_output=True, text=True)
+                      lines = [
+                          ln.strip()
+                          for ln in (log_res.stdout or "").splitlines()
+                          if ln.strip() and "[release-bump]" not in ln.lower()
+                      ]
+                      inferred_changes = []
+                      for ln in lines[:12]:
+                          low = ln.lower()
+                          if any(k in low for k in ("fix", "bug", "error", "stale", "leak")):
+                              tag = "fix"
+                          elif any(k in low for k in ("perf", "speed", "fast", "optim", "cache", "gzip", "lazy")):
+                              tag = "performance"
+                          elif any(k in low for k in ("sec", "rbac", "auth", "secret", "password", "xss")):
+                              tag = "security"
+                          elif any(k in low for k in ("deploy", "ci", "cd", "workflow", "docker", "web20", "vercel")):
+                              tag = "infra"
+                          else:
+                              tag = "feature"
+                          inferred_changes.append({"tag": tag, "text": ln})
+                      if not inferred_changes:
+                          inferred_changes.append({"tag": "feature", "text": f"Release v{new_version}."})
+                      title = lines[0][:120] if lines else f"Release v{new_version}"
+                      releases.insert(
+                          0,
+                          {
+                              "version": new_version,
+                              "title": title,
+                              "release_date": rel_date,
+                              "commit_sha": short_sha,
+                              "entry_type": "release",
+                              "summary": "",
+                              "deploy_notes": "",
+                              "changes": inferred_changes,
+                              "build_number": build_number,
+                          },
+                      )
+                  cl_data["releases"] = releases
+                  changelog_json_path.write_text(json.dumps(cl_data, indent=2) + "\n", encoding="utf-8")
+
+                  md_lines = [
+                      "# Changelog",
+                      "",
+                      "Internal developer and admin release history for myFLO Help Center.",
+                      "",
+                  ]
+                  for rel in releases:
+                      ver = str(rel.get("version") or "").strip()
+                      ver_label = ver if ver.lower() == "unreleased" else f"v{ver.lstrip('vV')}"
+                      date_str = str(rel.get("release_date") or "").strip()
+                      sha_str = str(rel.get("commit_sha") or "").strip()
+                      header = f"## {ver_label}"
+                      if date_str:
+                          header += f" ({date_str})"
+                      if sha_str:
+                          header += f" `{sha_str}`"
+                      md_lines.append(header)
+                      if rel.get("title"):
+                          md_lines.append(f"**{rel['title']}**")
+                      if rel.get("summary"):
+                          md_lines.append("")
+                          md_lines.append(str(rel["summary"]))
+                      if rel.get("deploy_notes"):
+                          md_lines.append("")
+                          md_lines.append(f"> Deploy note: {rel['deploy_notes']}")
+                      if rel.get("changes"):
+                          md_lines.append("")
+                          for ch in rel["changes"]:
+                              md_lines.append(f"- [{ch.get('tag', 'feature')}] {ch.get('text', '')}")
+                      md_lines.append("")
+                  changelog_md_path.write_text("\n".join(md_lines), encoding="utf-8")
+          except Exception as exc:
+              print(f"Changelog sync skipped: {exc}")
+
           gh_out = os.environ.get("GITHUB_OUTPUT")
           if gh_out:
               with open(gh_out, "a", encoding="utf-8") as fh:
@@ -111,6 +213,13 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add version.json frontend/package.json
+          # Gene - Dec 22, 2026: Stage updated changelog files when present
+          if [ -f backend/assets/changelog.json ]; then
+            git add backend/assets/changelog.json
+          fi
+          if [ -f CHANGELOG.md ]; then
+            git add CHANGELOG.md
+          fi
           if git diff --cached --quiet; then
             echo "No version changes to commit."
             exit 0

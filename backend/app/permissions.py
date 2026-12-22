@@ -80,6 +80,13 @@ MENU_CATALOG: list[dict[str, Any]] = [
         "description": "Inspect activity audit trail, outgoing email delivery logs, and CSV exports.",
         "super_admin_only": False,
     },
+    # Gene - Dec 22, 2026: Developer and admin only Release Notes & Changelog menu
+    {
+        "key": "release_notes",
+        "label": "Release Notes",
+        "description": "Internal release notes, deployment reminders, and version changelog for developers and admins.",
+        "super_admin_only": False,
+    },
     {
         "key": "settings",
         "label": "Settings & Backup",
@@ -245,6 +252,14 @@ PERMISSION_CATALOG: list[dict[str, Any]] = [
         "description": "Run the Rust uniPaaS XML scanner, sync SQL Server metadata, and import schema snapshots.",
         "super_admin_only": False,
     },
+    # Gene - Dec 22, 2026: Permission to create, edit, pin, and delete internal developer/admin release notes
+    {
+        "key": "release_notes.manage",
+        "group": "Developer & Releases",
+        "label": "Manage Release Notes & Changelog",
+        "description": "Create, edit, pin, and delete internal release notes and deployment reminders.",
+        "super_admin_only": False,
+    },
 ]
 
 AUDIENCE_CATALOG: list[dict[str, Any]] = [
@@ -388,9 +403,10 @@ DEFAULT_ACCESS_LEVELS: list[dict[str, Any]] = [
         #     {"dashboard", "import", "triage", "articles", "templates", "media", "categories"},
         # ),
         # Gene - Dec 19, 2026: Include schema_map menu and scan permission by default for developer access level
+        # Gene - Dec 22, 2026: Include release_notes menu and manage permission by default for developer access level
         "menus": _dict_for(
             ALL_MENU_KEYS,
-            {"dashboard", "import", "triage", "articles", "workflows", "schema_map", "templates", "media", "categories"},
+            {"dashboard", "import", "triage", "articles", "workflows", "schema_map", "release_notes", "templates", "media", "categories"},
         ),
         "permissions": _dict_for(
             ALL_PERMISSION_KEYS,
@@ -402,6 +418,7 @@ DEFAULT_ACCESS_LEVELS: list[dict[str, Any]] = [
                 "templates.manage",
                 "media.upload",
                 "schema_map.scan",
+                "release_notes.manage",
             },
         ),
         "audiences": ["public", "internal", "developer"],

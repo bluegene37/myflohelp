@@ -18,9 +18,13 @@ export const useAuthStore = defineStore('auth', () => {
     if (user.value.menus && typeof user.value.menus === 'object') {
       return Boolean(user.value.menus[key])
     }
+    // Gene - Dec 22, 2026: Restrict release_notes fallback to admin and developer roles
+    if (key === 'release_notes') {
+      return user.value.role === 'admin' || user.value.role === 'developer'
+    }
     return user.value.role === 'admin'
       ? key !== 'access_levels'
-      : !['settings', 'access_levels', 'email_templates', 'audit_logs', 'schema_map'].includes(key)
+      : !['settings', 'access_levels', 'email_templates', 'audit_logs', 'schema_map', 'release_notes'].includes(key)
   }
 
   function hasPermission(key) {
@@ -56,6 +60,8 @@ export const useAuthStore = defineStore('auth', () => {
       ['categories', '/studio/categories'],
       ['email_templates', '/studio/email-templates'],
       ['audit_logs', '/studio/audit-logs'],
+      // Gene - Dec 22, 2026: Allow Release Notes as fallback landing route
+      ['release_notes', '/studio/release-notes'],
       ['settings', '/studio/settings'],
       ['access_levels', '/studio/access']
     ]

@@ -223,8 +223,18 @@
             <LogOut class="h-3.5 w-3.5 shrink-0" />
           </button>
         </div>
+        <!-- Gene - Dec 22, 2026: Link footer version badge to Release Notes for developers and admins -->
+        <RouterLink
+          v-if="runtime.releaseBadgeText && auth.hasMenu('release_notes')"
+          to="/studio/release-notes"
+          :class="sidebarCollapsed ? 'md:hidden' : ''"
+          class="block px-2 pt-1 font-mono text-[10px] text-[#4B6359] hover:text-[#0A8F5C] hover:underline dark:text-[#98B3A7] dark:hover:text-[#72CA9B]"
+          title="View developer & admin Release Notes and Changelog"
+        >
+          {{ runtime.releaseBadgeText }}
+        </RouterLink>
         <div
-          v-if="runtime.releaseBadgeText"
+          v-else-if="runtime.releaseBadgeText"
           :class="sidebarCollapsed ? 'md:hidden' : ''"
           class="px-2 pt-1 font-mono text-[10px] text-[#4B6359] dark:text-[#98B3A7]"
         >
@@ -259,6 +269,8 @@ import {
   ExternalLink,
   FileText,
   FolderTree,
+  // Gene - Dec 22, 2026: Icon for Release Notes & Changelog menu item
+  History,
   Images,
   Inbox,
   LayoutTemplate,
@@ -325,6 +337,8 @@ const navItems = computed(() => {
     // Gene - Dec 17, 2026: Add Email Templates and Audit & Email Logs navigation items
     { to: '/studio/email-templates', label: 'Email Templates', icon: Mail, menuKey: 'email_templates' },
     { to: '/studio/audit-logs', label: 'Audit & Email Logs', icon: ScrollText, menuKey: 'audit_logs' },
+    // Gene - Dec 22, 2026: Developer and admin only Release Notes & Changelog menu item
+    { to: '/studio/release-notes', label: 'Release Notes', icon: History, menuKey: 'release_notes' },
     { to: '/studio/settings', label: 'Settings & Backup', icon: Settings, menuKey: 'settings' }
   ]
   return all.filter((item) => auth.hasMenu(item.menuKey))

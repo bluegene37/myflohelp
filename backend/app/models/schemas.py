@@ -316,3 +316,37 @@ class EmailTemplatePreviewRequest(BaseModel):
 
 class AuditPruneRequest(BaseModel):
     older_than_days: int = Field(default=90, ge=7, le=3650)
+
+
+# Gene - Dec 22, 2026: Schemas for developer/admin internal release notes and changelog entries
+ReleaseChangeTagType = Literal["feature", "performance", "ux", "fix", "security", "infra"]
+ReleaseEntryType = Literal["release", "hotfix", "improvement", "security", "infra", "note"]
+
+
+class ReleaseChangeItem(BaseModel):
+    tag: ReleaseChangeTagType = "feature"
+    text: str = Field(min_length=1, max_length=500)
+
+
+class ReleaseNoteCreateRequest(BaseModel):
+    version: str = Field(min_length=1, max_length=40)
+    title: str = Field(min_length=1, max_length=160)
+    release_date: str = Field(default="", max_length=40)
+    commit_sha: str = Field(default="", max_length=40)
+    entry_type: ReleaseEntryType = "release"
+    summary: str = Field(default="", max_length=1000)
+    changes: list[ReleaseChangeItem] = Field(default_factory=list)
+    deploy_notes: str = Field(default="", max_length=1500)
+    is_pinned: bool = False
+
+
+class ReleaseNoteUpdateRequest(BaseModel):
+    version: str | None = Field(default=None, min_length=1, max_length=40)
+    title: str | None = Field(default=None, min_length=1, max_length=160)
+    release_date: str | None = Field(default=None, max_length=40)
+    commit_sha: str | None = Field(default=None, max_length=40)
+    entry_type: ReleaseEntryType | None = None
+    summary: str | None = Field(default=None, max_length=1000)
+    changes: list[ReleaseChangeItem] | None = None
+    deploy_notes: str | None = Field(default=None, max_length=1500)
+    is_pinned: bool | None = None

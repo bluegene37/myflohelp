@@ -545,6 +545,31 @@ def initialize_database(seed_welcome: bool = True) -> None:
                     (json.dumps(lvl_menus), json.dumps(lvl_perms), now, lvl_row["id"]),
                 )
 
+        # Gene - Dec 22, 2026: Non-destructively backfill release_notes menu and manage permission onto existing admin and developer levels
+        for lvl_row in conn.execute(
+            "SELECT id, menus_json, permissions_json FROM access_levels WHERE slug IN ('admin', 'developer')"
+        ).fetchall():
+            try:
+                lvl_menus = json.loads(lvl_row["menus_json"] or "{}")
+            except json.JSONDecodeError:
+                lvl_menus = {}
+            try:
+                lvl_perms = json.loads(lvl_row["permissions_json"] or "{}")
+            except json.JSONDecodeError:
+                lvl_perms = {}
+            changed = False
+            if "release_notes" not in lvl_menus:
+                lvl_menus["release_notes"] = True
+                changed = True
+            if "release_notes.manage" not in lvl_perms:
+                lvl_perms["release_notes.manage"] = True
+                changed = True
+            if changed:
+                conn.execute(
+                    "UPDATE access_levels SET menus_json = ?, permissions_json = ?, updated_at = ? WHERE id = ?",
+                    (json.dumps(lvl_menus), json.dumps(lvl_perms), now, lvl_row["id"]),
+                )
+
         # Gene - Dec 12, 2026: Seed default admin user if no users exist yet
         user_count = conn.execute("SELECT COUNT(*) FROM users").fetchone()[0]
         admin_id = None

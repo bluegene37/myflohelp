@@ -1,0 +1,519 @@
+{
+  "schema_version": 1,
+  "releases": [
+    {
+      "version": "Unreleased",
+      "title": "Column callers, query speedups, bundle split, and internal release notes",
+      "release_date": "2026-12-22",
+      "commit_sha": "0cf6b4b",
+      "entry_type": "release",
+      "summary": "Tracks every program using a column even without table links, cuts slow Database Map queries by 10x to 800x, trims the initial JS bundle from 307 KB to 66 KB, and adds this developer and admin changelog.",
+      "deploy_notes": "Run Scan Now in Database Map after deploying if the server has not yet rescanned with the updated unipaas-scanner.exe.",
+      "changes": [
+        {
+          "tag": "feature",
+          "text": "Added form, call_arg, and sql_where column usage tracking in unipaas-scanner.exe, plus Called By caller chains and a pre-rescan SQL fallback for unlinked columns (0cf6b4b)."
+        },
+        {
+          "tag": "performance",
+          "text": "Optimized schema_map SQLite queries on the 215 MB snapshot: links?program= dropped from ~16.3s to 232ms, tables?q=iodLmInstructions dropped from 3.93s to 9.6ms, default Split List tables dropped from 129ms to 1.6ms, and default Split List programs dropped from 705ms to 0.9ms."
+        },
+        {
+          "tag": "performance",
+          "text": "Added GZipMiddleware (>= 1 KB), SQLite cache_size=-16000 and temp_store=MEMORY, batched article list queries, and include_previews=false for Split List and SQL Converter pickers."
+        },
+        {
+          "tag": "performance",
+          "text": "Lazy-loaded non-home routes, CommandPalette, ProgramSqlPanel, ColumnGraphCanvas, and ProgramGraphCanvas. Initial entry chunk dropped from 307.4 KB to 65.8 KB (20.2 KB gzip), and StudioSchemaMapView dropped from 302.6 KB to 244.1 KB."
+        },
+        {
+          "tag": "ux",
+          "text": "Added 1-click matched column chips on Database Map table search results, shareable URL query deep links, Copy Name and Copy Link buttons, clear buttons on search boxes, / and Esc shortcuts, and Home loading skeletons."
+        },
+        {
+          "tag": "feature",
+          "text": "Added developer and admin only Release Notes and Changelog inside Studio with version overrides, Markdown export, and automatic release-version workflow sync."
+        }
+      ]
+    },
+    {
+      "version": "1.2.19",
+      "title": "Expandable table child columns and column impact mapping",
+      "release_date": "2026-12-22",
+      "commit_sha": "54bcd61",
+      "entry_type": "release",
+      "summary": "Added inline column tree expansion inside Database Map table lists along with a dedicated Column Focus inspector and impact graph.",
+      "deploy_notes": "",
+      "changes": [
+        {
+          "tag": "feature",
+          "text": "Added expandable child column trees per table with cached outgoing link, incoming link, and program usage counts."
+        },
+        {
+          "tag": "feature",
+          "text": "Added ColumnGraphCanvas and Column Focus tabs showing connected columns, indexes, and programs touching a selected column."
+        }
+      ]
+    },
+    {
+      "version": "1.2.18",
+      "title": "Remove Vercel support and add collapsible Studio sidebar",
+      "release_date": "2026-12-22",
+      "commit_sha": "aecaf99",
+      "entry_type": "infra",
+      "summary": "Simplified the repo to target self-hosted web20 exclusively and freed up horizontal space in Studio.",
+      "deploy_notes": "",
+      "changes": [
+        {
+          "tag": "infra",
+          "text": "Removed Vercel serverless config, env detection, and compatibility branches so builds and runtime only target web20."
+        },
+        {
+          "tag": "ux",
+          "text": "Added a collapsible desktop Studio sidebar that auto-collapses on Database Map and expands on other views."
+        }
+      ]
+    },
+    {
+      "version": "1.2.17",
+      "title": "Scroll lazy loading in Database Map lists",
+      "release_date": "2026-12-22",
+      "commit_sha": "f6c01cb",
+      "entry_type": "ux",
+      "summary": "Replaced Prev and Next pagination buttons in Database Map split lists with scroll-triggered batch loading.",
+      "deploy_notes": "",
+      "changes": [
+        {
+          "tag": "ux",
+          "text": "Loaded 60-item batches on scroll across Tables, Programs, and SQL Converter pickers with duplicate guards and stable tie-breaker ordering."
+        }
+      ]
+    },
+    {
+      "version": "1.2.16",
+      "title": "SQL Converter filter and task jump polish",
+      "release_date": "2026-12-21",
+      "commit_sha": "3d8897f",
+      "entry_type": "fix",
+      "summary": "Fixed task selection edge cases when filtering logic-only tasks or jumping straight to SQL.",
+      "deploy_notes": "",
+      "changes": [
+        {
+          "tag": "fix",
+          "text": "Reset hidden logic-only task selection when toggling SQL Only, and expanded child tasks automatically on direct SQL jumps."
+        }
+      ]
+    },
+    {
+      "version": "1.2.15",
+      "title": "Default uniPaaS source path seeding and README docs",
+      "release_date": "2026-12-21",
+      "commit_sha": "48b5b30",
+      "entry_type": "infra",
+      "summary": "Seeded the default uniPaaS source path during web20 deploys and documented Database Map workflows in README.",
+      "deploy_notes": "",
+      "changes": [
+        {
+          "tag": "infra",
+          "text": "Updated deploy-web20.ps1 and init_db.py to seed the default uniPaaS source path idempotently when unset."
+        },
+        {
+          "tag": "ux",
+          "text": "Added Database Map and uniPaaS SQL Converter setup notes to README.md."
+        }
+      ]
+    },
+    {
+      "version": "1.2.14",
+      "title": "SQL Converter compact tree and Program ID sorting",
+      "release_date": "2026-12-21",
+      "commit_sha": "66deac6",
+      "entry_type": "ux",
+      "summary": "Merged child tasks into the first picker column and changed the default sort order to ascending Program ID.",
+      "deploy_notes": "",
+      "changes": [
+        {
+          "tag": "ux",
+          "text": "Displayed subtask trees inline inside the left SQL Converter program list to give the SQL pane more width."
+        },
+        {
+          "tag": "ux",
+          "text": "Defaulted Database Map program sorting to ascending Program ID and supported #ID lookups."
+        }
+      ]
+    },
+    {
+      "version": "1.2.13",
+      "title": "Initial inline SQL Converter child task tree",
+      "release_date": "2026-12-21",
+      "commit_sha": "c99281f",
+      "entry_type": "ux",
+      "summary": "Added ProgramTaskTree so subtask selection lives inside the left picker column.",
+      "deploy_notes": "",
+      "changes": [
+        {
+          "tag": "ux",
+          "text": "Moved SQL Converter subtask browsing into the collapsible left column."
+        }
+      ]
+    },
+    {
+      "version": "1.2.12",
+      "title": "Snapshot upload progress and Super Admin env config",
+      "release_date": "2026-12-21",
+      "commit_sha": "d30e936",
+      "entry_type": "feature",
+      "summary": "Added live upload progress tracking for large JSON snapshots and a Super Admin environment configuration table.",
+      "deploy_notes": "",
+      "changes": [
+        {
+          "tag": "feature",
+          "text": "Added XHR upload progress bar, processing spinner, elapsed timer, and completion counts for schema snapshot imports."
+        },
+        {
+          "tag": "security",
+          "text": "Added a masked Super Admin environment configuration table with read-only secret guards."
+        }
+      ]
+    },
+    {
+      "version": "1.2.11",
+      "title": "SQL Converter workbench redesign and scanner fix",
+      "release_date": "2026-12-21",
+      "commit_sha": "178e3c6",
+      "entry_type": "fix",
+      "summary": "Redesigned the SQL Converter workbench with Parameterized and Executable modes and fixed a Rust parser condition leak.",
+      "deploy_notes": "",
+      "changes": [
+        {
+          "tag": "feature",
+          "text": "Added fullscreen mode, Parameterized vs Executable SQL toggle, caller preview chips, and parameter inspector in ProgramSqlPanel."
+        },
+        {
+          "tag": "fix",
+          "text": "Fixed a LogicLines condition leak in tools/unipaas-scanner/src/programs.rs."
+        }
+      ]
+    },
+    {
+      "version": "1.2.10",
+      "title": "Automated scanner builds and GitHub Releases",
+      "release_date": "2026-12-19",
+      "commit_sha": "903d733",
+      "entry_type": "infra",
+      "summary": "Compiled Windows unipaas-scanner.exe in CI and published tagged GitHub Releases automatically.",
+      "deploy_notes": "",
+      "changes": [
+        {
+          "tag": "infra",
+          "text": "Added build-scanner-windows job to ci-cd-web20.yml and synced unipaas-scanner.exe on deploy."
+        },
+        {
+          "tag": "infra",
+          "text": "Added automatic GitHub Release creation in release-version.yml."
+        }
+      ]
+    },
+    {
+      "version": "1.2.9",
+      "title": "uniPaaS SQL conversion and caller argument bindings",
+      "release_date": "2026-12-19",
+      "commit_sha": "dbf8761",
+      "entry_type": "feature",
+      "summary": "Added per-task T-SQL conversion output and caller-to-parameter bindings inside Database Map.",
+      "deploy_notes": "",
+      "changes": [
+        {
+          "tag": "feature",
+          "text": "Stored converted T-SQL statements in schema_program_tasks and caller argument bindings on schema_program_calls."
+        }
+      ]
+    },
+    {
+      "version": "1.2.8",
+      "title": "Program links and saved folder 1-click scanning",
+      "release_date": "2026-12-19",
+      "commit_sha": "f57f510",
+      "entry_type": "feature",
+      "summary": "Added program-to-program call navigation and saved scan folders with 1-click refresh.",
+      "deploy_notes": "",
+      "changes": [
+        {
+          "tag": "feature",
+          "text": "Added saved scan folder CRUD, safe server folder browser, and ProgramGraphCanvas."
+        }
+      ]
+    },
+    {
+      "version": "1.2.7",
+      "title": "Database Map Card Grid, Full Map, and trail",
+      "release_date": "2026-12-19",
+      "commit_sha": "97e90cb",
+      "entry_type": "ux",
+      "summary": "Added Card Grid and Full Map views alongside connected table previews and breadcrumb history.",
+      "deploy_notes": "",
+      "changes": [
+        {
+          "tag": "ux",
+          "text": "Added Split List, Card Grid, and Full Map toggles plus clickable peer table chips and a cross-entity navigation trail."
+        }
+      ]
+    },
+    {
+      "version": "1.2.6",
+      "title": "Database Map Studio module and Rust XML scanner",
+      "release_date": "2026-12-19",
+      "commit_sha": "d5f0e46",
+      "entry_type": "feature",
+      "summary": "Introduced Database Map backed by a native Rust uniPaaS XML scanner and optional SQL Server metadata sync.",
+      "deploy_notes": "",
+      "changes": [
+        {
+          "tag": "feature",
+          "text": "Added schema_map router, StudioSchemaMapView, RBAC schema_map menu and scan permission, and tools/unipaas-scanner."
+        }
+      ]
+    },
+    {
+      "version": "1.2.5",
+      "title": "Media Library categories",
+      "release_date": "2026-12-19",
+      "commit_sha": "5ada964",
+      "entry_type": "feature",
+      "summary": "Added category assignment and filtering for uploaded Media Library screenshots.",
+      "deploy_notes": "",
+      "changes": [
+        {
+          "tag": "feature",
+          "text": "Added category_id migration on media_assets and category upload/filter controls in Studio."
+        }
+      ]
+    },
+    {
+      "version": "1.2.4",
+      "title": "Gmail SMTP preset and .env-only secrets",
+      "release_date": "2026-12-18",
+      "commit_sha": "2bfddbb",
+      "entry_type": "security",
+      "summary": "Added a Gmail SMTP preset and moved integration API keys and passwords strictly out of SQLite into .env.",
+      "deploy_notes": "",
+      "changes": [
+        {
+          "tag": "security",
+          "text": "Purged legacy integration secrets from app_settings and enforced .env-only storage for Gemini, Resend, and SMTP credentials."
+        },
+        {
+          "tag": "feature",
+          "text": "Added Gmail SMTP preset with App Password whitespace normalization."
+        }
+      ]
+    },
+    {
+      "version": "1.2.3",
+      "title": "myFLO workflow starter templates",
+      "release_date": "2026-12-17",
+      "commit_sha": "6b97ec3",
+      "entry_type": "feature",
+      "summary": "Added ready-to-use myFLO business and operational workflow starter templates.",
+      "deploy_notes": "",
+      "changes": [
+        {
+          "tag": "feature",
+          "text": "Seeded operational starter workflow diagrams inside the Workflows gallery."
+        }
+      ]
+    },
+    {
+      "version": "1.2.2",
+      "title": "Dedicated Workflows menus and thumbnails",
+      "release_date": "2026-12-17",
+      "commit_sha": "b750425",
+      "entry_type": "feature",
+      "summary": "Added dedicated public and Studio Workflows pages with live SVG thumbnails.",
+      "deploy_notes": "",
+      "changes": [
+        {
+          "tag": "feature",
+          "text": "Added is_workflow filtering, WorkflowsView, StudioWorkflowsView, and WorkflowThumbnail."
+        }
+      ]
+    },
+    {
+      "version": "1.2.1",
+      "title": "No-cache index.html and stale chunk recovery",
+      "release_date": "2026-12-17",
+      "commit_sha": "3be8a3d",
+      "entry_type": "fix",
+      "summary": "Stopped browsers and IIS ARR from serving stale SPA index files across deploys.",
+      "deploy_notes": "",
+      "changes": [
+        {
+          "tag": "fix",
+          "text": "Added no-cache headers on index.html, 1-year immutable headers on hashed /assets files, and one-shot auto-reload on chunk load errors."
+        }
+      ]
+    },
+    {
+      "version": "1.2.0",
+      "title": "Auth recovery hardening and diagram builder",
+      "release_date": "2026-12-17",
+      "commit_sha": "32a71c5",
+      "entry_type": "feature",
+      "summary": "Hardened password reset and session revocation alongside an interactive Workflow, Chart.js, and Mermaid diagram builder.",
+      "deploy_notes": "",
+      "changes": [
+        {
+          "tag": "security",
+          "text": "Added token_version JWT revocation on password changes/resets and signed Resend webhook verification."
+        },
+        {
+          "tag": "feature",
+          "text": "Added WorkflowBuilderModal with SVG/PNG export and strict Mermaid security level."
+        }
+      ]
+    },
+    {
+      "version": "1.1.9",
+      "title": "Active email provider status and sandbox warnings",
+      "release_date": "2026-12-17",
+      "commit_sha": "e836e8a",
+      "entry_type": "ux",
+      "summary": "Surfaced active email provider status, Resend sandbox warnings, and unsaved-change guards in Settings.",
+      "deploy_notes": "",
+      "changes": [
+        {
+          "tag": "ux",
+          "text": "Displayed active provider metadata in /api/v1/runtime and warned staff when Resend uses its sandbox sender."
+        }
+      ]
+    },
+    {
+      "version": "1.1.8",
+      "title": "Exclusive 1-of-4 active email provider selector",
+      "release_date": "2026-12-17",
+      "commit_sha": "cac1d8a",
+      "entry_type": "ux",
+      "summary": "Clarified Settings UI so only one email provider is shown as active at a time.",
+      "deploy_notes": "",
+      "changes": [
+        {
+          "tag": "ux",
+          "text": "Showed exclusive active provider state across SMTP, Gmail, Mandrill, and Resend."
+        }
+      ]
+    },
+    {
+      "version": "1.1.7",
+      "title": "Resend REST API email provider",
+      "release_date": "2026-12-17",
+      "commit_sha": "b426700",
+      "entry_type": "feature",
+      "summary": "Added Resend REST API delivery alongside SMTP and Mandrill.",
+      "deploy_notes": "",
+      "changes": [
+        {
+          "tag": "feature",
+          "text": "Supported Resend single and batch sending with provider-specific sender isolation."
+        }
+      ]
+    },
+    {
+      "version": "1.1.6",
+      "title": "Audit trail, email logs, email templates, and Mandrill",
+      "release_date": "2026-12-17",
+      "commit_sha": "4d9cc45",
+      "entry_type": "feature",
+      "summary": "Added keyset-paginated audit logs, email delivery logs, editable email templates, and Mandrill support.",
+      "deploy_notes": "",
+      "changes": [
+        {
+          "tag": "feature",
+          "text": "Added StudioAuditLogsView, StudioEmailTemplatesView, CSV exports, and secret redaction in logs."
+        },
+        {
+          "tag": "feature",
+          "text": "Added Mandrill provider configuration and a live global email enable toggle."
+        }
+      ]
+    },
+    {
+      "version": "1.1.5",
+      "title": "SMTP email sending for resets and document sharing",
+      "release_date": "2026-12-17",
+      "commit_sha": "077d99e",
+      "entry_type": "feature",
+      "summary": "Added outgoing SMTP email support for user password reset links and sharing articles.",
+      "deploy_notes": "",
+      "changes": [
+        {
+          "tag": "feature",
+          "text": "Added email router, password reset screen, and document share modal."
+        }
+      ]
+    },
+    {
+      "version": "1.1.3",
+      "title": "Super Admin Access Levels and granular permissions",
+      "release_date": "2026-12-16",
+      "commit_sha": "3508dc4",
+      "entry_type": "security",
+      "summary": "Added customizable access levels with per-menu visibility, granular permissions, and audience scoping.",
+      "deploy_notes": "",
+      "changes": [
+        {
+          "tag": "security",
+          "text": "Added StudioAccessLevelsView, backend RBAC dependencies, and non-destructive role backfills."
+        }
+      ]
+    },
+    {
+      "version": "1.1.2",
+      "title": "Interactive Studio dashboard analytics",
+      "release_date": "2026-12-16",
+      "commit_sha": "08fa344",
+      "entry_type": "feature",
+      "summary": "Added Chart.js analytics charts inside the Studio dashboard.",
+      "deploy_notes": "",
+      "changes": [
+        {
+          "tag": "feature",
+          "text": "Added lazy-loaded charts-vendor chunk and analytics endpoints scoped by staff role."
+        }
+      ]
+    },
+    {
+      "version": "1.1.1",
+      "title": "web20 CI/CD pipeline and rollback support",
+      "release_date": "2026-12-16",
+      "commit_sha": "a775328",
+      "entry_type": "infra",
+      "summary": "Connected GitHub Actions CI/CD to self-hosted Windows web20 with automated backups and rollback snapshots.",
+      "deploy_notes": "",
+      "changes": [
+        {
+          "tag": "infra",
+          "text": "Added ci-cd-web20.yml, deploy-web20.ps1, rollback-web20.ps1, and version.json integration."
+        }
+      ]
+    },
+    {
+      "version": "1.1.0",
+      "title": "Full-width reader, Template Studio, and auto versioning",
+      "release_date": "2026-12-16",
+      "commit_sha": "326ee00",
+      "entry_type": "feature",
+      "summary": "Upgraded the reading experience, added reusable article templates, sped up auth hashing, and enabled automatic version bumps.",
+      "deploy_notes": "",
+      "changes": [
+        {
+          "tag": "feature",
+          "text": "Added full-width Help Reader layout, Template Studio, and Media Library improvements."
+        },
+        {
+          "tag": "infra",
+          "text": "Added Auto Release Version GitHub workflow updating version.json and frontend/package.json."
+        }
+      ]
+    }
+  ]
+}
