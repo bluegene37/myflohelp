@@ -61,7 +61,22 @@
           </RouterLink>
         </div>
 
-        <div class="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+        <!-- Gene - Dec 22, 2026: Skeleton cards while loading to avoid empty-state flash and CLS -->
+        <div v-if="loading" class="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+          <div
+            v-for="n in 6"
+            :key="`cat-skel-${n}`"
+            class="animate-pulse rounded-2xl border border-[#E2EDE7] bg-white p-5 dark:border-[#1E332B] dark:bg-[#121F1A]"
+          >
+            <div class="flex items-start justify-between gap-3">
+              <div class="h-10 w-10 rounded-xl bg-[#ECF7F1] dark:bg-[#173026]"></div>
+              <div class="h-5 w-14 rounded-full bg-[#E2EDE7] dark:bg-[#1E332B]"></div>
+            </div>
+            <div class="mt-4 h-4 w-2/3 rounded bg-[#E2EDE7] dark:bg-[#1E332B]"></div>
+            <div class="mt-2 h-3 w-full rounded bg-[#EFF5F2] dark:bg-[#172821]"></div>
+          </div>
+        </div>
+        <div v-else class="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
           <RouterLink
             v-for="cat in categories"
             :key="cat.id"
@@ -101,8 +116,14 @@
             <h2 class="text-lg font-bold text-[#10221B] dark:text-[#EDF5F0]">Recently Updated Guides</h2>
             <Clock class="h-4 w-4 text-[#0A8F5C]" />
           </div>
-          <div v-if="recentArticles.length === 0" class="py-6 text-sm text-[#4B6359]">No published articles yet.</div>
-          <div class="divide-y divide-[#E2EDE7] dark:divide-[#1E332B]">
+          <div v-if="loading" class="divide-y divide-[#E2EDE7] dark:divide-[#1E332B]">
+            <div v-for="n in 4" :key="`rec-skel-${n}`" class="animate-pulse py-3 space-y-1.5">
+              <div class="h-4 w-3/4 rounded bg-[#E2EDE7] dark:bg-[#1E332B]"></div>
+              <div class="h-3 w-1/2 rounded bg-[#EFF5F2] dark:bg-[#172821]"></div>
+            </div>
+          </div>
+          <div v-else-if="recentArticles.length === 0" class="py-6 text-sm text-[#4B6359]">No published articles yet.</div>
+          <div v-else class="divide-y divide-[#E2EDE7] dark:divide-[#1E332B]">
             <RouterLink
               v-for="art in recentArticles"
               :key="art.id"
@@ -129,8 +150,14 @@
             <h2 class="text-lg font-bold text-[#10221B] dark:text-[#EDF5F0]">Popular &amp; Featured Help</h2>
             <TrendingUp class="h-4 w-4 text-[#0A8F5C]" />
           </div>
-          <div v-if="popularArticles.length === 0" class="py-6 text-sm text-[#4B6359]">No published articles yet.</div>
-          <div class="divide-y divide-[#E2EDE7] dark:divide-[#1E332B]">
+          <div v-if="loading" class="divide-y divide-[#E2EDE7] dark:divide-[#1E332B]">
+            <div v-for="n in 4" :key="`pop-skel-${n}`" class="animate-pulse py-3 space-y-1.5">
+              <div class="h-4 w-3/4 rounded bg-[#E2EDE7] dark:bg-[#1E332B]"></div>
+              <div class="h-3 w-1/2 rounded bg-[#EFF5F2] dark:bg-[#172821]"></div>
+            </div>
+          </div>
+          <div v-else-if="popularArticles.length === 0" class="py-6 text-sm text-[#4B6359]">No published articles yet.</div>
+          <div v-else class="divide-y divide-[#E2EDE7] dark:divide-[#1E332B]">
             <RouterLink
               v-for="art in popularArticles"
               :key="art.id"
@@ -182,6 +209,7 @@ const router = useRouter()
 const search = useSearchStore()
 
 const heroQuery = ref('')
+const loading = ref(true)
 const categories = ref([])
 const recentArticles = ref([])
 const popularArticles = ref([])
@@ -208,13 +236,17 @@ function submitHeroSearch() {
 }
 
 onMounted(async () => {
-  const [catRes, recRes, popRes] = await Promise.all([
-    apiRequest('/api/v1/categories'),
-    apiRequest('/api/v1/articles?sort=updated&limit=6'),
-    apiRequest('/api/v1/articles?sort=popular&limit=6')
-  ])
-  categories.value = catRes.items || []
-  recentArticles.value = recRes.items || []
-  popularArticles.value = popRes.items || []
+  try {
+    const [catRes, recRes, popRes] = await Promise.all([
+      apiRequest('/api/v1/categories'),
+      apiRequest('/api/v1/articles?sort=updated&limit=6'),
+      apiRequest('/api/v1/articles?sort=popular&limit=6')
+    ])
+    categories.value = catRes.items || []
+    recentArticles.value = recRes.items || []
+    popularArticles.value = popRes.items || []
+  } finally {
+    loading.value = false
+  }
 })
 </script>

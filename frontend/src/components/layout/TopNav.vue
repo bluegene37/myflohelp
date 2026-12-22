@@ -58,6 +58,7 @@
           type="button"
           @click="ui.toggleDark()"
           :title="ui.dark ? 'Switch to light mode' : 'Switch to dark mode'"
+          :aria-label="ui.dark ? 'Switch to light mode' : 'Switch to dark mode'"
           class="rounded-lg p-2 text-[#4B6359] hover:bg-[#ECF7F1] hover:text-[#0A8F5C] dark:text-[#98B3A7] dark:hover:bg-[#121F1A]"
         >
           <Sun v-if="ui.dark" class="h-4 w-4" />

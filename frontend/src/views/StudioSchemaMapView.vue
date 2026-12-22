@@ -253,6 +253,16 @@
                   <ScanSearch v-else class="h-3 w-3" />
                   Scan
                 </button>
+                <!-- Gene - Dec 22, 2026: Open per-record audit history drawer for this saved scan folder -->
+                <button
+                  type="button"
+                  @click="historyFolder = f"
+                  class="rounded-lg border border-[#DCEAE2] bg-white p-1.5 text-[#4B6359] hover:bg-[#ECF7F1] hover:text-[#077349] dark:border-[#1E332B] dark:bg-[#121F1A] dark:text-[#98B3A7]"
+                  title="View folder history"
+                  aria-label="View folder history"
+                >
+                  <History class="h-3.5 w-3.5" />
+                </button>
                 <button
                   v-if="capabilities.local_scan_enabled"
                   type="button"
@@ -478,13 +488,25 @@
       <div v-if="mainTab === 'tables' && tableViewMode === 'grid'" class="space-y-4">
         <div class="rounded-2xl border border-[#E2EDE7] bg-white p-4 space-y-3 text-xs dark:border-[#1E332B] dark:bg-[#121F1A]">
           <div class="flex flex-wrap items-center gap-2.5">
-            <input
-              v-model="tableFilters.q"
-              @input="debouncedLoadTables"
-              type="text"
-              placeholder="Search table, physical name, or column..."
-              class="w-full sm:w-72 rounded-lg border border-[#DCEAE2] bg-[#F6FAF8] px-3 py-2 focus:border-[#0A8F5C] focus:outline-none dark:border-[#1E332B] dark:bg-[#0B1411]"
-            />
+            <div class="relative w-full sm:w-72">
+              <input
+                ref="tableGridSearchRef"
+                v-model="tableFilters.q"
+                @input="debouncedLoadTables"
+                type="text"
+                placeholder="Search table, physical name, or column..."
+                class="w-full rounded-lg border border-[#DCEAE2] bg-[#F6FAF8] px-3 py-2 pr-7 focus:border-[#0A8F5C] focus:outline-none dark:border-[#1E332B] dark:bg-[#0B1411]"
+              />
+              <button
+                v-if="tableFilters.q"
+                type="button"
+                @click="tableFilters.q = ''; resetTablePageAndLoad()"
+                aria-label="Clear table search"
+                class="absolute right-2 top-1/2 -translate-y-1/2 rounded p-0.5 text-[#5D7A6E] hover:bg-[#E2EDE7] dark:text-[#98B3A7] dark:hover:bg-[#1E332B]"
+              >
+                <X class="h-3.5 w-3.5" />
+              </button>
+            </div>
             <button
               type="button"
               @click="tableFilters.data_source = tableFilters.data_source === 'MyFlo' ? '' : 'MyFlo'; resetTablePageAndLoad()"
@@ -613,6 +635,39 @@
               </div>
             </div>
 
+            <div v-if="t.matched_columns?.length" class="space-y-1 pt-0.5 border-t border-[#EEF4F1] dark:border-[#1E332B]">
+              <div class="text-[10px] font-semibold uppercase tracking-wide text-[#077349] dark:text-[#72CA9B]">Matched Columns</div>
+              <div class="flex flex-wrap gap-1">
+                <button
+                  v-for="mc in t.matched_columns"
+                  :key="`${t.id}-mc-${mc.id}`"
+                  type="button"
+                  @click.stop="selectColumn(t.id, mc.id, { openDrawer: true })"
+                  class="inline-flex items-center gap-1 rounded-full border border-[#0A8F5C]/40 bg-[#ECF7F1] px-2 py-0.5 font-mono text-[10px] font-semibold text-[#077349] transition hover:bg-[#D4EFE0] dark:border-[#2A5E47] dark:bg-[#173026] dark:text-[#72CA9B]"
+                  :title="`Jump to ${t.name}.${mc.name}`"
+                >
+                  <span>{{ mc.name }}</span>
+                  <span
+                    v-if="mc.program_usage_count > 0"
+                    class="rounded px-1 text-[9px] font-sans font-bold"
+                    :class="mc.write_program_count > 0 ? 'bg-amber-200/80 text-amber-900 dark:bg-amber-900/60 dark:text-amber-200' : 'bg-purple-100 text-purple-800 dark:bg-purple-900/60 dark:text-purple-200'"
+                  >{{ mc.program_usage_count }}p</span>
+                  <span
+                    v-else-if="mc.outgoing_link_count + mc.incoming_link_count > 0"
+                    class="rounded bg-white/80 px-1 text-[9px] font-sans font-bold text-[#077349] dark:bg-[#0D1714] dark:text-[#72CA9B]"
+                  >{{ mc.outgoing_link_count + mc.incoming_link_count }}L</span>
+                </button>
+                <button
+                  v-if="t.matched_columns_total > t.matched_columns.length"
+                  type="button"
+                  @click.stop="colSearch = tableFilters.q; selectTable(t.id, { openDrawer: true }); selectDetailTab('columns')"
+                  class="rounded-full px-2 py-0.5 text-[10px] font-semibold text-[#0A8F5C] hover:underline dark:text-[#72CA9B]"
+                >
+                  +{{ t.matched_columns_total - t.matched_columns.length }} more
+                </button>
+              </div>
+            </div>
+
             <div v-if="t.connected_tables?.length" class="space-y-1 pt-0.5">
               <div class="text-[10px] font-semibold uppercase tracking-wide text-[#4B6359] dark:text-[#98B3A7]">Connected To</div>
               <div class="flex flex-wrap gap-1">
@@ -692,13 +747,25 @@
       <!-- TAB 1B: Full Map View -->
       <div v-if="mainTab === 'tables' && tableViewMode === 'map'" class="space-y-4">
         <div class="flex flex-wrap items-center gap-3 rounded-2xl border border-[#E2EDE7] bg-white p-4 text-xs dark:border-[#1E332B] dark:bg-[#121F1A]">
-          <input
-            v-model="tableFilters.q"
-            @input="debouncedLoadTables"
-            type="text"
-            placeholder="Filter tables in dropdown..."
-            class="w-full sm:w-56 rounded-lg border border-[#DCEAE2] bg-[#F6FAF8] px-3 py-2 focus:border-[#0A8F5C] focus:outline-none dark:border-[#1E332B] dark:bg-[#0B1411]"
-          />
+          <div class="relative w-full sm:w-56">
+            <input
+              ref="tableMapSearchRef"
+              v-model="tableFilters.q"
+              @input="debouncedLoadTables"
+              type="text"
+              placeholder="Filter tables in dropdown..."
+              class="w-full rounded-lg border border-[#DCEAE2] bg-[#F6FAF8] px-3 py-2 pr-7 focus:border-[#0A8F5C] focus:outline-none dark:border-[#1E332B] dark:bg-[#0B1411]"
+            />
+            <button
+              v-if="tableFilters.q"
+              type="button"
+              @click="tableFilters.q = ''; resetTablePageAndLoad()"
+              aria-label="Clear table search"
+              class="absolute right-2 top-1/2 -translate-y-1/2 rounded p-0.5 text-[#5D7A6E] hover:bg-[#E2EDE7] dark:text-[#98B3A7] dark:hover:bg-[#1E332B]"
+            >
+              <X class="h-3.5 w-3.5" />
+            </button>
+          </div>
           <select
             :value="selectedTableId || ''"
             @change="selectTable(Number($event.target.value))"
@@ -963,13 +1030,25 @@
         <!-- Left Pane: Table List -->
         <div v-show="tableViewMode === 'split'" class="lg:col-span-4 space-y-3">
           <div class="rounded-2xl border border-[#E2EDE7] bg-white p-3.5 space-y-2.5 text-xs dark:border-[#1E332B] dark:bg-[#121F1A]">
-            <input
-              v-model="tableFilters.q"
-              @input="debouncedLoadTables"
-              type="text"
-              placeholder="Search table, physical name, or column..."
-              class="w-full rounded-lg border border-[#DCEAE2] bg-[#F6FAF8] px-3 py-2 focus:border-[#0A8F5C] focus:outline-none dark:border-[#1E332B] dark:bg-[#0B1411]"
-            />
+            <div class="relative">
+              <input
+                ref="tableSearchRef"
+                v-model="tableFilters.q"
+                @input="debouncedLoadTables"
+                type="text"
+                placeholder="Search table, physical name, or column..."
+                class="w-full rounded-lg border border-[#DCEAE2] bg-[#F6FAF8] px-3 py-2 pr-7 focus:border-[#0A8F5C] focus:outline-none dark:border-[#1E332B] dark:bg-[#0B1411]"
+              />
+              <button
+                v-if="tableFilters.q"
+                type="button"
+                @click="tableFilters.q = ''; resetTablePageAndLoad()"
+                aria-label="Clear table search"
+                class="absolute right-2 top-1/2 -translate-y-1/2 rounded p-0.5 text-[#5D7A6E] hover:bg-[#E2EDE7] dark:text-[#98B3A7] dark:hover:bg-[#1E332B]"
+              >
+                <X class="h-3.5 w-3.5" />
+              </button>
+            </div>
             <div class="flex flex-wrap gap-1.5">
               <button
                 type="button"
@@ -1138,6 +1217,40 @@
                     </div>
                   </button>
                 </div>
+                <!-- Gene - Dec 22, 2026: Direct-jump matched column chips when searching by column name -->
+                <div
+                  v-if="t.matched_columns?.length"
+                  class="flex flex-wrap items-center gap-1 px-7 pb-2"
+                  :class="selectedTableId === t.id ? 'border-l-4 border-l-[#0A8F5C] bg-[#ECF7F1]/70 dark:bg-[#173026]/70' : ''"
+                >
+                  <button
+                    v-for="mc in t.matched_columns"
+                    :key="`${t.id}-smc-${mc.id}`"
+                    type="button"
+                    @click.stop="selectColumn(t.id, mc.id)"
+                    class="inline-flex items-center gap-1 rounded-full border border-[#0A8F5C]/40 bg-[#ECF7F1] px-2 py-0.5 font-mono text-[10px] font-semibold text-[#077349] transition hover:bg-[#D4EFE0] dark:border-[#2A5E47] dark:bg-[#173026] dark:text-[#72CA9B]"
+                    :title="`Jump to ${t.name}.${mc.name}`"
+                  >
+                    <span class="max-w-[140px] truncate">{{ mc.name }}</span>
+                    <span
+                      v-if="mc.program_usage_count > 0"
+                      class="rounded px-1 text-[8.5px] font-sans font-bold"
+                      :class="mc.write_program_count > 0 ? 'bg-amber-200/80 text-amber-900 dark:bg-amber-900/60 dark:text-amber-200' : 'bg-purple-100 text-purple-800 dark:bg-purple-900/60 dark:text-purple-200'"
+                    >{{ mc.program_usage_count }}p</span>
+                    <span
+                      v-else-if="mc.outgoing_link_count + mc.incoming_link_count > 0"
+                      class="rounded bg-white/80 px-1 text-[8.5px] font-sans font-bold text-[#077349] dark:bg-[#0D1714] dark:text-[#72CA9B]"
+                    >{{ mc.outgoing_link_count + mc.incoming_link_count }}L</span>
+                  </button>
+                  <button
+                    v-if="t.matched_columns_total > t.matched_columns.length"
+                    type="button"
+                    @click.stop="expandedTableId = t.id; if (!tableColumnsCache[t.id]) loadTableColumnsForTree(t.id)"
+                    class="px-1 text-[10px] font-semibold text-[#0A8F5C] hover:underline dark:text-[#72CA9B]"
+                  >
+                    +{{ t.matched_columns_total - t.matched_columns.length }} more
+                  </button>
+                </div>
                 <div
                   v-if="expandedTableId === t.id"
                   class="border-t border-[#DCEAE2] bg-[#F8FCFA] px-2 py-2 dark:border-[#1E332B] dark:bg-[#0D1714]"
@@ -1271,6 +1384,27 @@
                     <span v-if="columnDetail.column.is_pk_sql || columnDetail.column.is_pk_xml" class="rounded-full bg-[#ECF7F1] px-2.5 py-0.5 font-bold text-[#077349] border border-[#C8E9D7] dark:bg-[#173026] dark:border-[#1E332B] dark:text-[#72CA9B]">PK</span>
                     <span v-if="columnDetail.column.is_fk_sql" class="rounded-full bg-blue-100 px-2.5 py-0.5 font-bold text-blue-800 dark:bg-blue-950/60 dark:text-blue-300">FK</span>
                     <span v-if="columnDetail.column.nullable" class="rounded-full bg-slate-100 px-2 py-0.5 text-slate-600 dark:bg-slate-800 dark:text-slate-300">NULL</span>
+                    <!-- Gene - Dec 22, 2026: Copy column name and shareable deep link -->
+                    <button
+                      type="button"
+                      @click="copyText(`${columnDetail.table.name}.${columnDetail.column.name}`, 'Column name', 'col-name')"
+                      class="myflo-btn-secondary !py-1 !px-2 !text-[11px]"
+                      title="Copy Table.Column name"
+                    >
+                      <Check v-if="copiedKey === 'col-name'" class="h-3 w-3 text-[#0A8F5C]" />
+                      <Copy v-else class="h-3 w-3" />
+                      <span>Name</span>
+                    </button>
+                    <button
+                      type="button"
+                      @click="copyShareLink('col-link')"
+                      class="myflo-btn-secondary !py-1 !px-2 !text-[11px]"
+                      title="Copy shareable link to this column"
+                    >
+                      <Check v-if="copiedKey === 'col-link'" class="h-3 w-3 text-[#0A8F5C]" />
+                      <Link v-else class="h-3 w-3" />
+                      <span>Link</span>
+                    </button>
                     <button
                       type="button"
                       @click="clearColumnFocus"
@@ -1317,7 +1451,7 @@
                     ]"
                     :key="cst.id"
                     type="button"
-                    @click="columnDetailTab = cst.id"
+                    @click="selectColumnDetailTab(cst.id)"
                     class="rounded-lg px-3 py-1.5 font-semibold transition"
                     :class="columnDetailTab === cst.id
                       ? 'bg-[#ECF7F1] text-[#077349] dark:bg-[#173026] dark:text-[#72CA9B]'
@@ -1753,6 +1887,27 @@
                   <span v-else class="rounded-full bg-amber-50 px-2.5 py-0.5 font-semibold text-amber-800 border border-amber-200 dark:bg-amber-950/40 dark:border-amber-900 dark:text-amber-300">
                     No Primary Key
                   </span>
+                  <!-- Gene - Dec 22, 2026: Copy table name and shareable deep link -->
+                  <button
+                    type="button"
+                    @click="copyText(tableDetail.table.name, 'Table name', 'tbl-name')"
+                    class="myflo-btn-secondary !py-1 !px-2 !text-[11px]"
+                    title="Copy table name"
+                  >
+                    <Check v-if="copiedKey === 'tbl-name'" class="h-3 w-3 text-[#0A8F5C]" />
+                    <Copy v-else class="h-3 w-3" />
+                    <span>Name</span>
+                  </button>
+                  <button
+                    type="button"
+                    @click="copyShareLink('tbl-link')"
+                    class="myflo-btn-secondary !py-1 !px-2 !text-[11px]"
+                    title="Copy shareable link to this table"
+                  >
+                    <Check v-if="copiedKey === 'tbl-link'" class="h-3 w-3 text-[#0A8F5C]" />
+                    <Link v-else class="h-3 w-3" />
+                    <span>Link</span>
+                  </button>
                   <button
                     v-if="tableViewMode === 'grid'"
                     type="button"
@@ -1767,17 +1922,17 @@
 
               <!-- Sub-tabs -->
               <div class="flex flex-wrap gap-1.5 pt-1 text-xs">
-                <button
-                  v-for="st in [
-                    { id: 'map', label: 'Map' },
-                    { id: 'columns', label: `Columns (${tableDetail.columns.length})` },
-                    { id: 'connections', label: `Connections (${tableDetail.outgoing_links.length + tableDetail.incoming_links.length})` },
-                    { id: 'indexes', label: `Indexes & Keys (${tableDetail.indexes.length})` },
-                    { id: 'usage', label: `Where Used (${tableDetail.table.program_usage_count} progs)` }
-                  ]"
-                  :key="st.id"
-                  type="button"
-                  @click="detailTab = st.id"
+                  <button
+                    v-for="st in [
+                      { id: 'map', label: 'Map' },
+                      { id: 'columns', label: `Columns (${tableDetail.columns.length})` },
+                      { id: 'connections', label: `Connections (${tableDetail.outgoing_links.length + tableDetail.incoming_links.length})` },
+                      { id: 'indexes', label: `Indexes & Keys (${tableDetail.indexes.length})` },
+                      { id: 'usage', label: `Where Used (${tableDetail.table.program_usage_count} progs)` }
+                    ]"
+                    :key="st.id"
+                    type="button"
+                    @click="selectDetailTab(st.id)"
                   class="rounded-lg px-3 py-1.5 font-semibold transition"
                   :class="detailTab === st.id
                     ? 'bg-[#ECF7F1] text-[#077349] dark:bg-[#173026] dark:text-[#72CA9B]'
@@ -2154,20 +2309,43 @@
       <!-- TAB 2: All Links Explorer -->
       <div v-show="mainTab === 'links'" class="space-y-3">
         <div class="flex flex-wrap items-center gap-2 rounded-2xl border border-[#E2EDE7] bg-white p-4 text-xs dark:border-[#1E332B] dark:bg-[#121F1A]">
-          <input
-            v-model="linkFilters.q"
-            @input="debouncedLoadLinks"
-            type="text"
-            placeholder="Search table, column, or FK name..."
-            class="w-full sm:w-64 rounded-lg border border-[#DCEAE2] bg-[#F6FAF8] px-3 py-1.5 dark:border-[#1E332B] dark:bg-[#0B1411]"
-          />
-          <input
-            v-model="linkFilters.program"
-            @input="debouncedLoadLinks"
-            type="text"
-            placeholder="Filter by program name / Prg_ID..."
-            class="w-full sm:w-56 rounded-lg border border-[#DCEAE2] bg-[#F6FAF8] px-3 py-1.5 dark:border-[#1E332B] dark:bg-[#0B1411]"
-          />
+          <div class="relative w-full sm:w-64">
+            <input
+              ref="linkSearchRef"
+              v-model="linkFilters.q"
+              @input="debouncedLoadLinks"
+              type="text"
+              placeholder="Search table, column, or FK name..."
+              class="w-full rounded-lg border border-[#DCEAE2] bg-[#F6FAF8] px-3 py-1.5 pr-7 dark:border-[#1E332B] dark:bg-[#0B1411]"
+            />
+            <button
+              v-if="linkFilters.q"
+              type="button"
+              @click="linkFilters.q = ''; linkPage = 1; loadLinks()"
+              aria-label="Clear link search"
+              class="absolute right-2 top-1/2 -translate-y-1/2 rounded p-0.5 text-[#5D7A6E] hover:bg-[#E2EDE7] dark:text-[#98B3A7] dark:hover:bg-[#1E332B]"
+            >
+              <X class="h-3.5 w-3.5" />
+            </button>
+          </div>
+          <div class="relative w-full sm:w-56">
+            <input
+              v-model="linkFilters.program"
+              @input="debouncedLoadLinks"
+              type="text"
+              placeholder="Filter by program name / Prg_ID..."
+              class="w-full rounded-lg border border-[#DCEAE2] bg-[#F6FAF8] px-3 py-1.5 pr-7 dark:border-[#1E332B] dark:bg-[#0B1411]"
+            />
+            <button
+              v-if="linkFilters.program"
+              type="button"
+              @click="linkFilters.program = ''; linkPage = 1; loadLinks()"
+              aria-label="Clear program filter"
+              class="absolute right-2 top-1/2 -translate-y-1/2 rounded p-0.5 text-[#5D7A6E] hover:bg-[#E2EDE7] dark:text-[#98B3A7] dark:hover:bg-[#1E332B]"
+            >
+              <X class="h-3.5 w-3.5" />
+            </button>
+          </div>
           <select v-model="linkFilters.via" @change="linkPage = 1; loadLinks()" class="rounded-lg border border-[#DCEAE2] bg-[#F6FAF8] px-2.5 py-1.5 dark:border-[#1E332B] dark:bg-[#0B1411]">
             <option value="all">All Link Sources</option>
             <option value="locate">Locate</option>
@@ -2239,13 +2417,25 @@
       <div v-if="mainTab === 'programs' && programViewMode === 'grid'" class="space-y-4">
         <div class="rounded-2xl border border-[#E2EDE7] bg-white p-4 space-y-3 text-xs dark:border-[#1E332B] dark:bg-[#121F1A]">
           <div class="flex flex-wrap items-center gap-2.5">
-            <input
-              v-model="programFilters.q"
-              @input="debouncedLoadPrograms"
-              type="text"
-              placeholder="Search program name, Prg_ID, folder, or table name..."
-              class="w-full sm:w-80 rounded-lg border border-[#DCEAE2] bg-[#F6FAF8] px-3 py-2 focus:border-[#0A8F5C] focus:outline-none dark:border-[#1E332B] dark:bg-[#0B1411]"
-            />
+            <div class="relative w-full sm:w-80">
+              <input
+                ref="programGridSearchRef"
+                v-model="programFilters.q"
+                @input="debouncedLoadPrograms"
+                type="text"
+                placeholder="Search program name, Prg_ID, folder, or table name..."
+                class="w-full rounded-lg border border-[#DCEAE2] bg-[#F6FAF8] px-3 py-2 pr-7 focus:border-[#0A8F5C] focus:outline-none dark:border-[#1E332B] dark:bg-[#0B1411]"
+              />
+              <button
+                v-if="programFilters.q"
+                type="button"
+                @click="programFilters.q = ''; resetProgramPageAndLoad()"
+                aria-label="Clear program search"
+                class="absolute right-2 top-1/2 -translate-y-1/2 rounded p-0.5 text-[#5D7A6E] hover:bg-[#E2EDE7] dark:text-[#98B3A7] dark:hover:bg-[#1E332B]"
+              >
+                <X class="h-3.5 w-3.5" />
+              </button>
+            </div>
             <button
               type="button"
               @click="programFilters.has_tables = programFilters.has_tables === 'yes' ? 'all' : 'yes'; resetProgramPageAndLoad()"
@@ -2450,13 +2640,25 @@
       <!-- TAB 3B: Programs Full Map -->
       <div v-if="mainTab === 'programs' && programViewMode === 'map'" class="space-y-4">
         <div class="flex flex-wrap items-center gap-3 rounded-2xl border border-[#E2EDE7] bg-white p-4 text-xs dark:border-[#1E332B] dark:bg-[#121F1A]">
-          <input
-            v-model="programFilters.q"
-            @input="debouncedLoadPrograms"
-            type="text"
-            placeholder="Filter programs in dropdown..."
-            class="w-full sm:w-56 rounded-lg border border-[#DCEAE2] bg-[#F6FAF8] px-3 py-2 focus:border-[#0A8F5C] focus:outline-none dark:border-[#1E332B] dark:bg-[#0B1411]"
-          />
+          <div class="relative w-full sm:w-56">
+            <input
+              ref="programMapSearchRef"
+              v-model="programFilters.q"
+              @input="debouncedLoadPrograms"
+              type="text"
+              placeholder="Filter programs in dropdown..."
+              class="w-full rounded-lg border border-[#DCEAE2] bg-[#F6FAF8] px-3 py-2 pr-7 focus:border-[#0A8F5C] focus:outline-none dark:border-[#1E332B] dark:bg-[#0B1411]"
+            />
+            <button
+              v-if="programFilters.q"
+              type="button"
+              @click="programFilters.q = ''; resetProgramPageAndLoad()"
+              aria-label="Clear program search"
+              class="absolute right-2 top-1/2 -translate-y-1/2 rounded p-0.5 text-[#5D7A6E] hover:bg-[#E2EDE7] dark:text-[#98B3A7] dark:hover:bg-[#1E332B]"
+            >
+              <X class="h-3.5 w-3.5" />
+            </button>
+          </div>
           <select
             :value="selectedProgramId || ''"
             @change="selectProgram(Number($event.target.value))"
@@ -2557,13 +2759,25 @@
       <div v-show="mainTab === 'programs' && (programViewMode === 'split' || (programViewMode === 'grid' && programDrawerOpen))" class="grid grid-cols-1 gap-4 lg:grid-cols-12">
         <div v-show="programViewMode === 'split'" class="lg:col-span-4 space-y-3">
           <div class="rounded-2xl border border-[#E2EDE7] bg-white p-3.5 space-y-2.5 text-xs dark:border-[#1E332B] dark:bg-[#121F1A]">
-            <input
-              v-model="programFilters.q"
-              @input="debouncedLoadPrograms"
-              type="text"
-              placeholder="Search program name, Prg_ID, folder, or table..."
-              class="w-full rounded-lg border border-[#DCEAE2] bg-[#F6FAF8] px-3 py-2 focus:border-[#0A8F5C] focus:outline-none dark:border-[#1E332B] dark:bg-[#0B1411]"
-            />
+            <div class="relative">
+              <input
+                ref="programSearchRef"
+                v-model="programFilters.q"
+                @input="debouncedLoadPrograms"
+                type="text"
+                placeholder="Search program name, Prg_ID, folder, or table..."
+                class="w-full rounded-lg border border-[#DCEAE2] bg-[#F6FAF8] px-3 py-2 pr-7 focus:border-[#0A8F5C] focus:outline-none dark:border-[#1E332B] dark:bg-[#0B1411]"
+              />
+              <button
+                v-if="programFilters.q"
+                type="button"
+                @click="programFilters.q = ''; resetProgramPageAndLoad()"
+                aria-label="Clear program search"
+                class="absolute right-2 top-1/2 -translate-y-1/2 rounded p-0.5 text-[#5D7A6E] hover:bg-[#E2EDE7] dark:text-[#98B3A7] dark:hover:bg-[#1E332B]"
+              >
+                <X class="h-3.5 w-3.5" />
+              </button>
+            </div>
             <div class="flex flex-wrap gap-1.5">
               <button
                 type="button"
@@ -2732,15 +2946,38 @@
                       <span v-if="programDetail.program.last_modified"> &bull; Modified: {{ programDetail.program.last_modified }}</span>
                     </p>
                   </div>
-                  <button
-                    v-if="programViewMode === 'grid'"
-                    type="button"
-                    @click="programDrawerOpen = false"
-                    class="rounded-lg p-1.5 text-[#4B6359] hover:bg-[#ECF7F1] dark:text-[#98B3A7]"
-                    title="Close drawer"
-                  >
-                    <X class="h-4 w-4" />
-                  </button>
+                  <div class="flex flex-wrap items-center gap-1.5">
+                    <!-- Gene - Dec 22, 2026: Copy program name and shareable deep link -->
+                    <button
+                      type="button"
+                      @click="copyText(`#${programDetail.program.program_id} ${programDetail.program.name}`, 'Program name', 'prog-name')"
+                      class="myflo-btn-secondary !py-1 !px-2 !text-[11px]"
+                      title="Copy program ID and name"
+                    >
+                      <Check v-if="copiedKey === 'prog-name'" class="h-3 w-3 text-[#0A8F5C]" />
+                      <Copy v-else class="h-3 w-3" />
+                      <span>Name</span>
+                    </button>
+                    <button
+                      type="button"
+                      @click="copyShareLink('prog-link')"
+                      class="myflo-btn-secondary !py-1 !px-2 !text-[11px]"
+                      title="Copy shareable link to this program"
+                    >
+                      <Check v-if="copiedKey === 'prog-link'" class="h-3 w-3 text-[#0A8F5C]" />
+                      <Link v-else class="h-3 w-3" />
+                      <span>Link</span>
+                    </button>
+                    <button
+                      v-if="programViewMode === 'grid'"
+                      type="button"
+                      @click="programDrawerOpen = false"
+                      class="rounded-lg p-1.5 text-[#4B6359] hover:bg-[#ECF7F1] dark:text-[#98B3A7]"
+                      title="Close drawer"
+                    >
+                      <X class="h-4 w-4" />
+                    </button>
+                  </div>
                 </div>
 
                 <!-- Sub-tabs -->
@@ -3015,13 +3252,25 @@
       >
         <div v-if="sqlPickerOpen" class="space-y-3">
           <div class="rounded-2xl border border-[#E2EDE7] bg-white p-3.5 space-y-2.5 text-xs dark:border-[#1E332B] dark:bg-[#121F1A]">
-            <input
-              v-model="programFilters.q"
-              @input="debouncedLoadPrograms"
-              type="text"
-              placeholder="Search #ID, name, Prg_file, or table..."
-              class="w-full rounded-lg border border-[#DCEAE2] bg-[#F6FAF8] px-3 py-2 focus:border-[#0A8F5C] focus:outline-none dark:border-[#1E332B] dark:bg-[#0B1411]"
-            />
+            <div class="relative">
+              <input
+                ref="sqlSearchRef"
+                v-model="programFilters.q"
+                @input="debouncedLoadPrograms"
+                type="text"
+                placeholder="Search #ID, name, Prg_file, or table..."
+                class="w-full rounded-lg border border-[#DCEAE2] bg-[#F6FAF8] px-3 py-2 pr-7 focus:border-[#0A8F5C] focus:outline-none dark:border-[#1E332B] dark:bg-[#0B1411]"
+              />
+              <button
+                v-if="programFilters.q"
+                type="button"
+                @click="programFilters.q = ''; resetProgramPageAndLoad()"
+                aria-label="Clear program search"
+                class="absolute right-2 top-1/2 -translate-y-1/2 rounded p-0.5 text-[#5D7A6E] hover:bg-[#E2EDE7] dark:text-[#98B3A7] dark:hover:bg-[#1E332B]"
+              >
+                <X class="h-3.5 w-3.5" />
+              </button>
+            </div>
             <div class="flex flex-wrap gap-1.5">
               <button
                 type="button"
@@ -3242,6 +3491,17 @@
             </div>
 
             <div v-if="programDetail" class="flex flex-wrap items-center gap-1.5 text-[11px]">
+              <!-- Gene - Dec 22, 2026: Copy shareable link to SQL Converter view -->
+              <button
+                type="button"
+                @click="copyShareLink('sql-link')"
+                class="myflo-btn-secondary !py-1 !px-2 !text-[11px]"
+                title="Copy shareable link to this program SQL view"
+              >
+                <Check v-if="copiedKey === 'sql-link'" class="h-3 w-3 text-[#0A8F5C]" />
+                <Link v-else class="h-3 w-3" />
+                <span>Link</span>
+              </button>
               <button
                 type="button"
                 @click="mainTab = 'programs'; programViewMode = 'split'; selectProgramDetailTab('map'); loadProgramGraph(selectedProgramId)"
@@ -3555,28 +3815,44 @@
         </form>
       </div>
     </div>
+
+    <!-- Gene - Dec 22, 2026: Per-record audit history drawer for saved scan folders -->
+    <RecordHistoryDrawer
+      :open="Boolean(historyFolder)"
+      entity-type="schema_scan_folder"
+      :entity-id="historyFolder?.id || ''"
+      :title="historyFolder?.name || ''"
+      :subtitle="historyFolder?.source_dir || ''"
+      @close="historyFolder = null"
+    />
   </div>
 </template>
 
 <script setup>
 // Gene - Dec 19, 2026: State and API wiring for the Studio Database Map view
-import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
+// Gene - Dec 22, 2026: Async-load heavy map/SQL panels, add URL deep-linking, copy helpers, and keyboard shortcuts
+import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import {
   AlertCircle,
   ArrowLeft,
+  Check,
   CheckCircle2,
   // Gene - Dec 21, 2026: chevrons for inline child task expansion in SQL Converter
   ChevronDown,
   ChevronRight,
   // Gene - Dec, 19, 2026: icon for View SQL buttons
   Code2,
+  Copy,
   Database,
   Download,
   FileCode2,
   FolderOpen,
   FolderPlus,
   FolderSync,
+  History,
   LayoutGrid,
+  Link,
   Link2,
   List,
   Network,
@@ -3588,21 +3864,46 @@ import {
   Upload,
   X
 } from 'lucide-vue-next'
-import ProgramGraphCanvas from '@/components/studio/ProgramGraphCanvas.vue'
+const ProgramGraphCanvas = defineAsyncComponent(() => import('@/components/studio/ProgramGraphCanvas.vue'))
 // Gene - Dec, 19, 2026: SQL viewer panel inside Database Map program details
-import ProgramSqlPanel from '@/components/studio/ProgramSqlPanel.vue'
+const ProgramSqlPanel = defineAsyncComponent(() => import('@/components/studio/ProgramSqlPanel.vue'))
 // Gene - Dec 21, 2026: inline child task tree for SQL Converter first column
 import ProgramTaskTree from '@/components/studio/ProgramTaskTree.vue'
 import SchemaGraphCanvas from '@/components/studio/SchemaGraphCanvas.vue'
 // Gene - Dec 22, 2026: Inline child column tree and interactive column impact graph components
-import ColumnGraphCanvas from '@/components/studio/ColumnGraphCanvas.vue'
+const ColumnGraphCanvas = defineAsyncComponent(() => import('@/components/studio/ColumnGraphCanvas.vue'))
 import TableColumnTree from '@/components/studio/TableColumnTree.vue'
+// Gene - Dec 22, 2026: Reusable per-record audit history drawer
+import RecordHistoryDrawer from '@/components/shared/RecordHistoryDrawer.vue'
 import { apiRequest, apiUpload } from '@/services/api'
 import { useAuthStore } from '@/stores/auth'
 import { useUiStore } from '@/stores/ui'
 
 const auth = useAuthStore()
 const ui = useUiStore()
+const route = useRoute()
+const router = useRouter()
+
+// Gene - Dec 22, 2026: Refs and helpers for search focus shortcut, copy actions, and URL deep-link sync
+const tableSearchRef = ref(null)
+const tableGridSearchRef = ref(null)
+const tableMapSearchRef = ref(null)
+const linkSearchRef = ref(null)
+const programSearchRef = ref(null)
+const programGridSearchRef = ref(null)
+const programMapSearchRef = ref(null)
+const sqlSearchRef = ref(null)
+const copiedKey = ref('')
+let copiedTimer = null
+let hydratingFromUrl = false
+let tablesHavePreviews = false
+let programsHavePreviews = false
+let tableDetailSeq = 0
+let tableGraphSeq = 0
+let columnGraphSeq = 0
+let programDetailSeq = 0
+let programGraphSeq = 0
+let programSqlSeq = 0
 
 const canScan = computed(() => auth.hasPermission('schema_map.scan'))
 
@@ -3624,6 +3925,8 @@ const navHistory = ref([])
 // Gene - Dec 19, 2026: 2-Way Update Panel & Saved Scan Folders state
 const showUpdatePanel = ref(false)
 const savedFolders = ref([])
+// Gene - Dec 22, 2026: Track saved scan folder selected for audit history drawer
+const historyFolder = ref(null)
 const scanningFolderId = ref(null)
 const snapshotDragging = ref(false)
 // Gene - Dec 21, 2026: track live snapshot upload progress, processing phase, and completion summary
@@ -4036,10 +4339,11 @@ function resetTablePageAndLoad() {
   loadTables({ append: false })
 }
 
-async function loadTables({ append = false } = {}) {
+async function loadTables({ append = false, skipAutoSelect = false } = {}) {
   if (!scan.value) return
   if (append && (loadingTables.value || loadingMoreTables.value || !hasMoreTables.value)) return
   const targetPage = append ? tablePage.value + 1 : tablePage.value
+  const requestedPreviews = tableViewMode.value === 'grid'
   const reqId = ++tablesRequestSeq
   if (append) {
     loadingMoreTables.value = true
@@ -4057,7 +4361,8 @@ async function loadTables({ append = false } = {}) {
       sync_status: tableFilters.sync_status,
       sort: tableFilters.sort,
       page: String(targetPage),
-      page_size: String(TABLE_PAGE_SIZE)
+      page_size: String(TABLE_PAGE_SIZE),
+      include_previews: requestedPreviews ? 'true' : 'false'
     })
     const res = await apiRequest(`/api/v1/schema-map/tables?${qs.toString()}`)
     if (reqId !== tablesRequestSeq) return
@@ -4071,12 +4376,14 @@ async function loadTables({ append = false } = {}) {
       }
       tablePage.value = targetPage
       tablesPagedMode = false
+      tablesHavePreviews = tablesHavePreviews && requestedPreviews
       tablesExhausted.value = incoming.length === 0 || tables.value.length >= tablesTotal.value
     } else {
       tables.value = incoming
       tablesPagedMode = targetPage > 1
+      tablesHavePreviews = requestedPreviews
       tablesExhausted.value = incoming.length === 0 || incoming.length >= tablesTotal.value
-      if (!selectedTableId.value && tables.value.length > 0) {
+      if (!skipAutoSelect && !selectedTableId.value && tables.value.length > 0) {
         selectTable(tables.value[0].id)
       }
     }
@@ -4145,13 +4452,18 @@ function setTableViewMode(mode) {
     drawerOpen.value = false
   }
   if (mode === 'map' && selectedTableId.value) {
-    loadTableGraph(selectedTableId.value)
+    if (selectedColumnId.value) {
+      loadColumnGraph(selectedTableId.value, selectedColumnId.value)
+    } else {
+      loadTableGraph(selectedTableId.value)
+    }
   }
   if (mode === 'split' && tablesPagedMode) {
     resetTablePageAndLoad()
-  } else if (mode === 'grid' && tables.value.length > TABLE_PAGE_SIZE) {
+  } else if (mode === 'grid' && (tables.value.length > TABLE_PAGE_SIZE || (tables.value.length > 0 && !tablesHavePreviews))) {
     resetTablePageAndLoad()
   }
+  syncUrlQuery()
 }
 
 function setProgramViewMode(mode) {
@@ -4164,9 +4476,10 @@ function setProgramViewMode(mode) {
   }
   if (mode === 'split' && programsPagedMode) {
     resetProgramPageAndLoad()
-  } else if (mode === 'grid' && programsList.value.length > PROGRAM_PAGE_SIZE) {
+  } else if (mode === 'grid' && (programsList.value.length > PROGRAM_PAGE_SIZE || (programsList.value.length > 0 && !programsHavePreviews))) {
     resetProgramPageAndLoad()
   }
+  syncUrlQuery()
 }
 
 function visitHistoryItem(item) {
@@ -4205,11 +4518,39 @@ async function selectTable(id, opts = {}) {
   if (opts.openDrawer && tableViewMode.value === 'grid') {
     drawerOpen.value = true
   }
-  await Promise.all([loadTableDetail(id), loadTableGraph(id)])
+  // Gene - Dec 22, 2026: Skip graph fetch when Table inspector is not viewing the Map tab
+  const tasks = [loadTableDetail(id)]
+  if (detailTab.value === 'map' || tableViewMode.value === 'map') {
+    tasks.push(loadTableGraph(id))
+  }
+  syncUrlQuery()
+  await Promise.all(tasks)
   const resolvedName = tableDetail.value?.table?.name
   if (!opts.fromTrail && !opts.keepColumn && resolvedName) {
     pushNavHistory('table', id, resolvedName)
   }
+}
+
+// Gene - Dec 22, 2026: Lazy-load table graph only when entering Map sub-tab and keep URL in sync
+function selectDetailTab(tab) {
+  detailTab.value = tab
+  if (tab === 'map' && selectedTableId.value && tableGraph.value?.center_table?.id !== selectedTableId.value) {
+    loadTableGraph(selectedTableId.value)
+  }
+  syncUrlQuery()
+}
+
+function selectColumnDetailTab(tab) {
+  columnDetailTab.value = tab
+  if (
+    tab === 'map' &&
+    selectedTableId.value &&
+    selectedColumnId.value &&
+    columnGraph.value?.center_column?.id !== selectedColumnId.value
+  ) {
+    loadColumnGraph(selectedTableId.value, selectedColumnId.value)
+  }
+  syncUrlQuery()
 }
 
 // Gene - Dec 22, 2026: Inline table column tree expansion, caching, and Column Focus navigation
@@ -4251,6 +4592,10 @@ function clearColumnFocus() {
   selectedColumnId.value = null
   columnDetail.value = null
   columnGraph.value = null
+  if (detailTab.value === 'map' && selectedTableId.value && tableGraph.value?.center_table?.id !== selectedTableId.value) {
+    loadTableGraph(selectedTableId.value)
+  }
+  syncUrlQuery()
 }
 
 function handleSelectColumnEvent(payload) {
@@ -4289,10 +4634,15 @@ async function selectColumn(tableId, columnId, opts = {}) {
   if (opts.openDrawer && tableViewMode.value === 'grid') {
     drawerOpen.value = true
   }
-  const tasks = [loadColumnDetail(tableId, columnId), loadColumnGraph(tableId, columnId)]
+  // Gene - Dec 22, 2026: Skip column graph fetch when viewing non-Map column sub-tabs
+  const tasks = [loadColumnDetail(tableId, columnId)]
+  if (columnDetailTab.value === 'map' || tableViewMode.value === 'map') {
+    tasks.push(loadColumnGraph(tableId, columnId))
+  }
   if (switchingTable || tableDetail.value?.table?.id !== tableId) {
     tasks.push(loadTableDetail(tableId))
   }
+  syncUrlQuery()
   await Promise.all(tasks)
   const tblName = columnDetail.value?.table?.name
   const colName = columnDetail.value?.column?.name
@@ -4327,6 +4677,7 @@ async function loadColumnDetail(tableId, columnId) {
 
 async function loadColumnGraph(tableId, columnId) {
   if (!tableId || !columnId) return
+  const reqId = ++columnGraphSeq
   loadingColumnGraph.value = true
   try {
     const maxTbl = tableViewMode.value === 'map' ? 28 : 16
@@ -4339,15 +4690,23 @@ async function loadColumnGraph(tableId, columnId) {
       max_tables: String(maxTbl),
       max_programs: String(maxPrg)
     })
-    columnGraph.value = await apiRequest(`/api/v1/schema-map/tables/${tableId}/columns/${columnId}/graph?${qs.toString()}`)
+    const res = await apiRequest(`/api/v1/schema-map/tables/${tableId}/columns/${columnId}/graph?${qs.toString()}`)
+    if (reqId === columnGraphSeq) {
+      columnGraph.value = res
+    }
   } catch {
-    columnGraph.value = null
+    if (reqId === columnGraphSeq) {
+      columnGraph.value = null
+    }
   } finally {
-    loadingColumnGraph.value = false
+    if (reqId === columnGraphSeq) {
+      loadingColumnGraph.value = false
+    }
   }
 }
 
 async function loadTableDetail(id) {
+  const reqId = ++tableDetailSeq
   loadingDetail.value = true
   try {
     const qs = new URLSearchParams({
@@ -4355,26 +4714,39 @@ async function loadTableDetail(id) {
       usage_kind: usageFilters.kind
     })
     const res = await apiRequest(`/api/v1/schema-map/tables/${id}?${qs.toString()}`)
+    if (reqId !== tableDetailSeq) return
     tableDetail.value = res
     if (res?.columns) {
       tableColumnsCache[id] = res.columns
     }
   } catch (err) {
-    ui.notify(err.message || 'Failed to load table details', 'error')
+    if (reqId === tableDetailSeq) {
+      ui.notify(err.message || 'Failed to load table details', 'error')
+    }
   } finally {
-    loadingDetail.value = false
+    if (reqId === tableDetailSeq) {
+      loadingDetail.value = false
+    }
   }
 }
 
 async function loadTableGraph(id) {
+  const reqId = ++tableGraphSeq
   loadingGraph.value = true
   try {
     const maxN = tableViewMode.value === 'map' ? 24 : 14
-    tableGraph.value = await apiRequest(`/api/v1/schema-map/tables/${id}/graph?min_confidence=${graphMinConfidence.value}&max_neighbors=${maxN}`)
+    const res = await apiRequest(`/api/v1/schema-map/tables/${id}/graph?min_confidence=${graphMinConfidence.value}&max_neighbors=${maxN}`)
+    if (reqId === tableGraphSeq) {
+      tableGraph.value = res
+    }
   } catch {
-    tableGraph.value = null
+    if (reqId === tableGraphSeq) {
+      tableGraph.value = null
+    }
   } finally {
-    loadingGraph.value = false
+    if (reqId === tableGraphSeq) {
+      loadingGraph.value = false
+    }
   }
 }
 
@@ -4449,10 +4821,11 @@ function resetProgramPageAndLoad() {
   loadPrograms({ append: false })
 }
 
-async function loadPrograms({ append = false } = {}) {
+async function loadPrograms({ append = false, skipAutoSelect = false } = {}) {
   if (!scan.value) return
   if (append && (loadingPrograms.value || loadingMorePrograms.value || !hasMorePrograms.value)) return
   const targetPage = append ? programPage.value + 1 : programPage.value
+  const requestedPreviews = programViewMode.value === 'grid' && mainTab.value === 'programs'
   const reqId = ++programsRequestSeq
   if (append) {
     loadingMorePrograms.value = true
@@ -4471,7 +4844,8 @@ async function loadPrograms({ append = false } = {}) {
       write_only: programFilters.write_only,
       sort: programFilters.sort,
       page: String(targetPage),
-      page_size: String(PROGRAM_PAGE_SIZE)
+      page_size: String(PROGRAM_PAGE_SIZE),
+      include_previews: requestedPreviews ? 'true' : 'false'
     })
     const res = await apiRequest(`/api/v1/schema-map/programs?${qs.toString()}`)
     if (reqId !== programsRequestSeq) return
@@ -4485,12 +4859,14 @@ async function loadPrograms({ append = false } = {}) {
       }
       programPage.value = targetPage
       programsPagedMode = false
+      programsHavePreviews = programsHavePreviews && requestedPreviews
       programsExhausted.value = incoming.length === 0 || programsList.value.length >= programsTotal.value
     } else {
       programsList.value = incoming
       programsPagedMode = targetPage > 1
+      programsHavePreviews = requestedPreviews
       programsExhausted.value = incoming.length === 0 || incoming.length >= programsTotal.value
-      if (!selectedProgramId.value && programsList.value.length > 0) {
+      if (!skipAutoSelect && !selectedProgramId.value && programsList.value.length > 0) {
         selectProgram(programsList.value[0].program_id)
       }
     }
@@ -4557,13 +4933,15 @@ async function selectProgram(programId, opts = {}) {
     programDrawerOpen.value = true
   }
   // Gene - Dec 21, 2026: skip graph fetch while browsing in dedicated SQL Converter tab for snappier switching
+  // Gene - Dec 22, 2026: also skip graph fetch when Program inspector is viewing non-Map sub-tabs
   const tasks = [loadProgramDetail(programId)]
-  if (mainTab.value !== 'sql') {
+  if (mainTab.value !== 'sql' && (programDetailTab.value === 'map' || programViewMode.value === 'map')) {
     tasks.push(loadProgramGraph(programId))
   }
   if (mainTab.value === 'sql' || programDetailTab.value === 'sql') {
     tasks.push(ensureProgramSqlLoaded(programId))
   }
+  syncUrlQuery()
   await Promise.all(tasks)
   const resolvedName = programDetail.value?.program?.name
   if (!opts.fromTrail && resolvedName) {
@@ -4573,9 +4951,13 @@ async function selectProgram(programId, opts = {}) {
 
 async function selectProgramDetailTab(tab) {
   programDetailTab.value = tab
+  if (tab === 'map' && selectedProgramId.value && programGraph.value?.center_program?.program_id !== selectedProgramId.value) {
+    loadProgramGraph(selectedProgramId.value)
+  }
   if (tab === 'sql' && selectedProgramId.value) {
     await ensureProgramSqlLoaded(selectedProgramId.value)
   }
+  syncUrlQuery()
 }
 
 async function ensureProgramSqlLoaded(programId) {
@@ -4586,14 +4968,22 @@ async function ensureProgramSqlLoaded(programId) {
 
 async function loadProgramSql(programId) {
   if (!programId) return
+  const reqId = ++programSqlSeq
   loadingProgramSql.value = true
   try {
-    programSqlData.value = await apiRequest(`/api/v1/schema-map/programs/${programId}/sql`)
+    const res = await apiRequest(`/api/v1/schema-map/programs/${programId}/sql`)
+    if (reqId === programSqlSeq) {
+      programSqlData.value = res
+    }
   } catch (err) {
-    programSqlData.value = null
-    ui.notify(err.message || 'Failed to load program SQL', 'error')
+    if (reqId === programSqlSeq) {
+      programSqlData.value = null
+      ui.notify(err.message || 'Failed to load program SQL', 'error')
+    }
   } finally {
-    loadingProgramSql.value = false
+    if (reqId === programSqlSeq) {
+      loadingProgramSql.value = false
+    }
   }
 }
 
@@ -4644,18 +5034,27 @@ function openSqlWorkbench(programId, callerProgramId = null) {
 }
 
 async function loadProgramDetail(programId) {
+  const reqId = ++programDetailSeq
   loadingProgramDetail.value = true
   try {
-    programDetail.value = await apiRequest(`/api/v1/schema-map/programs/${programId}`)
+    const res = await apiRequest(`/api/v1/schema-map/programs/${programId}`)
+    if (reqId === programDetailSeq) {
+      programDetail.value = res
+    }
   } catch (err) {
-    ui.notify(err.message || 'Failed to load program details', 'error')
+    if (reqId === programDetailSeq) {
+      ui.notify(err.message || 'Failed to load program details', 'error')
+    }
   } finally {
-    loadingProgramDetail.value = false
+    if (reqId === programDetailSeq) {
+      loadingProgramDetail.value = false
+    }
   }
 }
 
 async function loadProgramGraph(programId) {
   if (!programId) return
+  const reqId = ++programGraphSeq
   loadingProgramGraph.value = true
   try {
     const maxItems = programViewMode.value === 'map' ? 20 : 14
@@ -4664,11 +5063,18 @@ async function loadProgramGraph(programId) {
       max_tables: String(maxItems),
       max_programs: String(maxItems)
     })
-    programGraph.value = await apiRequest(`/api/v1/schema-map/programs/${programId}/graph?${qs.toString()}`)
+    const res = await apiRequest(`/api/v1/schema-map/programs/${programId}/graph?${qs.toString()}`)
+    if (reqId === programGraphSeq) {
+      programGraph.value = res
+    }
   } catch {
-    programGraph.value = null
+    if (reqId === programGraphSeq) {
+      programGraph.value = null
+    }
   } finally {
-    loadingProgramGraph.value = false
+    if (reqId === programGraphSeq) {
+      loadingProgramGraph.value = false
+    }
   }
 }
 
@@ -4725,6 +5131,7 @@ function switchMainTab(tab) {
       }
     }
   }
+  syncUrlQuery()
 }
 
 function jumpToTable(tableId) {
@@ -5110,14 +5517,182 @@ async function importSnapshotFile(file) {
   }
 }
 
+// Gene - Dec 22, 2026: URL deep-linking, clipboard copy helpers, and keyboard shortcuts (/ to search, Esc to close)
+function buildUrlQueryObject() {
+  const query = {}
+  if (mainTab.value !== 'tables') query.tab = mainTab.value
+  if (mainTab.value === 'tables') {
+    if (tableViewMode.value !== 'split') query.view = tableViewMode.value
+    if (selectedTableId.value) query.table = String(selectedTableId.value)
+    if (selectedColumnId.value) {
+      query.col = String(selectedColumnId.value)
+      if (columnDetailTab.value !== 'map') query.sub = columnDetailTab.value
+    } else if (detailTab.value !== 'map') {
+      query.sub = detailTab.value
+    }
+  } else if (mainTab.value === 'programs') {
+    if (programViewMode.value !== 'split') query.view = programViewMode.value
+    if (selectedProgramId.value) query.prog = String(selectedProgramId.value)
+    if (programDetailTab.value !== 'map') query.sub = programDetailTab.value
+  } else if (mainTab.value === 'sql') {
+    if (selectedProgramId.value) query.prog = String(selectedProgramId.value)
+  }
+  return query
+}
+
+function sameQuery(a, b) {
+  const keysA = Object.keys(a).sort()
+  const keysB = Object.keys(b).sort()
+  if (keysA.length !== keysB.length) return false
+  return keysA.every((k) => String(a[k] ?? '') === String(b[k] ?? ''))
+}
+
+function syncUrlQuery() {
+  if (hydratingFromUrl) return
+  const nextQuery = buildUrlQueryObject()
+  if (sameQuery(route.query, nextQuery)) return
+  router.replace({ query: nextQuery }).catch(() => {})
+}
+
+async function copyText(text, label, key = '') {
+  try {
+    if (navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(text)
+    } else {
+      const ta = document.createElement('textarea')
+      ta.value = text
+      ta.style.position = 'fixed'
+      ta.style.opacity = '0'
+      document.body.appendChild(ta)
+      ta.select()
+      document.execCommand('copy')
+      ta.remove()
+    }
+    if (key) {
+      copiedKey.value = key
+      clearTimeout(copiedTimer)
+      copiedTimer = setTimeout(() => { copiedKey.value = '' }, 1500)
+    }
+    ui.notify(`${label} copied.`, 'success')
+  } catch {
+    ui.notify(`Unable to copy ${label.toLowerCase()}.`, 'error')
+  }
+}
+
+function copyShareLink(key = '') {
+  const url = new URL(window.location.href)
+  url.search = ''
+  const qObj = buildUrlQueryObject()
+  for (const [k, v] of Object.entries(qObj)) {
+    url.searchParams.set(k, String(v))
+  }
+  copyText(url.toString(), 'Link', key)
+}
+
+function handleSchemaKeydown(e) {
+  if (e.defaultPrevented) return
+  if (e.key === 'Escape') {
+    if (usagesModalLink.value) { usagesModalLink.value = null; return }
+    if (passwordPromptFolder.value) { passwordPromptFolder.value = null; return }
+    if (folderModalOpen.value && !savingFolder.value) { folderModalOpen.value = false; return }
+    if (modalMode.value && !scanning.value) { modalMode.value = null; return }
+    if (drawerOpen.value) { drawerOpen.value = false; return }
+    if (programDrawerOpen.value) { programDrawerOpen.value = false; return }
+    return
+  }
+  if (e.key === '/' && !e.ctrlKey && !e.metaKey && !e.altKey) {
+    const tag = (e.target?.tagName || '').toUpperCase()
+    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || e.target?.isContentEditable) return
+    const targetRef =
+      mainTab.value === 'tables'
+        ? (tableViewMode.value === 'grid'
+            ? tableGridSearchRef.value
+            : tableViewMode.value === 'map'
+              ? tableMapSearchRef.value
+              : tableSearchRef.value)
+        : mainTab.value === 'links'
+          ? linkSearchRef.value
+          : mainTab.value === 'sql'
+            ? sqlSearchRef.value
+            : (programViewMode.value === 'grid'
+                ? programGridSearchRef.value
+                : programViewMode.value === 'map'
+                  ? programMapSearchRef.value
+                  : programSearchRef.value)
+    if (targetRef && typeof targetRef.focus === 'function') {
+      e.preventDefault()
+      targetRef.focus()
+      if (typeof targetRef.select === 'function') targetRef.select()
+    }
+  }
+}
+
+async function hydrateFromRouteQuery() {
+  const q = route.query
+  const qTab = ['tables', 'links', 'programs', 'sql'].includes(String(q.tab || '')) ? String(q.tab) : 'tables'
+  const qView = ['split', 'grid', 'map'].includes(String(q.view || '')) ? String(q.view) : 'split'
+  const qSub = typeof q.sub === 'string' ? q.sub : ''
+  const parsePosInt = (v) => {
+    const n = Number(v)
+    return Number.isInteger(n) && n > 0 ? n : null
+  }
+  const qTable = parsePosInt(q.table)
+  const qCol = parsePosInt(q.col)
+  const qProg = parsePosInt(q.prog)
+
+  hydratingFromUrl = true
+  try {
+    mainTab.value = qTab
+    if (qTab === 'tables') {
+      tableViewMode.value = qView
+      if (qTable && qCol && ['map', 'connections', 'programs', 'indexes'].includes(qSub)) {
+        columnDetailTab.value = qSub
+      } else if (!qCol && ['map', 'columns', 'connections', 'indexes', 'usage'].includes(qSub)) {
+        detailTab.value = qSub
+      }
+      await loadTables({ append: false, skipAutoSelect: Boolean(qTable) })
+      if (qTable && qCol) {
+        await selectColumn(qTable, qCol, { openDrawer: qView === 'grid', tab: columnDetailTab.value })
+      } else if (qTable) {
+        await selectTable(qTable, { openDrawer: qView === 'grid' })
+      }
+    } else if (qTab === 'links') {
+      await loadLinks()
+    } else if (qTab === 'programs') {
+      programViewMode.value = qView
+      if (['map', 'sql', 'tables', 'calls', 'links'].includes(qSub)) {
+        programDetailTab.value = qSub
+      }
+      await loadPrograms({ append: false, skipAutoSelect: Boolean(qProg) })
+      if (qProg) {
+        await selectProgram(qProg, { openDrawer: qView === 'grid', tab: programDetailTab.value })
+      }
+    } else if (qTab === 'sql') {
+      sqlActiveProgramExpanded.value = true
+      if ((scan.value?.sql_tasks_count || 0) > 0 && !qProg) {
+        programFilters.has_sql = 'yes'
+      }
+      await loadPrograms({ append: false, skipAutoSelect: Boolean(qProg) })
+      if (qProg) {
+        await selectProgram(qProg, { tab: 'sql' })
+      }
+    }
+  } finally {
+    hydratingFromUrl = false
+  }
+}
+
 onBeforeUnmount(() => {
   stopSnapshotUploadTimer()
+  clearTimeout(copiedTimer)
+  window.removeEventListener('keydown', handleSchemaKeydown)
 })
 
 onMounted(async () => {
+  window.addEventListener('keydown', handleSchemaKeydown)
   await Promise.all([loadSummary(), loadFolders()])
   if (scan.value) {
-    await loadTables()
+    await hydrateFromRouteQuery()
   }
 })
 </script>

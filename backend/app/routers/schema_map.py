@@ -13,7 +13,7 @@ from pydantic import BaseModel, Field
 from ..auth import require_menu, require_permission
 from ..config import get_settings
 from ..database import get_db, utc_now_iso
-from ..services.audit_service import log_audit
+from ..services.audit_service import compute_field_changes, format_changes_summary, log_audit
 # Gene - Dec 21, 2026: resolve DB-overridden schema scan paths and scanner binary at request time
 from ..services.runtime_config import (
     resolve_schema_scan_allowed_root,
@@ -105,10 +105,13 @@ def _save_setting(conn, key: str, value: str) -> None:
 
 
 def _safe_json_list(raw: str | None) -> list[Any]:
+    # Gene - Dec 22, 2026: Handle None and TypeError consistently with the removed duplicate helper
+    if not raw:
+        return []
     try:
-        val = json.loads(raw or "[]")
+        val = json.loads(raw)
         return val if isinstance(val, list) else []
-    except json.JSONDecodeError:
+    except (json.JSONDecodeError, TypeError):
         return []
 
 
@@ -400,6 +403,8 @@ def list_schema_tables(
     sort: str = Query(default="connections"),
     page: int = Query(default=1, ge=1),
     page_size: int = Query(default=40, ge=10, le=200),
+    # Gene - Dec 22, 2026: Allow Split List and Full Map to skip Card Grid preview queries
+    include_previews: bool = Query(default=True),
     user=Depends(require_menu("schema_map")),
     conn=Depends(get_db),
 ):
@@ -412,14 +417,32 @@ def list_schema_tables(
     params: list[Any] = [scan_id]
 
     term = q.strip()
+    like = ""
     if term:
         like = f"%{term}%"
-        where.append(
-            "(t.name LIKE ? OR t.physical_name LIKE ? OR EXISTS ("
-            "SELECT 1 FROM schema_columns c WHERE c.table_id = t.id AND (c.name LIKE ? OR c.db_column_name LIKE ?)"
-            "))"
-        )
-        params.extend([like, like, like, like])
+        # Gene - Dec 22, 2026: Pre-resolve matching column table_ids using idx_schema_cols_table instead of correlated EXISTS
+        col_tids = [
+            int(r[0])
+            for r in conn.execute(
+                "SELECT DISTINCT table_id FROM schema_columns WHERE scan_id = ? AND (name LIKE ? OR db_column_name LIKE ?)",
+                (scan_id, like, like),
+            ).fetchall()
+        ]
+        if 0 < len(col_tids) <= 400:
+            cph = ",".join("?" for _ in col_tids)
+            where.append(f"(t.name LIKE ? OR t.physical_name LIKE ? OR t.id IN ({cph}))")
+            params.extend([like, like, *col_tids])
+        elif len(col_tids) > 400:
+            where.append(
+                "(t.name LIKE ? OR t.physical_name LIKE ? OR t.id IN ("
+                "SELECT DISTINCT c.table_id FROM schema_columns c "
+                "WHERE c.scan_id = ? AND (c.name LIKE ? OR c.db_column_name LIKE ?)"
+                "))"
+            )
+            params.extend([like, like, scan_id, like, like])
+        else:
+            where.append("(t.name LIKE ? OR t.physical_name LIKE ?)")
+            params.extend([like, like])
 
     if data_source:
         if data_source == "(Unspecified)":
@@ -485,13 +508,22 @@ def list_schema_tables(
     ).fetchall()
     # Gene - Dec 19, 2026: Attach top connected peer tables and top using programs for Card Grid previews
     table_ids = [int(r["id"]) for r in rows]
-    peers_map = _fetch_top_peers_for_tables(conn, scan_id, table_ids)
-    top_progs_map = _fetch_top_programs_for_tables(conn, scan_id, table_ids)
+    # Gene - Dec 22, 2026: Skip peer/program previews when not requested and attach matched columns when searching
+    peers_map = _fetch_top_peers_for_tables(conn, scan_id, table_ids) if include_previews else {}
+    top_progs_map = _fetch_top_programs_for_tables(conn, scan_id, table_ids) if include_previews else {}
+    matched_cols_map, matched_cols_totals = (
+        _fetch_matched_columns_for_tables(conn, scan_id, table_ids, like, limit_per_table=5)
+        if term
+        else ({}, {})
+    )
     items = []
     for r in rows:
+        tid = int(r["id"])
         item = _serialize_table_row(r)
-        item["connected_tables"] = peers_map.get(int(r["id"]), [])
-        item["top_programs"] = top_progs_map.get(int(r["id"]), [])
+        item["connected_tables"] = peers_map.get(tid, [])
+        item["top_programs"] = top_progs_map.get(tid, [])
+        item["matched_columns"] = matched_cols_map.get(tid, [])
+        item["matched_columns_total"] = matched_cols_totals.get(tid, 0)
         items.append(item)
     return {
         "items": items,
@@ -548,7 +580,59 @@ def _fetch_top_programs_for_tables(
     return result
 
 
-def _fetch_top_programs_for_links(conn, link_ids: list[int], limit_per_link: int = 4) -> dict[int, list[str]]:
+def _fetch_matched_columns_for_tables(
+    conn,
+    scan_id: int,
+    table_ids: list[int],
+    like: str,
+    limit_per_table: int = 5,
+) -> tuple[dict[int, list[dict[str, Any]]], dict[int, int]]:
+    # Gene - Dec 22, 2026: Load matching column chips for the current page of searched tables
+    if not table_ids or not like:
+        return {}, {}
+    matched_map: dict[int, list[dict[str, Any]]] = {}
+    totals_map: dict[int, int] = {}
+    for start in range(0, len(table_ids), 400):
+        chunk = table_ids[start : start + 400]
+        ph = ",".join("?" for _ in chunk)
+        rows = conn.execute(
+            f"""
+            SELECT *
+            FROM schema_columns
+            WHERE scan_id = ? AND table_id IN ({ph})
+              AND (name LIKE ? OR db_column_name LIKE ?)
+            ORDER BY table_id ASC, ordinal ASC, id ASC
+            """,
+            [scan_id, *chunk, like, like],
+        ).fetchall()
+        for r in rows:
+            tid = int(r["table_id"])
+            totals_map[tid] = totals_map.get(tid, 0) + 1
+            lst = matched_map.setdefault(tid, [])
+            if len(lst) < limit_per_table:
+                # Gene - Dec 22, 2026: Tolerate pre-migration snapshots lacking cached column counters
+                rkeys = r.keys() if hasattr(r, "keys") else ()
+                lst.append(
+                    {
+                        "id": int(r["id"]),
+                        "name": r["name"],
+                        "db_column_name": r["db_column_name"] or "",
+                        "ordinal": int(r["ordinal"] or 0),
+                        "outgoing_link_count": int(r["outgoing_link_count"] or 0) if "outgoing_link_count" in rkeys else 0,
+                        "incoming_link_count": int(r["incoming_link_count"] or 0) if "incoming_link_count" in rkeys else 0,
+                        "program_usage_count": int(r["program_usage_count"] or 0) if "program_usage_count" in rkeys else 0,
+                        "write_program_count": int(r["write_program_count"] or 0) if "write_program_count" in rkeys else 0,
+                    }
+                )
+    return matched_map, totals_map
+
+
+def _fetch_top_programs_for_links(
+    conn,
+    link_ids: list[int],
+    limit_per_link: int = 4,
+    scan_id: int | None = None,
+) -> dict[int, list[str]]:
     if not link_ids:
         return {}
     out: dict[int, list[str]] = {}
@@ -556,15 +640,27 @@ def _fetch_top_programs_for_links(conn, link_ids: list[int], limit_per_link: int
     for start in range(0, len(link_ids), 400):
         chunk = link_ids[start : start + 400]
         ph = ",".join("?" for _ in chunk)
-        rows = conn.execute(
-            f"""
-            SELECT DISTINCT link_id, program_name
-            FROM schema_link_usages
-            WHERE link_id IN ({ph})
-            ORDER BY link_id ASC, program_name ASC
-            """,
-            chunk,
-        ).fetchall()
+        # Gene - Dec 22, 2026: Include scan_id predicate when provided to hit idx_schema_link_usages_link
+        if scan_id is not None:
+            rows = conn.execute(
+                f"""
+                SELECT DISTINCT link_id, program_name
+                FROM schema_link_usages
+                WHERE scan_id = ? AND link_id IN ({ph})
+                ORDER BY link_id ASC, program_name ASC
+                """,
+                [scan_id, *chunk],
+            ).fetchall()
+        else:
+            rows = conn.execute(
+                f"""
+                SELECT DISTINCT link_id, program_name
+                FROM schema_link_usages
+                WHERE link_id IN ({ph})
+                ORDER BY link_id ASC, program_name ASC
+                """,
+                chunk,
+            ).fetchall()
         for r in rows:
             lst = out.setdefault(r["link_id"], [])
             if len(lst) < limit_per_link:
@@ -950,7 +1046,8 @@ def _fetch_column_program_usages(
             col_re = re.compile(
                 r"(?i)(?:^|[^A-Za-z0-9_])(?:" + "|".join(re.escape(n) for n in match_names) + r")(?=$|[^A-Za-z0-9_])"
             )
-            like_clause = " OR ".join("LOWER(pt.sql_text) LIKE ?" for _ in match_names)
+            # Gene - Dec 22, 2026: SQLite LIKE is ASCII case-insensitive; avoid LOWER(sql_text) allocation
+            like_clause = " OR ".join("pt.sql_text LIKE ?" for _ in match_names)
             like_params = [f"%{n}%" for n in match_names]
             match_set = set(match_names)
             for start in range(0, len(tu_pids), 300):
@@ -972,7 +1069,11 @@ def _fetch_column_program_usages(
                     [scan_id, *chunk, *like_params],
                 ).fetchall()
                 for r in sql_rows:
-                    cleaned = _strip_sql_literals(str(r["sql_text"] or ""))
+                    # Gene - Dec 22, 2026: Reject substring false positives before stripping SQL literals
+                    raw_sql = str(r["sql_text"] or "")
+                    if not col_re.search(raw_sql):
+                        continue
+                    cleaned = _strip_sql_literals(raw_sql)
                     if not col_re.search(cleaned):
                         continue
                     pid = int(r["program_id"])
@@ -1076,7 +1177,8 @@ def get_schema_table_detail(
     ).fetchall()
 
     all_link_ids = [r["id"] for r in out_rows] + [r["id"] for r in in_rows]
-    top_progs = _fetch_top_programs_for_links(conn, all_link_ids)
+    # Gene - Dec 22, 2026: Pass scan_id to use idx_schema_link_usages_link
+    top_progs = _fetch_top_programs_for_links(conn, all_link_ids, scan_id=scan_id)
 
     outgoing = [_serialize_link_row(r, table_info["name"], r["peer_name"], top_progs.get(r["id"], [])) for r in out_rows]
     incoming = [_serialize_link_row(r, r["peer_name"], table_info["name"], top_progs.get(r["id"], [])) for r in in_rows]
@@ -1319,7 +1421,8 @@ def get_column_detail(
         ).fetchall()
 
     all_link_ids = [r["id"] for r in out_rows] + [r["id"] for r in in_rows]
-    top_progs = _fetch_top_programs_for_links(conn, all_link_ids)
+    # Gene - Dec 22, 2026: Pass scan_id to use idx_schema_link_usages_link
+    top_progs = _fetch_top_programs_for_links(conn, all_link_ids, scan_id=scan_id)
     outgoing = [_serialize_link_row(r, table_info["name"], r["peer_name"], top_progs.get(r["id"], [])) for r in out_rows]
     incoming = [_serialize_link_row(r, r["peer_name"], table_info["name"], top_progs.get(r["id"], [])) for r in in_rows]
 
@@ -2081,10 +2184,11 @@ def list_schema_links(
         params.extend([tlike, tlike])
     if program.strip():
         plike = f"%{program.strip()}%"
+        # Gene - Dec 22, 2026: Filter by scan_id in IN subquery so SQLite uses idx_schema_link_usages_link
         where.append(
-            "EXISTS (SELECT 1 FROM schema_link_usages u WHERE u.link_id = l.id AND (u.program_name LIKE ? OR u.program_file LIKE ?))"
+            "l.id IN (SELECT DISTINCT lu.link_id FROM schema_link_usages lu WHERE lu.scan_id = ? AND (lu.program_name LIKE ? OR lu.program_file LIKE ?))"
         )
-        params.extend([plike, plike])
+        params.extend([scan_id, plike, plike])
     if via and via != "all":
         where.append("l.via_kinds_json LIKE ?")
         params.append(f'%"{via}"%')
@@ -2121,7 +2225,8 @@ def list_schema_links(
         """,
         [*params, page_size, offset],
     ).fetchall()
-    top_progs = _fetch_top_programs_for_links(conn, [r["id"] for r in rows])
+    # Gene - Dec 22, 2026: Pass scan_id to use idx_schema_link_usages_link
+    top_progs = _fetch_top_programs_for_links(conn, [r["id"] for r in rows], scan_id=scan_id)
     return {
         "items": [_serialize_link_row(r, r["from_table"], r["to_table"], top_progs.get(r["id"], [])) for r in rows],
         "total": total,
@@ -2209,16 +2314,26 @@ def _fetch_program_previews(
             elif is_write:
                 entry["access_mode"] = "W"
 
+        # Gene - Dec 22, 2026: Split OR into UNION ALL so SQLite hits both from/to indexes, then dedupe by call id
         crows = conn.execute(
             f"""
-            SELECT from_program_id, from_program_name, to_program_id, to_program_name, call_kind
+            SELECT id, from_program_id, from_program_name, to_program_id, to_program_name, call_kind
             FROM schema_program_calls
-            WHERE scan_id = ? AND (from_program_id IN ({ph}) OR to_program_id IN ({ph}))
+            WHERE scan_id = ? AND from_program_id IN ({ph})
+            UNION ALL
+            SELECT id, from_program_id, from_program_name, to_program_id, to_program_name, call_kind
+            FROM schema_program_calls
+            WHERE scan_id = ? AND to_program_id IN ({ph})
             """,
-            [scan_id, *chunk, *chunk],
+            [scan_id, *chunk, scan_id, *chunk],
         ).fetchall()
         chunk_set = set(chunk)
+        seen_call_ids: set[int] = set()
         for r in crows:
+            cid = int(r["id"])
+            if cid in seen_call_ids:
+                continue
+            seen_call_ids.add(cid)
             fid = int(r["from_program_id"])
             tid = int(r["to_program_id"])
             if fid in chunk_set:
@@ -2266,17 +2381,6 @@ def _fetch_program_previews(
     return out_tables, out_calls
 
 
-# Gene - Dec, 19, 2026: parse JSON list columns without crashing on empty or bad text
-def _safe_json_list(raw: str | None) -> list[Any]:
-    if not raw:
-        return []
-    try:
-        parsed = json.loads(raw)
-        return parsed if isinstance(parsed, list) else []
-    except (json.JSONDecodeError, TypeError):
-        return []
-
-
 @router.get("/programs")
 def list_schema_programs(
     q: str = Query(default="", max_length=150),
@@ -2291,6 +2395,8 @@ def list_schema_programs(
     sort: str = Query(default="id"),
     page: int = Query(default=1, ge=1),
     page_size: int = Query(default=40, ge=10, le=200),
+    # Gene - Dec 22, 2026: Allow Split List and SQL Converter picker to skip Card Grid preview queries
+    include_previews: bool = Query(default=True),
     user=Depends(require_menu("schema_map")),
     conn=Depends(get_db),
 ):
@@ -2306,14 +2412,59 @@ def list_schema_programs(
         # Gene - Dec 21, 2026: allow '#1234' style program ID lookups in search
         id_term = term[1:].strip() if term.startswith("#") else term
         like = f"%{term}%"
-        where.append(
-            "(p.name LIKE ? OR p.filename LIKE ? OR p.folder_name LIKE ? OR p.public_name LIKE ? "
-            "OR CAST(p.program_id AS TEXT) = ? OR EXISTS ("
-            "SELECT 1 FROM schema_table_usages u JOIN schema_tables t ON t.id = u.table_id "
-            "WHERE u.scan_id = p.scan_id AND u.program_id = p.program_id AND (t.name LIKE ? OR t.physical_name LIKE ?)"
-            "))"
-        )
-        params.extend([like, like, like, like, id_term, like, like])
+        # Gene - Dec 22, 2026: Pre-resolve matching table_ids and program_ids to hit idx_schema_table_usages_table
+        tids = [
+            int(r[0])
+            for r in conn.execute(
+                "SELECT id FROM schema_tables WHERE scan_id = ? AND (name LIKE ? OR physical_name LIKE ?)",
+                (scan_id, like, like),
+            ).fetchall()
+        ]
+        if not tids:
+            where.append(
+                "(p.name LIKE ? OR p.filename LIKE ? OR p.folder_name LIKE ? OR p.public_name LIKE ? "
+                "OR CAST(p.program_id AS TEXT) = ?)"
+            )
+            params.extend([like, like, like, like, id_term])
+        elif len(tids) <= 300:
+            tph = ",".join("?" for _ in tids)
+            matched_pids = [
+                int(r[0])
+                for r in conn.execute(
+                    f"SELECT DISTINCT program_id FROM schema_table_usages WHERE scan_id = ? AND table_id IN ({tph})",
+                    [scan_id, *tids],
+                ).fetchall()
+            ]
+            if 0 < len(matched_pids) <= 400:
+                pph = ",".join("?" for _ in matched_pids)
+                where.append(
+                    "(p.name LIKE ? OR p.filename LIKE ? OR p.folder_name LIKE ? OR p.public_name LIKE ? "
+                    f"OR CAST(p.program_id AS TEXT) = ? OR p.program_id IN ({pph}))"
+                )
+                params.extend([like, like, like, like, id_term, *matched_pids])
+            elif len(matched_pids) > 400:
+                where.append(
+                    "(p.name LIKE ? OR p.filename LIKE ? OR p.folder_name LIKE ? OR p.public_name LIKE ? "
+                    "OR CAST(p.program_id AS TEXT) = ? OR p.program_id IN ("
+                    f"SELECT DISTINCT u.program_id FROM schema_table_usages u WHERE u.scan_id = ? AND u.table_id IN ({tph})"
+                    "))"
+                )
+                params.extend([like, like, like, like, id_term, scan_id, *tids])
+            else:
+                where.append(
+                    "(p.name LIKE ? OR p.filename LIKE ? OR p.folder_name LIKE ? OR p.public_name LIKE ? "
+                    "OR CAST(p.program_id AS TEXT) = ?)"
+                )
+                params.extend([like, like, like, like, id_term])
+        else:
+            where.append(
+                "(p.name LIKE ? OR p.filename LIKE ? OR p.folder_name LIKE ? OR p.public_name LIKE ? "
+                "OR CAST(p.program_id AS TEXT) = ? OR EXISTS ("
+                "SELECT 1 FROM schema_table_usages u JOIN schema_tables t ON t.id = u.table_id "
+                "WHERE u.scan_id = p.scan_id AND u.program_id = p.program_id AND (t.name LIKE ? OR t.physical_name LIKE ?)"
+                "))"
+            )
+            params.extend([like, like, like, like, id_term, like, like])
 
     if folder:
         if folder == "__root__":
@@ -2380,7 +2531,8 @@ def list_schema_programs(
         [*params, page_size, offset],
     ).fetchall()
     pids = [int(r["program_id"]) for r in rows]
-    tables_map, calls_map = _fetch_program_previews(conn, scan_id, pids)
+    # Gene - Dec 22, 2026: Skip Card Grid preview queries when include_previews is false
+    tables_map, calls_map = _fetch_program_previews(conn, scan_id, pids) if include_previews else ({}, {})
     return {
         "items": [
             {
@@ -3319,6 +3471,45 @@ def create_schema_scan_folder(
     )
     folder_id = int(cur.lastrowid)
     row = conn.execute("SELECT * FROM schema_scan_folders WHERE id = ?", (folder_id,)).fetchone()
+    # Gene - Dec 22, 2026: Record initial saved scan folder snapshot (never SQL passwords)
+    create_changes = compute_field_changes(
+        None,
+        {
+            "name": body.name.strip(),
+            "source_dir": str(validated),
+            "include_unused": bool(body.include_unused),
+            "include_orphans": bool(body.include_orphans),
+            "sync_sql": bool(body.sync_sql),
+            "sql_server": body.sql_server.strip(),
+            "sql_database": body.sql_database.strip(),
+            "sql_auth_mode": body.sql_auth_mode,
+            "sql_user": body.sql_user.strip(),
+            "is_default": bool(make_default),
+        },
+        fields=(
+            "name",
+            "source_dir",
+            "include_unused",
+            "include_orphans",
+            "sync_sql",
+            "sql_server",
+            "sql_database",
+            "sql_auth_mode",
+            "sql_user",
+            "is_default",
+        ),
+        labels={
+            "source_dir": "Source Folder",
+            "include_unused": "Include Unused",
+            "include_orphans": "Include Orphans",
+            "sync_sql": "Sync SQL",
+            "sql_server": "SQL Server",
+            "sql_database": "SQL Database",
+            "sql_auth_mode": "SQL Auth Mode",
+            "sql_user": "SQL User",
+            "is_default": "Default",
+        },
+    )
     log_audit(
         conn,
         action="schema_map.folder_create",
@@ -3328,6 +3519,7 @@ def create_schema_scan_folder(
         summary=f"Added saved scan folder '{body.name.strip()}' ({validated})",
         user=user,
         request=request,
+        details={"changes": create_changes},
     )
     return {"folder": _serialize_folder_row(row, settings, conn)}
 
@@ -3381,15 +3573,66 @@ def update_schema_scan_folder(
         ),
     )
     row = conn.execute("SELECT * FROM schema_scan_folders WHERE id = ?", (folder_id,)).fetchone()
+    # Gene - Dec 22, 2026: Capture structured Before/After diffs for saved scan folder (never SQL passwords)
+    field_changes = compute_field_changes(
+        {
+            "name": existing["name"],
+            "source_dir": existing["source_dir"],
+            "include_unused": bool(existing["include_unused"]),
+            "include_orphans": bool(existing["include_orphans"]),
+            "sync_sql": bool(existing["sync_sql"]),
+            "sql_server": existing["sql_server"],
+            "sql_database": existing["sql_database"],
+            "sql_auth_mode": existing["sql_auth_mode"],
+            "sql_user": existing["sql_user"],
+            "is_default": bool(existing["is_default"]),
+        },
+        {
+            "name": body.name.strip(),
+            "source_dir": str(validated),
+            "include_unused": bool(body.include_unused),
+            "include_orphans": bool(body.include_orphans),
+            "sync_sql": bool(body.sync_sql),
+            "sql_server": body.sql_server.strip(),
+            "sql_database": body.sql_database.strip(),
+            "sql_auth_mode": body.sql_auth_mode,
+            "sql_user": body.sql_user.strip(),
+            "is_default": bool(make_default),
+        },
+        fields=(
+            "name",
+            "source_dir",
+            "include_unused",
+            "include_orphans",
+            "sync_sql",
+            "sql_server",
+            "sql_database",
+            "sql_auth_mode",
+            "sql_user",
+            "is_default",
+        ),
+        labels={
+            "source_dir": "Source Folder",
+            "include_unused": "Include Unused",
+            "include_orphans": "Include Orphans",
+            "sync_sql": "Sync SQL",
+            "sql_server": "SQL Server",
+            "sql_database": "SQL Database",
+            "sql_auth_mode": "SQL Auth Mode",
+            "sql_user": "SQL User",
+            "is_default": "Default",
+        },
+    )
     log_audit(
         conn,
         action="schema_map.folder_update",
         entity_type="schema_scan_folder",
         entity_id=str(folder_id),
         target_label=body.name.strip(),
-        summary=f"Updated saved scan folder '{body.name.strip()}'",
+        summary=format_changes_summary(f"Updated saved scan folder '{body.name.strip()}'", field_changes),
         user=user,
         request=request,
+        details={"changes": field_changes},
     )
     return {"folder": _serialize_folder_row(row, settings, conn)}
 

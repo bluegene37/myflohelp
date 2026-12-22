@@ -6,7 +6,13 @@
       class="fixed inset-0 z-[70] flex items-start justify-center bg-black/50 p-4 pt-[8vh] backdrop-blur-sm"
       @click.self="search.closePalette()"
     >
-      <div class="w-full max-w-2xl overflow-hidden rounded-2xl border border-[#DCEAE2] bg-white shadow-2xl dark:border-[#1E332B] dark:bg-[#121F1A]">
+      <!-- Gene - Dec 22, 2026: Mark CommandPalette container as an accessible modal dialog -->
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-label="Search myFLO Help Center"
+        class="w-full max-w-2xl overflow-hidden rounded-2xl border border-[#DCEAE2] bg-white shadow-2xl dark:border-[#1E332B] dark:bg-[#121F1A]"
+      >
         <!-- Mode Tabs (when AI is configured) -->
         <div class="flex items-center justify-between border-b border-[#E2EDE7] px-4 py-2 dark:border-[#1E332B]">
           <div class="flex items-center gap-1.5">
@@ -36,6 +42,7 @@
           <button
             type="button"
             @click="search.closePalette()"
+            aria-label="Close search"
             class="rounded-md p-1 text-[#4B6359] hover:bg-[#ECF7F1] dark:text-[#98B3A7]"
           >
             <X class="h-4 w-4" />

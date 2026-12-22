@@ -32,7 +32,8 @@
       </div>
     </footer>
 
-    <CommandPalette v-if="!route.meta.chromeless" />
+    <!-- Gene - Dec 22, 2026: Mount CommandPalette lazily on first open to trim initial JS bundle -->
+    <CommandPalette v-if="!route.meta.chromeless && (search.paletteOpen || paletteActivated)" />
 
     <!-- Toast Container -->
     <div class="no-print fixed bottom-4 right-4 z-[90] flex flex-col gap-2">
@@ -52,7 +53,8 @@
 
 <script setup>
 // Gene - Dec 12, 2026: Global Ctrl+K shortcut handler and layout state
-import { computed, onBeforeUnmount, onMounted } from 'vue'
+// Gene - Dec 22, 2026: Async-load CommandPalette and defer search index load on Studio/login routes
+import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { useAuthStore } from '@/stores/auth'
 import { useRuntimeStore } from '@/stores/runtime'
@@ -60,7 +62,7 @@ import { useSearchStore } from '@/stores/search'
 import { useUiStore } from '@/stores/ui'
 import StagingBanner from '@/components/layout/StagingBanner.vue'
 import TopNav from '@/components/layout/TopNav.vue'
-import CommandPalette from '@/components/search/CommandPalette.vue'
+const CommandPalette = defineAsyncComponent(() => import('@/components/search/CommandPalette.vue'))
 
 const route = useRoute()
 const auth = useAuthStore()
@@ -69,6 +71,20 @@ const search = useSearchStore()
 const ui = useUiStore()
 
 const isStudioRoute = computed(() => route.path.startsWith('/studio'))
+const paletteActivated = ref(false)
+
+watch(
+  () => search.paletteOpen,
+  (open) => {
+    if (open) paletteActivated.value = true
+  }
+)
+
+watch(isStudioRoute, (inStudio) => {
+  if (!inStudio && !route.meta.chromeless && route.path !== '/login' && !search.indexLoaded) {
+    search.loadSearchIndex()
+  }
+})
 
 function handleGlobalKeydown(e) {
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
@@ -86,7 +102,10 @@ onMounted(() => {
   // Gene - Dec, 16, 2026: Check auth session in background without blocking public routes
   auth.fetchMe()
   runtime.loadRuntime()
-  search.loadSearchIndex()
+  // Gene - Dec 22, 2026: Skip eager search index fetch on Studio/login/chromeless routes
+  if (!isStudioRoute.value && !route.meta.chromeless && route.path !== '/login') {
+    search.loadSearchIndex()
+  }
 })
 
 onBeforeUnmount(() => {

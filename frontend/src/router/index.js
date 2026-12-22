@@ -4,11 +4,12 @@ import { useAuthStore } from '@/stores/auth'
 import { useUiStore } from '@/stores/ui'
 
 import HomeView from '@/views/HomeView.vue'
-import ArticleView from '@/views/ArticleView.vue'
-import SearchView from '@/views/SearchView.vue'
-import ContextRedirectView from '@/views/ContextRedirectView.vue'
-import EmbedView from '@/views/EmbedView.vue'
-import LoginView from '@/views/LoginView.vue'
+// Gene - Dec 22, 2026: Lazy-load non-home public routes so initial bundle stays lean
+const ArticleView = () => import('@/views/ArticleView.vue')
+const SearchView = () => import('@/views/SearchView.vue')
+const ContextRedirectView = () => import('@/views/ContextRedirectView.vue')
+const EmbedView = () => import('@/views/EmbedView.vue')
+const LoginView = () => import('@/views/LoginView.vue')
 // Gene - Dec, 17, 2026: Lazy-load password reset screen for email links
 const ResetPasswordView = () => import('@/views/ResetPasswordView.vue')
 // Gene - Dec 14, 2026: Lazy-load Staff Studio layout and views so TipTap/editor code stays out of public bundles
@@ -35,6 +36,8 @@ const WorkflowsView = () => import('@/views/WorkflowsView.vue')
 const StudioWorkflowsView = () => import('@/views/StudioWorkflowsView.vue')
 // Gene - Dec 19, 2026: Lazy-load Studio Database Map view
 const StudioSchemaMapView = () => import('@/views/StudioSchemaMapView.vue')
+// Gene - Dec 22, 2026: Lazy-load developer and admin Release Notes & Changelog view
+const StudioReleaseNotesView = () => import('@/views/StudioReleaseNotesView.vue')
 
 const routes = [
   { path: '/', name: 'home', component: HomeView },
@@ -68,6 +71,8 @@ const routes = [
       { path: 'access', name: 'studio-access', component: StudioAccessLevelsView, meta: { menuKey: 'access_levels', superAdminOnly: true } },
       { path: 'email-templates', name: 'studio-email-templates', component: StudioEmailTemplatesView, meta: { menuKey: 'email_templates', permission: 'email_templates.manage' } },
       { path: 'audit-logs', name: 'studio-audit-logs', component: StudioAuditLogsView, meta: { menuKey: 'audit_logs' } },
+      // Gene - Dec 22, 2026: Developer and admin only Release Notes & Changelog route
+      { path: 'release-notes', name: 'studio-release-notes', component: StudioReleaseNotesView, meta: { menuKey: 'release_notes' } },
       { path: 'settings', name: 'studio-settings', component: StudioSettingsView, meta: { menuKey: 'settings' } }
     ]
   },

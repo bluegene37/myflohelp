@@ -26,7 +26,7 @@ from ..models.schemas import (
     ArticleUpdateRequest,
     ScreenKeyItem,
 )
-from ..services.audit_service import log_audit
+from ..services.audit_service import compute_field_changes, format_changes_summary, log_audit
 from ..services.media_store import save_image_bytes
 # Gene - Dec, 19, 2026: share media category lookup and audience checks
 from .media import resolve_media_category
@@ -66,12 +66,18 @@ def serialize_article(
     row: sqlite3.Row,
     user: dict[str, Any] | None,
     include_content: bool = True,
+    preloaded_screen_keys: list[dict[str, Any]] | None = None,
+    preloaded_refs: dict[int, sqlite3.Row] | None = None,
+    preloaded_feedback: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Serialize an article row along with category info, screen keys, and safe companion/superseded links."""
-    sk_rows = conn.execute(
-        "SELECT screen_key, legacy_doc_id, is_primary FROM article_screen_keys WHERE article_id = ? ORDER BY is_primary DESC, id ASC",
-        (row["id"],),
-    ).fetchall()
+    if preloaded_screen_keys is not None:
+        sk_rows = preloaded_screen_keys
+    else:
+        sk_rows = conn.execute(
+            "SELECT screen_key, legacy_doc_id, is_primary FROM article_screen_keys WHERE article_id = ? ORDER BY is_primary DESC, id ASC",
+            (row["id"],),
+        ).fetchall()
 
     try:
         tags = json.loads(row["tags_json"] or "[]")
@@ -84,17 +90,23 @@ def serialize_article(
 
     superseded_by = None
     if row["superseded_by_id"]:
-        sup_row = conn.execute(
-            "SELECT * FROM articles WHERE id = ?", (row["superseded_by_id"],)
-        ).fetchone()
+        if preloaded_refs is not None:
+            sup_row = preloaded_refs.get(int(row["superseded_by_id"]))
+        else:
+            sup_row = conn.execute(
+                "SELECT * FROM articles WHERE id = ?", (row["superseded_by_id"],)
+            ).fetchone()
         if sup_row and can_view_article(user, sup_row):
             superseded_by = {"id": sup_row["id"], "slug": sup_row["slug"], "title": sup_row["title"]}
 
     companion = None
     if row["companion_article_id"]:
-        comp_row = conn.execute(
-            "SELECT * FROM articles WHERE id = ?", (row["companion_article_id"],)
-        ).fetchone()
+        if preloaded_refs is not None:
+            comp_row = preloaded_refs.get(int(row["companion_article_id"]))
+        else:
+            comp_row = conn.execute(
+                "SELECT * FROM articles WHERE id = ?", (row["companion_article_id"],)
+            ).fetchone()
         if comp_row and can_view_article(user, comp_row):
             companion = {
                 "id": comp_row["id"],
@@ -104,10 +116,13 @@ def serialize_article(
                 "doc_type": comp_row["doc_type"],
             }
 
-    fb_row = conn.execute(
-        "SELECT COUNT(*) AS cnt, COALESCE(AVG(rating), 0) AS avg_rating FROM article_feedback WHERE article_id = ?",
-        (row["id"],),
-    ).fetchone()
+    if preloaded_feedback is not None:
+        fb_row = preloaded_feedback
+    else:
+        fb_row = conn.execute(
+            "SELECT COUNT(*) AS cnt, COALESCE(AVG(rating), 0) AS avg_rating FROM article_feedback WHERE article_id = ?",
+            (row["id"],),
+        ).fetchone()
 
     data: dict[str, Any] = {
         "id": row["id"],
@@ -143,6 +158,71 @@ def serialize_article(
         data["content_md"] = row["content_md"]
         data["content_html"] = row["content_html"]
     return data
+
+
+def _serialize_articles_batch(
+    conn: sqlite3.Connection,
+    rows: list[sqlite3.Row],
+    user: dict[str, Any] | None,
+    include_content: bool = False,
+) -> list[dict[str, Any]]:
+    # Gene - Dec 22, 2026: Batch-load screen keys, feedback aggregates, and related articles to eliminate N+1 queries
+    if not rows:
+        return []
+    article_ids = [int(r["id"]) for r in rows]
+    ph = ",".join("?" for _ in article_ids)
+
+    sk_map: dict[int, list[dict[str, Any]]] = {aid: [] for aid in article_ids}
+    sk_rows = conn.execute(
+        f"SELECT article_id, screen_key, legacy_doc_id, is_primary FROM article_screen_keys WHERE article_id IN ({ph}) ORDER BY is_primary DESC, id ASC",
+        article_ids,
+    ).fetchall()
+    for sr in sk_rows:
+        sk_map.setdefault(int(sr["article_id"]), []).append(
+            {
+                "screen_key": sr["screen_key"],
+                "legacy_doc_id": sr["legacy_doc_id"],
+                "is_primary": sr["is_primary"],
+            }
+        )
+
+    fb_map: dict[int, dict[str, Any]] = {}
+    fb_rows = conn.execute(
+        f"SELECT article_id, COUNT(*) AS cnt, COALESCE(AVG(rating), 0) AS avg_rating FROM article_feedback WHERE article_id IN ({ph}) GROUP BY article_id",
+        article_ids,
+    ).fetchall()
+    for fr in fb_rows:
+        fb_map[int(fr["article_id"])] = {"cnt": fr["cnt"], "avg_rating": fr["avg_rating"]}
+
+    ref_ids = sorted(
+        {
+            int(ref_id)
+            for r in rows
+            for ref_id in (r["superseded_by_id"], r["companion_article_id"])
+            if ref_id
+        }
+    )
+    ref_map: dict[int, sqlite3.Row] = {}
+    for start in range(0, len(ref_ids), 400):
+        chunk = ref_ids[start : start + 400]
+        rph = ",".join("?" for _ in chunk)
+        ref_rows = conn.execute(f"SELECT * FROM articles WHERE id IN ({rph})", chunk).fetchall()
+        for rr in ref_rows:
+            ref_map[int(rr["id"])] = rr
+
+    zero_fb = {"cnt": 0, "avg_rating": 0}
+    return [
+        serialize_article(
+            conn,
+            r,
+            user,
+            include_content=include_content,
+            preloaded_screen_keys=sk_map.get(int(r["id"]), []),
+            preloaded_refs=ref_map,
+            preloaded_feedback=fb_map.get(int(r["id"]), zero_fb),
+        )
+        for r in rows
+    ]
 
 
 def get_article_row(conn: sqlite3.Connection, slug_or_id: str) -> sqlite3.Row | None:
@@ -269,7 +349,7 @@ def list_articles(
     ).fetchall()
 
     return {
-        "items": [serialize_article(conn, r, user, include_content=include_content) for r in rows],
+        "items": _serialize_articles_batch(conn, rows, user, include_content=include_content),
         "total": total,
         "page": page,
         "limit": effective_limit,
@@ -384,6 +464,50 @@ def create_article(body: ArticleCreateRequest, request: Request, user=Depends(re
         (art_id, body.title.strip(), body.content_md, body.change_note or "Created article", user["id"], now),
     )
     row = get_article_row(conn, str(art_id))
+    # Gene - Dec 22, 2026: Record structured initial field snapshot on article creation
+    create_changes = compute_field_changes(
+        None,
+        {
+            "title": body.title.strip(),
+            "slug": slug,
+            "summary": body.summary.strip(),
+            "category_id": body.category_id,
+            "audience": body.audience,
+            "doc_type": body.doc_type,
+            "status": body.status,
+            "is_workflow": bool(body.is_workflow),
+            "version_label": body.version_label,
+            "source_year": body.source_year,
+            "tags": body.tags,
+            "screen_keys": [sk.screen_key.strip().upper() for sk in body.screen_keys if sk.screen_key.strip()],
+            "content_md": body.content_md,
+        },
+        fields=(
+            "title",
+            "slug",
+            "summary",
+            "category_id",
+            "audience",
+            "doc_type",
+            "status",
+            "is_workflow",
+            "version_label",
+            "source_year",
+            "tags",
+            "screen_keys",
+            "content_md",
+        ),
+        labels={
+            "category_id": "Category ID",
+            "doc_type": "Doc Type",
+            "is_workflow": "Workflow",
+            "version_label": "Version",
+            "source_year": "Source Year",
+            "screen_keys": "Screen Keys",
+            "content_md": "Content",
+        },
+        long_text_fields={"content_md"},
+    )
     # Gene - Dec 17, 2026: Record article lifecycle and media actions in audit trail
     log_audit(
         conn,
@@ -394,7 +518,7 @@ def create_article(body: ArticleCreateRequest, request: Request, user=Depends(re
         summary=f"Created {body.status} article '{body.title.strip()}'",
         user=user,
         request=request,
-        details={"slug": slug, "audience": body.audience, "status": body.status},
+        details={"slug": slug, "audience": body.audience, "status": body.status, "changes": create_changes},
     )
     return serialize_article(conn, row, user, include_content=True)
 
@@ -463,7 +587,14 @@ def update_article(article_id: int, body: ArticleUpdateRequest, request: Request
         ),
     )
 
+    # Gene - Dec 22, 2026: Snapshot existing screen keys before replacement for field-level audit diff
+    before_screen_keys: list[str] = []
     if body.screen_keys is not None:
+        sk_before_rows = conn.execute(
+            "SELECT screen_key FROM article_screen_keys WHERE article_id = ? ORDER BY is_primary DESC, id ASC",
+            (article_id,),
+        ).fetchall()
+        before_screen_keys = [r["screen_key"] for r in sk_before_rows if r["screen_key"]]
         _replace_screen_keys(conn, article_id, body.screen_keys)
 
     save_article_content_and_sync(conn, article_id, content_md)
@@ -495,16 +626,99 @@ def update_article(article_id: int, body: ArticleUpdateRequest, request: Request
         for k in ("title", "slug", "summary", "category_id", "audience", "doc_type", "status", "is_workflow", "content_md", "tags", "screen_keys")
         if getattr(body, k) is not None
     ]
+    # Gene - Dec 22, 2026: Capture structured Before/After field diffs on article update
+    try:
+        old_tags = json.loads(existing["tags_json"] or "[]")
+    except json.JSONDecodeError:
+        old_tags = []
+    try:
+        new_tags = json.loads(tags_json or "[]")
+    except json.JSONDecodeError:
+        new_tags = []
+    before_snapshot = {
+        "title": existing["title"],
+        "slug": existing["slug"],
+        "summary": existing["summary"],
+        "category_id": existing["category_id"],
+        "audience": existing["audience"],
+        "doc_type": existing["doc_type"],
+        "status": existing["status"],
+        "is_workflow": bool(existing["is_workflow"]),
+        "version_label": existing["version_label"],
+        "source_year": existing["source_year"],
+        "superseded_by_id": existing["superseded_by_id"],
+        "companion_article_id": existing["companion_article_id"],
+        "tags": old_tags,
+        "content_md": existing["content_md"],
+    }
+    after_snapshot = {
+        "title": title,
+        "slug": slug,
+        "summary": summary,
+        "category_id": category_id,
+        "audience": audience,
+        "doc_type": doc_type,
+        "status": new_status,
+        "is_workflow": bool(is_workflow_val),
+        "version_label": version_label,
+        "source_year": source_year,
+        "superseded_by_id": superseded_id,
+        "companion_article_id": companion_id,
+        "tags": new_tags,
+        "content_md": content_md,
+    }
+    diff_fields = [
+        "title",
+        "slug",
+        "summary",
+        "category_id",
+        "audience",
+        "doc_type",
+        "status",
+        "is_workflow",
+        "version_label",
+        "source_year",
+        "superseded_by_id",
+        "companion_article_id",
+        "tags",
+        "content_md",
+    ]
+    if body.screen_keys is not None:
+        before_snapshot["screen_keys"] = before_screen_keys
+        after_snapshot["screen_keys"] = [sk.screen_key.strip().upper() for sk in body.screen_keys if sk.screen_key.strip()]
+        diff_fields.append("screen_keys")
+    field_changes = compute_field_changes(
+        before_snapshot,
+        after_snapshot,
+        fields=diff_fields,
+        labels={
+            "category_id": "Category ID",
+            "doc_type": "Doc Type",
+            "is_workflow": "Workflow",
+            "version_label": "Version",
+            "source_year": "Source Year",
+            "superseded_by_id": "Superseded By ID",
+            "companion_article_id": "Companion Article ID",
+            "screen_keys": "Screen Keys",
+            "content_md": "Content",
+        },
+        long_text_fields={"content_md"},
+    )
     log_audit(
         conn,
         action="article.update",
         entity_type="article",
         entity_id=article_id,
         target_label=title,
-        summary=f"Updated article '{title}' ({body.change_note or 'Updated'})",
+        summary=format_changes_summary(f"Updated article '{title}' ({body.change_note or 'Updated'})", field_changes),
         user=user,
         request=request,
-        details={"changed_fields": changed, "status": new_status, "change_note": body.change_note or ""},
+        details={
+            "changed_fields": changed,
+            "status": new_status,
+            "change_note": body.change_note or "",
+            "changes": field_changes,
+        },
     )
     return serialize_article(conn, row, user, include_content=True)
 
@@ -529,6 +743,13 @@ def transition_article_status(article_id: int, body: ArticleStatusRequest, reque
     )
     sync_article_fts(conn, article_id)
     row = get_article_row(conn, str(article_id))
+    # Gene - Dec 22, 2026: Record structured Before/After diff for status transition
+    status_changes = compute_field_changes(
+        {"status": existing["status"], "superseded_by_id": existing["superseded_by_id"]},
+        {"status": body.status, "superseded_by_id": sup_id},
+        fields=("status", "superseded_by_id"),
+        labels={"superseded_by_id": "Superseded By ID"},
+    )
     log_audit(
         conn,
         action="article.status",
@@ -538,7 +759,7 @@ def transition_article_status(article_id: int, body: ArticleStatusRequest, reque
         summary=f"Changed '{existing['title']}' status {existing['status']} -> {body.status}",
         user=user,
         request=request,
-        details={"from_status": existing["status"], "to_status": body.status},
+        details={"from_status": existing["status"], "to_status": body.status, "changes": status_changes},
     )
     return serialize_article(conn, row, user, include_content=False)
 
@@ -547,12 +768,25 @@ def transition_article_status(article_id: int, body: ArticleStatusRequest, reque
 # def delete_article(article_id: int, user=Depends(require_roles("admin", "editor")), conn=Depends(get_db)):
 def delete_article(article_id: int, request: Request, user=Depends(require_permission("articles.delete")), conn=Depends(get_db)):
     # Gene - Dec 15, 2026: Restrict permanent deletion to admin/editor with audience check
-    existing = conn.execute("SELECT id, title, audience FROM articles WHERE id = ?", (article_id,)).fetchone()
+    existing = conn.execute("SELECT id, title, slug, audience, status, doc_type FROM articles WHERE id = ?", (article_id,)).fetchone()
     if not existing:
         raise HTTPException(status_code=404, detail="Article not found")
     ensure_can_access_audience(user, existing["audience"])
     conn.execute("DELETE FROM articles WHERE id = ?", (article_id,))
     conn.execute("DELETE FROM articles_fts WHERE article_id = ?", (str(article_id),))
+    # Gene - Dec 22, 2026: Record deleted article summary fields in audit diff
+    delete_changes = compute_field_changes(
+        {
+            "title": existing["title"],
+            "slug": existing["slug"],
+            "audience": existing["audience"],
+            "status": existing["status"],
+            "doc_type": existing["doc_type"],
+        },
+        {},
+        fields=("title", "slug", "audience", "status", "doc_type"),
+        labels={"doc_type": "Doc Type"},
+    )
     log_audit(
         conn,
         action="article.delete",
@@ -562,7 +796,7 @@ def delete_article(article_id: int, request: Request, user=Depends(require_permi
         summary=f"Deleted article '{existing['title']}'",
         user=user,
         request=request,
-        details={"audience": existing["audience"]},
+        details={"audience": existing["audience"], "changes": delete_changes},
     )
     return {"ok": True}
 
@@ -682,6 +916,23 @@ def bulk_article_action(body: ArticleBulkActionRequest, request: Request, user=D
         if body.action == "delete":
             conn.execute("DELETE FROM articles WHERE id = ?", (aid,))
             conn.execute("DELETE FROM articles_fts WHERE article_id = ?", (str(aid),))
+            # Gene - Dec 22, 2026: Log per-article deletion event for record history drawer
+            del_changes = compute_field_changes(
+                {"title": existing["title"], "status": existing["status"], "audience": existing["audience"]},
+                {},
+                fields=("title", "status", "audience"),
+            )
+            log_audit(
+                conn,
+                action="article.delete",
+                entity_type="article",
+                entity_id=aid,
+                target_label=existing["title"],
+                summary=f"Deleted article '{existing['title']}' via bulk action",
+                user=user,
+                request=request,
+                details={"via": "bulk_action", "audience": existing["audience"], "changes": del_changes},
+            )
             updated += 1
             continue
 
@@ -692,6 +943,28 @@ def bulk_article_action(body: ArticleBulkActionRequest, request: Request, user=D
             (next_status, pub_at, user["id"], now, aid),
         )
         sync_article_fts(conn, aid)
+        # Gene - Dec 22, 2026: Log per-article status diff so bulk actions appear in record history
+        bulk_changes = compute_field_changes(
+            {"status": existing["status"]},
+            {"status": next_status},
+            fields=("status",),
+        )
+        log_audit(
+            conn,
+            action="article.status",
+            entity_type="article",
+            entity_id=aid,
+            target_label=existing["title"],
+            summary=f"Changed '{existing['title']}' status {existing['status']} -> {next_status} (bulk)",
+            user=user,
+            request=request,
+            details={
+                "via": "bulk_action",
+                "from_status": existing["status"],
+                "to_status": next_status,
+                "changes": bulk_changes,
+            },
+        )
         updated += 1
 
     log_audit(
@@ -730,7 +1003,7 @@ def list_revisions(article_id: int, user=Depends(require_staff), conn=Depends(ge
 @router.post("/articles/{article_id}/revisions/{revision_id}/rollback")
 # def rollback_revision(article_id: int, revision_id: int, user=Depends(require_staff), conn=Depends(get_db)):
 def rollback_revision(article_id: int, revision_id: int, request: Request, user=Depends(require_permission("articles.create_edit")), conn=Depends(get_db)):
-    existing = conn.execute("SELECT id, audience FROM articles WHERE id = ?", (article_id,)).fetchone()
+    existing = conn.execute("SELECT id, title, audience, content_md FROM articles WHERE id = ?", (article_id,)).fetchone()
     if not existing:
         raise HTTPException(status_code=404, detail="Article not found")
     # Gene - Dec 15, 2026: Enforce audience permissions before revision rollback
@@ -771,16 +1044,24 @@ def rollback_revision(article_id: int, revision_id: int, request: Request, user=
         ),
     )
     row = get_article_row(conn, str(article_id))
+    # Gene - Dec 22, 2026: Record structured title/content diff on revision rollback
+    rollback_changes = compute_field_changes(
+        {"title": existing["title"], "content_md": existing["content_md"]},
+        {"title": rev["title"], "content_md": rev["content_md"]},
+        fields=("title", "content_md"),
+        labels={"content_md": "Content"},
+        long_text_fields={"content_md"},
+    )
     log_audit(
         conn,
         action="article.rollback",
         entity_type="article",
         entity_id=article_id,
         target_label=rev["title"],
-        summary=f"Rolled back '{rev['title']}' to revision #{rev['revision_number']}",
+        summary=format_changes_summary(f"Rolled back '{rev['title']}' to revision #{rev['revision_number']}", rollback_changes),
         user=user,
         request=request,
-        details={"revision_id": revision_id, "revision_number": rev["revision_number"]},
+        details={"revision_id": revision_id, "revision_number": rev["revision_number"], "changes": rollback_changes},
     )
     return serialize_article(conn, row, user, include_content=True)
 
@@ -838,7 +1119,7 @@ async def upload_media(
     storage_path = url.removeprefix("/media/")
     stored = conn.execute(
         """
-        SELECT m.category_id, c.default_audience AS category_audience
+        SELECT m.id, m.category_id, c.default_audience AS category_audience
         FROM media_assets m
         LEFT JOIN categories c ON c.id = m.category_id
         WHERE m.storage_path = ?
@@ -849,10 +1130,12 @@ async def upload_media(
     if stored and stored["category_id"] is not None:
         if not stored["category_audience"] or stored["category_audience"] in allowed_audiences_for_user(user):
             response_category_id = stored["category_id"]
+    # Gene - Dec 22, 2026: Link uploaded media audit entry to media_assets.id for per-record history
     log_audit(
         conn,
         action="media.upload",
         entity_type="media",
+        entity_id=stored["id"] if stored else "",
         target_label=file.filename or "screenshot.png",
         summary=f"Uploaded media asset '{file.filename or 'screenshot.png'}'",
         user=user,

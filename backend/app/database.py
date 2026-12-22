@@ -61,6 +61,9 @@ def open_connection(db_path=None) -> sqlite3.Connection:
     conn.execute("PRAGMA foreign_keys=ON")
     conn.execute("PRAGMA synchronous=NORMAL")
     conn.execute("PRAGMA busy_timeout=5000")
+    # Gene - Dec 22, 2026: Larger page cache and in-memory temp tables for faster schema_map sorts and joins
+    conn.execute("PRAGMA cache_size=-16000")
+    conn.execute("PRAGMA temp_store=MEMORY")
     return conn
 
 
@@ -688,6 +691,27 @@ CREATE TABLE IF NOT EXISTS schema_scan_folders (
 );
 
 CREATE INDEX IF NOT EXISTS idx_schema_scan_folders_default ON schema_scan_folders(is_default DESC, name ASC);
+
+-- Gene - Dec 22, 2026: Developer/admin internal release notes and changelog overrides
+CREATE TABLE IF NOT EXISTS dev_release_notes (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    version TEXT NOT NULL,
+    title TEXT NOT NULL,
+    release_date TEXT NOT NULL,
+    commit_sha TEXT NOT NULL DEFAULT '',
+    entry_type TEXT NOT NULL DEFAULT 'release' CHECK(entry_type IN ('release','hotfix','improvement','security','infra','note')),
+    summary TEXT NOT NULL DEFAULT '',
+    changes_json TEXT NOT NULL DEFAULT '[]',
+    deploy_notes TEXT NOT NULL DEFAULT '',
+    is_pinned INTEGER NOT NULL DEFAULT 0,
+    created_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    created_by_name TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_dev_release_notes_ver ON dev_release_notes(version, release_date DESC);
+CREATE INDEX IF NOT EXISTS idx_dev_release_notes_pinned ON dev_release_notes(is_pinned DESC, release_date DESC, id DESC);
 """
 
 

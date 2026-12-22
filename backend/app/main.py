@@ -5,6 +5,8 @@ from logging.handlers import RotatingFileHandler
 from pathlib import Path
 from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
+# Gene - Dec 22, 2026: Enable HTTP gzip compression for JSON APIs and built assets >= 1 KB
+from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from .config import Settings, get_settings
@@ -17,7 +19,8 @@ from .init_db import initialize_database
 # Gene - Dec, 17, 2026: Mount email router and expose email_configured capability
 # Gene - Dec 17, 2026: Mount audit and email_templates routers
 # Gene - Dec 19, 2026: Mount schema_map router for uniPaaS Database Map
-from .routers import access_levels, ai, articles, audit, auth, categories, context, email, email_templates, exports, feedback_settings, imports, media, schema_map, search, templates
+# Gene - Dec 22, 2026: Mount release_notes router for developer and admin changelog
+from .routers import access_levels, ai, articles, audit, auth, categories, context, email, email_templates, exports, feedback_settings, imports, media, release_notes, schema_map, search, templates
 from .services.email_service import get_smtp_config
 from .services.exporter_pdf import find_browser_executable
 from .services.gemini_service import is_ai_configured
@@ -132,6 +135,8 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+# Gene - Dec 22, 2026: Compress JSON and static asset responses >= 1 KB while keeping security headers intact
+app.add_middleware(GZipMiddleware, minimum_size=1024, compresslevel=5)
 
 # Gene - Dec 12, 2026: Mount all API routers
 app.include_router(auth.router)
@@ -153,6 +158,8 @@ app.include_router(audit.router)
 app.include_router(email_templates.router)
 # Gene - Dec 19, 2026: Register Database Map routes
 app.include_router(schema_map.router)
+# Gene - Dec 22, 2026: Register developer/admin Release Notes & Changelog routes
+app.include_router(release_notes.router)
 
 
 # Gene - Dec, 17, 2026: Verify SQLite connectivity inside /api/health

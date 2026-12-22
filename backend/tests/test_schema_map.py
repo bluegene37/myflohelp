@@ -1505,3 +1505,67 @@ def test_rust_scanner_end_to_end_column_usages(isolated_env, tmp_path):
     assert {"update", "form", "call_arg"}.issubset(note_kinds)
     id_detail = client.get(f"/api/v1/schema-map/tables/{djobs_id}/columns/{cols['jobID']['id']}").json()
     assert "sql_where" in id_detail["programs"][0]["usage_kinds"]
+
+
+def test_schema_map_matched_columns_optimizations_and_gzip(isolated_env):
+    # Gene - Dec 22, 2026: Verify matched_columns, include_previews, optimized filters, and gzip headers
+    from app.database import db_session
+    from app.services.schema_scanner import ingest_scanner_payload
+
+    client, _ = isolated_env
+    _login_super_admin(client)
+    with db_session() as conn:
+        ingest_scanner_payload(conn, _sample_snapshot())
+
+    # 1. Column search returns matched_columns and skips Card Grid previews when include_previews=false
+    tbl_resp = client.get("/api/v1/schema-map/tables?q=jobCustomerID&include_previews=false")
+    assert tbl_resp.status_code == 200
+    tbl_data = tbl_resp.json()
+    assert tbl_data["total"] == 1
+    djobs = tbl_data["items"][0]
+    assert djobs["name"] == "dJobs"
+    assert djobs["connected_tables"] == []
+    assert djobs["top_programs"] == []
+    assert djobs["matched_columns_total"] == 1
+    mc = djobs["matched_columns"][0]
+    assert mc["name"] == "jobCustomerID"
+    assert mc["id"] > 0
+    assert "program_usage_count" in mc
+    assert "outgoing_link_count" in mc
+    assert "incoming_link_count" in mc
+    assert "write_program_count" in mc
+
+    # 2. Links program filter hits scan_id-scoped IN subquery accurately
+    lnk_ok = client.get("/api/v1/schema-map/links?program=InvoiceReports")
+    assert lnk_ok.status_code == 200
+    assert lnk_ok.json()["total"] == 1
+    assert lnk_ok.json()["items"][0]["from_table"] == "dJobs"
+    lnk_miss = client.get("/api/v1/schema-map/links?program=NoSuchProgramXYZ")
+    assert lnk_miss.status_code == 200
+    assert lnk_miss.json()["total"] == 0
+
+    # 3. Programs table search & name search with include_previews=false
+    prg_tbl = client.get("/api/v1/schema-map/programs?q=dJobs&include_previews=false")
+    assert prg_tbl.status_code == 200
+    assert prg_tbl.json()["total"] >= 1
+    first_prg = prg_tbl.json()["items"][0]
+    assert first_prg["connected_tables"] == []
+    assert first_prg["connected_programs"] == []
+
+    prg_name = client.get("/api/v1/schema-map/programs?q=InvoiceReports&include_previews=false")
+    assert prg_name.status_code == 200
+    assert any(p["name"] == "InvoiceReports" for p in prg_name.json()["items"])
+
+    prg_miss = client.get("/api/v1/schema-map/programs?q=NoSuchTableOrProgramXYZ")
+    assert prg_miss.status_code == 200
+    assert prg_miss.json()["total"] == 0
+
+    # 4. GZip compresses responses >= 1 KB while keeping security headers intact
+    gz_resp = client.get(
+        "/api/v1/schema-map/export-json",
+        headers={"Accept-Encoding": "gzip"},
+    )
+    assert gz_resp.status_code == 200
+    assert gz_resp.headers.get("content-encoding") == "gzip"
+    assert gz_resp.headers.get("x-content-type-options") == "nosniff"
+    assert len(gz_resp.json()["tables"]) == 2
