@@ -8,6 +8,17 @@
         <p class="text-xs text-[#4B6359]">Configure optional Google Gemini AI, manage staff accounts &amp; access levels, or download a complete SQLite + media backup.</p>
       </div>
       <div class="flex flex-wrap items-center gap-2">
+        <!-- Gene - Dec, 22, 2026: let users collapse or expand all settings cards at once -->
+        <button
+          v-if="visibleCardKeys.length > 1"
+          type="button"
+          @click="toggleAllCards"
+          class="myflo-btn-secondary !text-xs"
+        >
+          <ChevronsUpDown v-if="allCardsCollapsed" class="h-3.5 w-3.5" />
+          <ChevronsDownUp v-else class="h-3.5 w-3.5" />
+          {{ allCardsCollapsed ? 'Expand All' : 'Collapse All' }}
+        </button>
         <!-- Gene - Dec 22, 2026: Open Settings history drawer covering site, email, and env overrides -->
         <button
           v-if="canManageSettings"
@@ -37,11 +48,52 @@
       <!-- Gene - Dec, 17, 2026: Group General/AI and SMTP settings cards in the left column -->
       <div v-if="canManageSettings" class="space-y-6">
         <!-- Site & Gemini AI Settings -->
+        <!--
         <form
           @submit.prevent="saveSettings"
           class="rounded-2xl border border-[#E2EDE7] bg-white p-6 space-y-4 text-xs dark:border-[#1E332B] dark:bg-[#121F1A]"
         >
         <h2 class="text-base font-bold">General &amp; Google Gemini AI Settings</h2>
+        -->
+        <!-- Gene - Dec, 22, 2026: make General and Gemini settings card collapsible -->
+        <form
+          @submit.prevent="saveSettings"
+          :class="collapsedCards.general ? 'px-6 py-4' : 'p-6'"
+          class="rounded-2xl border border-[#E2EDE7] bg-white text-xs dark:border-[#1E332B] dark:bg-[#121F1A]"
+        >
+        <div class="flex items-center justify-between gap-2">
+          <button
+            type="button"
+            @click="toggleCard('general')"
+            :aria-expanded="!collapsedCards.general"
+            aria-controls="settings-card-general"
+            class="flex-1 min-w-0 text-left group rounded-lg focus:outline-none focus-visible:ring-2 focus-visible:ring-[#0A8F5C]/35"
+          >
+            <h2 class="text-base font-bold transition-colors group-hover:text-[#0A8F5C] dark:group-hover:text-[#72CA9B]">General &amp; Google Gemini AI Settings</h2>
+          </button>
+          <div class="flex items-center gap-2 shrink-0">
+            <span
+              v-if="collapsedCards.general"
+              class="rounded-full px-2 py-0.5 text-[10px] font-semibold"
+              :class="settings.gemini_configured ? 'bg-[#ECF7F1] text-[#0A8F5C] dark:bg-[#173026] dark:text-[#72CA9B]' : 'bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300'"
+            >
+              {{ settings.gemini_configured ? 'Gemini Active' : 'Gemini Off' }}
+            </span>
+            <ActionIconButton
+              variant="neutral"
+              :tooltip="collapsedCards.general ? 'Expand section' : 'Collapse section'"
+              @click="toggleCard('general')"
+            >
+              <ChevronDown
+                class="h-3.5 w-3.5 transition-transform duration-150"
+                :class="collapsedCards.general ? '-rotate-90' : ''"
+                :stroke-width="2"
+              />
+            </ActionIconButton>
+          </div>
+        </div>
+
+        <div v-show="!collapsedCards.general" id="settings-card-general" class="mt-4 space-y-4">
 
         <div>
           <label class="block font-semibold mb-1">Help Center Name</label>
@@ -80,10 +132,12 @@
           </div>
         </div>
         <button type="submit" class="myflo-btn-primary">Save Settings</button>
+        </div>
       </form>
 
       <!-- Gene - Dec, 17, 2026: SMTP email configuration and test-send card -->
       <!-- Gene - Dec 17, 2026: DB-driven email delivery toggle, provider switcher, and Mandrill options -->
+      <!--
       <form
         @submit.prevent="saveEmailSettings"
         class="rounded-2xl border border-[#E2EDE7] bg-white p-6 space-y-4 text-xs dark:border-[#1E332B] dark:bg-[#121F1A]"
@@ -95,6 +149,26 @@
               Used for staff password links and sharing guides by email.
             </p>
           </div>
+      -->
+      <!-- Gene - Dec, 22, 2026: make Email Delivery Settings card collapsible -->
+      <form
+        @submit.prevent="saveEmailSettings"
+        :class="collapsedCards.email ? 'px-6 py-4' : 'p-6'"
+        class="rounded-2xl border border-[#E2EDE7] bg-white text-xs dark:border-[#1E332B] dark:bg-[#121F1A]"
+      >
+        <div class="flex items-center justify-between gap-2">
+          <button
+            type="button"
+            @click="toggleCard('email')"
+            :aria-expanded="!collapsedCards.email"
+            aria-controls="settings-card-email"
+            class="flex-1 min-w-0 text-left group rounded-lg focus:outline-none focus-visible:ring-2 focus-visible:ring-[#0A8F5C]/35"
+          >
+            <h2 class="text-base font-bold transition-colors group-hover:text-[#0A8F5C] dark:group-hover:text-[#72CA9B]">Email Delivery Settings</h2>
+            <p class="mt-0.5 text-[11px] text-[#4B6359] dark:text-[#98B3A7]">
+              Used for staff password links and sharing guides by email.
+            </p>
+          </button>
           <div class="flex flex-wrap items-center justify-end gap-2">
             <!-- Gene - Dec 17, 2026: Quick links to Email Templates and Email Delivery Logs -->
             <RouterLink
@@ -117,8 +191,27 @@
             >
               {{ emailStatusBadge.label }}
             </span>
+            <span
+              v-if="collapsedCards.email && hasUnsavedEmailSettings"
+              class="rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-bold uppercase text-amber-800 dark:bg-amber-950/60 dark:text-amber-300"
+            >
+              Unsaved
+            </span>
+            <ActionIconButton
+              variant="neutral"
+              :tooltip="collapsedCards.email ? 'Expand section' : 'Collapse section'"
+              @click="toggleCard('email')"
+            >
+              <ChevronDown
+                class="h-3.5 w-3.5 transition-transform duration-150"
+                :class="collapsedCards.email ? '-rotate-90' : ''"
+                :stroke-width="2"
+              />
+            </ActionIconButton>
           </div>
         </div>
+
+        <div v-show="!collapsedCards.email" id="settings-card-email" class="mt-4 space-y-4">
 
         <!-- Gene - Dec 17, 2026: Live ON/OFF email toggle preserving stored credentials -->
         <!-- Gene - Dec, 17, 2026: Show active 1-of-4 provider status in toggle banner -->
@@ -534,16 +627,48 @@
             </template>
           </p>
         </div>
+        </div>
       </form>
       </div>
 
       <!-- One-Click Portable Backup & Users -->
       <div class="space-y-6" :class="{ 'lg:col-span-2': !canManageSettings }">
+        <!--
         <div
           v-if="canDownloadBackup"
           class="rounded-2xl border border-[#A9DFC3] bg-[#ECF7F1] p-6 space-y-3 dark:border-[#1E332B] dark:bg-[#173026]"
         >
           <h2 class="text-base font-bold text-[#055C3A] dark:text-[#72CA9B]">Portable Server Migration &amp; Backup</h2>
+        -->
+        <!-- Gene - Dec, 22, 2026: make Portable Backup card collapsible -->
+        <div
+          v-if="canDownloadBackup"
+          :class="collapsedCards.backup ? 'px-6 py-4' : 'p-6'"
+          class="rounded-2xl border border-[#A9DFC3] bg-[#ECF7F1] dark:border-[#1E332B] dark:bg-[#173026]"
+        >
+          <div class="flex items-center justify-between gap-2">
+            <button
+              type="button"
+              @click="toggleCard('backup')"
+              :aria-expanded="!collapsedCards.backup"
+              aria-controls="settings-card-backup"
+              class="flex-1 min-w-0 text-left group rounded-lg focus:outline-none focus-visible:ring-2 focus-visible:ring-[#0A8F5C]/35"
+            >
+              <h2 class="text-base font-bold text-[#055C3A] transition-colors group-hover:text-[#0A8F5C] dark:text-[#72CA9B] dark:group-hover:text-[#8FD9B3]">Portable Server Migration &amp; Backup</h2>
+            </button>
+            <ActionIconButton
+              variant="primary"
+              :tooltip="collapsedCards.backup ? 'Expand section' : 'Collapse section'"
+              @click="toggleCard('backup')"
+            >
+              <ChevronDown
+                class="h-3.5 w-3.5 transition-transform duration-150"
+                :class="collapsedCards.backup ? '-rotate-90' : ''"
+                :stroke-width="2"
+              />
+            </ActionIconButton>
+          </div>
+          <div v-show="!collapsedCards.backup" id="settings-card-backup" class="mt-3 space-y-3">
           <!-- Gene - Dec, 17, 2026: Clarify that secrets and reset tokens are excluded from portable backup ZIP
           <p class="text-xs text-[#354F44] dark:text-[#98B3A7]">
             Downloads a consistent hot SQLite snapshot (<code class="font-mono">myflo_help.db</code>) and all deduplicated screenshots (<code class="font-mono">data/media/</code>) in a single ZIP archive ready to copy to any server.
@@ -555,8 +680,10 @@
           <a href="/api/v1/studio/backup" class="myflo-btn-primary !text-xs">
             Download Full Backup (.zip)
           </a>
+          </div>
         </div>
 
+        <!--
         <div
           v-if="canViewUsers"
           class="rounded-2xl border border-[#E2EDE7] bg-white p-6 space-y-4 text-xs dark:border-[#1E332B] dark:bg-[#121F1A]"
@@ -567,6 +694,47 @@
               Only Super Admin can delete users
             </span>
           </div>
+        -->
+        <!-- Gene - Dec, 22, 2026: make Staff Accounts card collapsible -->
+        <div
+          v-if="canViewUsers"
+          :class="collapsedCards.users ? 'px-6 py-4' : 'p-6'"
+          class="rounded-2xl border border-[#E2EDE7] bg-white text-xs dark:border-[#1E332B] dark:bg-[#121F1A]"
+        >
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <button
+              type="button"
+              @click="toggleCard('users')"
+              :aria-expanded="!collapsedCards.users"
+              aria-controls="settings-card-users"
+              class="flex-1 min-w-0 text-left group rounded-lg focus:outline-none focus-visible:ring-2 focus-visible:ring-[#0A8F5C]/35"
+            >
+              <div class="flex flex-wrap items-center gap-2">
+                <h2 class="text-base font-bold transition-colors group-hover:text-[#0A8F5C] dark:group-hover:text-[#72CA9B]">Staff Accounts (Access Levels)</h2>
+                <span class="rounded-full border border-[#DCEAE2] bg-[#F6FAF8] px-2 py-0.5 text-[10px] font-bold text-[#4B6359] dark:border-[#1E332B] dark:bg-[#0B1411] dark:text-[#98B3A7]">
+                  {{ users.length }}
+                </span>
+              </div>
+            </button>
+            <div class="flex flex-wrap items-center gap-2 shrink-0">
+              <span v-if="!auth.isSuperAdmin" class="rounded-full bg-amber-100 px-2.5 py-0.5 text-[10px] font-bold uppercase text-amber-800 dark:bg-amber-950/60 dark:text-amber-300">
+                Only Super Admin can delete users
+              </span>
+              <ActionIconButton
+                variant="neutral"
+                :tooltip="collapsedCards.users ? 'Expand section' : 'Collapse section'"
+                @click="toggleCard('users')"
+              >
+                <ChevronDown
+                  class="h-3.5 w-3.5 transition-transform duration-150"
+                  :class="collapsedCards.users ? '-rotate-90' : ''"
+                  :stroke-width="2"
+                />
+              </ActionIconButton>
+            </div>
+          </div>
+
+          <div v-show="!collapsedCards.users" id="settings-card-users" class="mt-4 space-y-4">
 
           <form v-if="canManageUsers" @submit.prevent="createUser" class="grid grid-cols-2 gap-2">
             <input v-model="newUser.full_name" required type="text" placeholder="Full Name" class="rounded-lg border border-[#DCEAE2] bg-[#F6FAF8] px-2.5 py-2 dark:border-[#1E332B] dark:bg-[#0B1411]" />
@@ -776,11 +944,13 @@
               </form>
             </div>
           </div>
+          </div>
         </div>
       </div>
     </div>
 
     <!-- Gene - Dec 21, 2026: Super Admin-only Environment & File Locations settings table -->
+    <!--
     <div
       v-if="auth.isSuperAdmin"
       class="rounded-2xl border border-[#E2EDE7] bg-white p-6 space-y-4 text-xs dark:border-[#1E332B] dark:bg-[#121F1A]"
@@ -807,6 +977,63 @@
           {{ savingEnvConfig ? 'Saving...' : `Save Changes (${envDirtyCount})` }}
         </button>
       </div>
+    -->
+    <!-- Gene - Dec, 22, 2026: make Environment & File Locations collapsible and collapsed by default -->
+    <div
+      v-if="auth.isSuperAdmin"
+      :class="collapsedCards.env ? 'px-6 py-4' : 'p-6'"
+      class="rounded-2xl border border-[#E2EDE7] bg-white text-xs dark:border-[#1E332B] dark:bg-[#121F1A]"
+    >
+      <div class="flex flex-wrap items-start justify-between gap-3">
+        <button
+          type="button"
+          @click="toggleCard('env')"
+          :aria-expanded="!collapsedCards.env"
+          aria-controls="settings-card-env"
+          class="flex-1 min-w-0 text-left group rounded-lg focus:outline-none focus-visible:ring-2 focus-visible:ring-[#0A8F5C]/35"
+        >
+          <div class="flex flex-wrap items-center gap-2">
+            <h2 class="text-base font-bold text-[#10221B] transition-colors group-hover:text-[#0A8F5C] dark:text-[#EDF5F0] dark:group-hover:text-[#72CA9B]">Environment &amp; File Locations</h2>
+            <span class="rounded-full bg-[#ECF7F1] px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wide text-[#077349] dark:bg-[#173026] dark:text-[#72CA9B]">
+              Super Admin Only
+            </span>
+            <span
+              v-if="envConfigItems.length"
+              class="rounded-full border border-[#DCEAE2] bg-[#F6FAF8] px-2 py-0.5 text-[10px] font-bold text-[#4B6359] dark:border-[#1E332B] dark:bg-[#0B1411] dark:text-[#98B3A7]"
+            >
+              {{ envConfigItems.length }} vars
+            </span>
+          </div>
+          <p class="mt-0.5 text-[11px] text-[#4B6359] dark:text-[#98B3A7]">
+            Update file paths and non-secret runtime settings directly in SQLite (<code class="font-mono">app_settings</code>) with no restart. Bootstrap settings and API secrets stay read-only in <code class="font-mono">.env</code> and masked.
+          </p>
+        </button>
+
+        <div class="flex items-center gap-2 shrink-0">
+          <button
+            v-if="!collapsedCards.env || envDirtyCount > 0"
+            type="button"
+            :disabled="savingEnvConfig || envDirtyCount === 0"
+            @click="saveEnvConfig"
+            class="myflo-btn-primary !text-xs disabled:opacity-50"
+          >
+            {{ savingEnvConfig ? 'Saving...' : `Save Changes (${envDirtyCount})` }}
+          </button>
+          <ActionIconButton
+            variant="neutral"
+            :tooltip="collapsedCards.env ? 'Expand section' : 'Collapse section'"
+            @click="toggleCard('env')"
+          >
+            <ChevronDown
+              class="h-3.5 w-3.5 transition-transform duration-150"
+              :class="collapsedCards.env ? '-rotate-90' : ''"
+              :stroke-width="2"
+            />
+          </ActionIconButton>
+        </div>
+      </div>
+
+      <div v-show="!collapsedCards.env" id="settings-card-env" class="mt-4 space-y-4">
 
       <div class="flex flex-wrap items-center gap-2">
         <input
@@ -966,6 +1193,7 @@
             </tr>
           </tbody>
         </table>
+      </div>
       </div>
     </div>
 
@@ -1159,8 +1387,25 @@
 // Gene - Dec, 17, 2026: Add Copy, Check, Link2 icons for manual one-time reset link generation
 // import { Check, Copy, History, Link2, Mail, X } from 'lucide-vue-next'
 // Gene - Dec, 22, 2026: Add icons and tooltip button for staff and env actions
+// Gene - Dec, 22, 2026: add chevron icons for collapsible settings cards
+// import {
+//   Check,
+//   Copy,
+//   History,
+//   KeyRound,
+//   Link2,
+//   Mail,
+//   RotateCcw,
+//   Trash2,
+//   UserRoundCheck,
+//   UserRoundX,
+//   X
+// } from 'lucide-vue-next'
 import {
   Check,
+  ChevronDown,
+  ChevronsDownUp,
+  ChevronsUpDown,
   Copy,
   History,
   KeyRound,
@@ -1191,6 +1436,84 @@ const canManageSettings = computed(() => auth.hasPermission('settings.manage'))
 const canDownloadBackup = computed(() => auth.hasPermission('backup.download'))
 const canViewUsers = computed(() => auth.hasPermission('users.view'))
 const canManageUsers = computed(() => auth.hasPermission('users.manage'))
+
+// Gene - Dec, 22, 2026: persist collapsed state for each settings card (env starts collapsed)
+const SETTINGS_COLLAPSE_STORAGE_KEY = 'myflo_help_settings_collapsed_cards'
+const DEFAULT_COLLAPSED_CARDS = {
+  general: false,
+  email: false,
+  backup: false,
+  users: false,
+  env: true
+}
+
+function loadCollapsedCards() {
+  const state = { ...DEFAULT_COLLAPSED_CARDS }
+  try {
+    const raw = localStorage.getItem(SETTINGS_COLLAPSE_STORAGE_KEY)
+    if (!raw) return state
+    const parsed = JSON.parse(raw)
+    if (parsed && typeof parsed === 'object') {
+      for (const key of Object.keys(DEFAULT_COLLAPSED_CARDS)) {
+        if (typeof parsed[key] === 'boolean') {
+          state[key] = parsed[key]
+        }
+      }
+    }
+  } catch {
+    // ignore bad localStorage data and stick with defaults
+  }
+  return state
+}
+
+const collapsedCards = reactive(loadCollapsedCards())
+
+function saveCollapsedCards() {
+  try {
+    const snapshot = {}
+    for (const key of Object.keys(DEFAULT_COLLAPSED_CARDS)) {
+      snapshot[key] = Boolean(collapsedCards[key])
+    }
+    localStorage.setItem(SETTINGS_COLLAPSE_STORAGE_KEY, JSON.stringify(snapshot))
+  } catch {
+    // storage might be blocked or full
+  }
+}
+
+function toggleCard(key) {
+  if (!(key in DEFAULT_COLLAPSED_CARDS)) return
+  collapsedCards[key] = !collapsedCards[key]
+  saveCollapsedCards()
+}
+
+const visibleCardKeys = computed(() => {
+  const keys = []
+  if (canManageSettings.value) {
+    keys.push('general', 'email')
+  }
+  if (canDownloadBackup.value) {
+    keys.push('backup')
+  }
+  if (canViewUsers.value) {
+    keys.push('users')
+  }
+  if (auth.isSuperAdmin) {
+    keys.push('env')
+  }
+  return keys
+})
+
+const allCardsCollapsed = computed(
+  () => visibleCardKeys.value.length > 0 && visibleCardKeys.value.every((key) => collapsedCards[key])
+)
+
+function toggleAllCards() {
+  const nextCollapsed = !allCardsCollapsed.value
+  for (const key of visibleCardKeys.value) {
+    collapsedCards[key] = nextCollapsed
+  }
+  saveCollapsedCards()
+}
 
 const settings = reactive({
   site_name: '',
