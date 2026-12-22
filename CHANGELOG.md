@@ -2,6 +2,11 @@
 
 Internal developer and admin release history for myFLO Help Center.
 
+## v1.2.22 (2026-12-22) `3ae4cfb`
+**Replace text-only Studio action buttons with Lucide icons and tooltips**
+
+- [infra] Replace text-only Studio action buttons with Lucide icons and tooltips
+
 ## v1.2.21 (2026-12-22) `4cd813f`
 **Column callers, query speedups, bundle split, and internal release notes**
 
