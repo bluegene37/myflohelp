@@ -455,7 +455,9 @@ def test_schema_map_import_sql_merge_and_query_endpoints(isolated_env):
     assert len(exp.json()["program_calls"]) == 1
 
 
-def test_schema_map_permission_and_vercel_guard(isolated_env, monkeypatch):
+# def test_schema_map_permission_and_vercel_guard(isolated_env, monkeypatch):
+# Gene - Dec, 22, 2026: replace Vercel guard check with production scan-root guard check
+def test_schema_map_permission_and_production_guard(isolated_env, monkeypatch):
     from app.config import get_settings
 
     client, _ = isolated_env
@@ -478,14 +480,19 @@ def test_schema_map_permission_and_vercel_guard(isolated_env, monkeypatch):
     assert client.get("/api/v1/schema-map/summary").status_code == 403
     assert client.post("/api/v1/schema-map/scan", json={"source_dir": r"C:\Fake"}).status_code == 403
 
-    # Log back in as super admin and confirm VERCEL=1 blocks /scan while /import-json still works
+    # Log back in as super admin and confirm production without a configured scan root blocks /scan while /import-json still works
     client.post("/api/v1/auth/logout")
     _login_super_admin(client)
-    monkeypatch.setenv("VERCEL", "1")
+    # monkeypatch.setenv("VERCEL", "1")
+    monkeypatch.setenv("MYFLO_APP_ENV", "production")
+    monkeypatch.setenv("MYFLO_SCHEMA_SCAN_ROOT", "")
+    monkeypatch.setenv("MYFLO_UNIPAAS_SOURCE_DIR", "")
+    monkeypatch.setenv("MYFLO_IMPORT_SCAN_ROOT", "")
     get_settings.cache_clear()
     try:
         scan_resp = client.post("/api/v1/schema-map/scan", json={"source_dir": r"C:\Fake"})
-        assert scan_resp.status_code == 400
+        # assert scan_resp.status_code == 400
+        assert scan_resp.status_code == 403
         raw = json.dumps(_sample_snapshot()).encode("utf-8")
         imp_resp = client.post(
             "/api/v1/schema-map/import-json",
@@ -493,7 +500,11 @@ def test_schema_map_permission_and_vercel_guard(isolated_env, monkeypatch):
         )
         assert imp_resp.status_code == 200
     finally:
-        monkeypatch.delenv("VERCEL", raising=False)
+        # monkeypatch.delenv("VERCEL", raising=False)
+        monkeypatch.delenv("MYFLO_APP_ENV", raising=False)
+        monkeypatch.delenv("MYFLO_SCHEMA_SCAN_ROOT", raising=False)
+        monkeypatch.delenv("MYFLO_UNIPAAS_SOURCE_DIR", raising=False)
+        monkeypatch.delenv("MYFLO_IMPORT_SCAN_ROOT", raising=False)
         get_settings.cache_clear()
 
 

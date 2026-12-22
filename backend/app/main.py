@@ -28,8 +28,9 @@ from .services.runtime_config import resolve_folder_scan_enabled, resolve_stagin
 def configure_file_logging(current_settings: Settings) -> None:
     """Attach rotating file logging under data/logs/app.log when running on persistent storage."""
     # Gene - Dec 15, 2026: Persist structured app and access logs for production troubleshooting
-    if current_settings.is_vercel:
-        return
+    # Gene - Dec, 22, 2026: always attach file logging after removing Vercel
+    # if current_settings.is_vercel:
+    #     return
     try:
         log_dir = current_settings.data_dir / "logs"
         log_dir.mkdir(parents=True, exist_ok=True)
@@ -178,8 +179,9 @@ def health_check(conn=Depends(get_db)):
         "database": "ok",
         "service": "myflo-help-center",
         "environment": current.resolved_app_env,
-        "is_serverless": current.is_vercel,
-        "ephemeral_storage": current.is_vercel,
+        # Gene - Dec, 22, 2026: drop Vercel serverless fields from health check
+        # "is_serverless": current.is_vercel,
+        # "ephemeral_storage": current.is_vercel,
         "release": current.release_info,
     }
 
@@ -201,11 +203,12 @@ def runtime_info(conn=Depends(get_db)):
     return {
         "service": "myflo-help-center",
         "environment": current.resolved_app_env,
-        "is_vercel": current.is_vercel,
-        "is_serverless": current.is_vercel,
-        "ephemeral_storage": current.is_vercel,
-        "git_branch": current.git_branch,
-        "git_sha": current.git_sha,
+        # Gene - Dec, 22, 2026: drop Vercel-only fields from runtime metadata
+        # "is_vercel": current.is_vercel,
+        # "is_serverless": current.is_vercel,
+        # "ephemeral_storage": current.is_vercel,
+        # "git_branch": current.git_branch,
+        # "git_sha": current.git_sha,
         # Gene - Dec, 16, 2026: Expose release info and auth diagnostics to the UI
         "release": current.release_info,
         "auth_status": {

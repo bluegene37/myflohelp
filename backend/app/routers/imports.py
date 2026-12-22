@@ -104,12 +104,13 @@ def scan_local_folder(
     conn=Depends(get_db),
 ):
     settings = get_settings()
-    if settings.is_vercel:
-        # Gene - Dec 14, 2026: Serverless deployment has no access to local host folders
-        raise HTTPException(
-            status_code=400,
-            detail="Local server folder scanning is unavailable in serverless staging. Upload individual files or a .zip archive instead.",
-        )
+    # Gene - Dec, 22, 2026: Vercel check removed; web20 uses production scan root policy below
+    # if settings.is_vercel:
+    #     # Gene - Dec 14, 2026: Serverless deployment has no access to local host folders
+    #     raise HTTPException(
+    #         status_code=400,
+    #         detail="Local server folder scanning is unavailable in serverless staging. Upload individual files or a .zip archive instead.",
+    #     )
     # Gene - Dec 15, 2026: Disable arbitrary server filesystem scanning in production unless allowlisted root is configured
     if not resolve_folder_scan_enabled(conn, settings):
         raise HTTPException(

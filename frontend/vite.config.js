@@ -26,10 +26,11 @@ export default defineConfig({
   plugins: [vue()],
   // Gene - Dec 14, 2026: Expose safe Vercel build-time metadata for initial staging banner render
   define: {
-    __MYFLO_VERCEL__: JSON.stringify(process.env.VERCEL || ''),
-    __MYFLO_VERCEL_ENV__: JSON.stringify(process.env.VERCEL_ENV || ''),
-    __MYFLO_GIT_BRANCH__: JSON.stringify(process.env.VERCEL_GIT_COMMIT_REF || ''),
-    __MYFLO_GIT_SHA__: JSON.stringify((process.env.VERCEL_GIT_COMMIT_SHA || '').slice(0, 7)),
+    // Gene - Dec, 22, 2026: drop Vercel build-time defines; deploy targets web20 only
+    // __MYFLO_VERCEL__: JSON.stringify(process.env.VERCEL || ''),
+    // __MYFLO_VERCEL_ENV__: JSON.stringify(process.env.VERCEL_ENV || ''),
+    // __MYFLO_GIT_BRANCH__: JSON.stringify(process.env.VERCEL_GIT_COMMIT_REF || ''),
+    // __MYFLO_GIT_SHA__: JSON.stringify((process.env.VERCEL_GIT_COMMIT_SHA || '').slice(0, 7)),
     // Gene - Dec, 16, 2026: Bake release version and timestamp from version.json into SPA bundle
     __MYFLO_VERSION__: JSON.stringify(releaseMeta.version),
     __MYFLO_BUILD_NUMBER__: JSON.stringify(releaseMeta.build_number),

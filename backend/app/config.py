@@ -64,6 +64,7 @@ class Settings(BaseSettings):
     gemini_api_key: str = ""
     gemini_model: str = "gemini-2.5-flash"
     # Gene - Dec 14, 2026: Vercel staging and banner configuration flags
+    # Gene - Dec, 22, 2026: environment and staging banner flags
     myflo_app_env: str = ""
     myflo_staging_banner: str = ""
     myflo_staging_banner_text: str = ""
@@ -126,23 +127,28 @@ class Settings(BaseSettings):
     def release_info(self) -> dict[str, str | int]:
         return load_release_info()
 
-    @property
-    def is_vercel(self) -> bool:
-        """Detect whether the application is running inside Vercel's serverless runtime."""
-        return bool(os.environ.get("VERCEL") or os.environ.get("VERCEL_ENV"))
+    # @property
+    # def is_vercel(self) -> bool:
+    #     """Detect whether the application is running inside Vercel's serverless runtime."""
+    #     return bool(os.environ.get("VERCEL") or os.environ.get("VERCEL_ENV"))
 
+    # @property
+    # def resolved_app_env(self) -> str:
+    #     """Resolve effective deployment environment name (preview, staging, development, production)."""
+    #     explicit = self.myflo_app_env.strip().lower()
+    #     if explicit:
+    #         return explicit
+    #     vercel_env = (os.environ.get("VERCEL_ENV") or "").strip().lower()
+    #     if vercel_env == "preview":
+    #         return "preview"
+    #     if self.is_vercel:
+    #         return "staging"
+    #     return "development"
+    # Gene - Dec, 22, 2026: web20 only, no Vercel env detection
     @property
     def resolved_app_env(self) -> str:
         """Resolve effective deployment environment name (preview, staging, development, production)."""
-        explicit = self.myflo_app_env.strip().lower()
-        if explicit:
-            return explicit
-        vercel_env = (os.environ.get("VERCEL_ENV") or "").strip().lower()
-        if vercel_env == "preview":
-            return "preview"
-        if self.is_vercel:
-            return "staging"
-        return "development"
+        return self.myflo_app_env.strip().lower() or "development"
 
     @property
     def staging_banner_enabled(self) -> bool:
@@ -156,12 +162,13 @@ class Settings(BaseSettings):
 
     @property
     def staging_banner_message(self) -> str:
-        """Return banner notice text customized for Vercel ephemeral storage or general staging."""
+        """Return banner notice text for staging or test environments."""
         custom = self.myflo_staging_banner_text.strip()
         if custom:
             return custom
-        if self.is_vercel:
-            return "Vercel Testing Deployment — serverless /tmp storage is ephemeral and may reset between cold starts or redeploys."
+        # if self.is_vercel:
+        #     return "Vercel Testing Deployment — serverless /tmp storage is ephemeral and may reset between cold starts or redeploys."
+        # Gene - Dec, 22, 2026: drop Vercel-specific banner text
         return "Staging / Testing Environment — preview build for internal testing and verification."
 
     @property
@@ -172,7 +179,9 @@ class Settings(BaseSettings):
             return True
         if raw in ("0", "false", "no", "off"):
             return False
-        return self.is_vercel
+        # return self.is_vercel
+        # Gene - Dec, 22, 2026: do not auto-seed demo data without MYFLO_SEED_DEMO_DATA=true
+        return False
 
     @property
     def is_production(self) -> bool:
@@ -181,9 +190,9 @@ class Settings(BaseSettings):
 
     @property
     def folder_scan_enabled(self) -> bool:
-        """Disable arbitrary server folder scanning in serverless or unconfigured production."""
-        if self.is_vercel:
-            return False
+        """Disable arbitrary server folder scanning in unconfigured production."""
+        # if self.is_vercel:
+        #     return False
         if self.is_production:
             return bool(self.myflo_import_scan_root.strip())
         return True
@@ -199,28 +208,28 @@ class Settings(BaseSettings):
 
     @property
     def schema_scan_enabled(self) -> bool:
-        if self.is_vercel:
-            return False
+        # if self.is_vercel:
+        #     return False
         if self.is_production:
             return bool(self.schema_scan_allowed_root)
         return True
 
-    @property
-    def git_branch(self) -> str:
-        """Return Vercel Git branch name when available."""
-        return (os.environ.get("VERCEL_GIT_COMMIT_REF") or "").strip()
-
-    @property
-    def git_sha(self) -> str:
-        """Return short Vercel Git commit SHA when available."""
-        return (os.environ.get("VERCEL_GIT_COMMIT_SHA") or "").strip()[:7]
+    # @property
+    # def git_branch(self) -> str:
+    #     """Return Vercel Git branch name when available."""
+    #     return (os.environ.get("VERCEL_GIT_COMMIT_REF") or "").strip()
+    #
+    # @property
+    # def git_sha(self) -> str:
+    #     """Return short Vercel Git commit SHA when available."""
+    #     return (os.environ.get("VERCEL_GIT_COMMIT_SHA") or "").strip()[:7]
 
     @property
     def data_dir(self) -> Path:
-        """Resolve data directory relative to BASE_DIR or use Vercel ephemeral /tmp storage."""
-        if self.is_vercel and (self.myflo_help_data_dir or "").strip() in ("", "./data", "data"):
-            # Gene - Dec 14, 2026: Vercel function root is read-only; persist ephemeral SQLite + media in /tmp
-            return Path("/tmp/myflo-help-data")
+        """Resolve data directory relative to BASE_DIR."""
+        # if self.is_vercel and (self.myflo_help_data_dir or "").strip() in ("", "./data", "data"):
+        #     # Gene - Dec 14, 2026: Vercel function root is read-only; persist ephemeral SQLite + media in /tmp
+        #     return Path("/tmp/myflo-help-data")
         p = Path(self.myflo_help_data_dir)
         if not p.is_absolute():
             p = (BASE_DIR / p).resolve()
@@ -240,8 +249,8 @@ class Settings(BaseSettings):
 
     @property
     def backups_dir(self) -> Path:
-        if self.is_vercel:
-            return Path("/tmp/myflo-help-backups")
+        # if self.is_vercel:
+        #     return Path("/tmp/myflo-help-backups")
         return BASE_DIR / "backups"
 
     @property

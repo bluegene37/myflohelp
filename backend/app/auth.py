@@ -79,7 +79,9 @@ def decode_access_token(token: str) -> dict[str, Any] | None:
 
 
 def _is_https_request(request: Request | None) -> bool:
-    """Detect HTTPS across direct TLS, Vercel proxies, and Windows IIS ARR headers."""
+    # """Detect HTTPS across direct TLS, Vercel proxies, and Windows IIS ARR headers."""
+    # Gene - Dec, 22, 2026: drop Vercel mention from docstring
+    """Detect HTTPS across direct TLS and Windows IIS ARR reverse proxy headers."""
     if request is None:
         return False
     proto = (request.headers.get("x-forwarded-proto") or request.url.scheme or "").lower()

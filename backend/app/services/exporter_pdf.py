@@ -270,13 +270,20 @@ def export_article_to_pdf_bytes(article: dict[str, Any]) -> bytes:
     html_str = build_branded_print_html(article)
     # Gene - Dec 15, 2026: Use writable app data temp dir and isolated profile env so headless browsers work under SYSTEM Session 0
     base_tmp: str | None = None
-    if not settings.is_vercel:
-        candidate_tmp = settings.data_dir / "_pdf_tmp"
-        try:
-            candidate_tmp.mkdir(parents=True, exist_ok=True)
-            base_tmp = str(candidate_tmp)
-        except OSError:
-            base_tmp = None
+    # Gene - Dec, 22, 2026: always use app data temp dir now that Vercel is removed
+    # if not settings.is_vercel:
+    #     candidate_tmp = settings.data_dir / "_pdf_tmp"
+    #     try:
+    #         candidate_tmp.mkdir(parents=True, exist_ok=True)
+    #         base_tmp = str(candidate_tmp)
+    #     except OSError:
+    #         base_tmp = None
+    candidate_tmp = settings.data_dir / "_pdf_tmp"
+    try:
+        candidate_tmp.mkdir(parents=True, exist_ok=True)
+        base_tmp = str(candidate_tmp)
+    except OSError:
+        base_tmp = None
 
     # Gene - Dec 14, 2026: Ignore cleanup errors from Windows Edge CrashpadMetrics locks
     with tempfile.TemporaryDirectory(dir=base_tmp, prefix="myflo_pdf_", ignore_cleanup_errors=True) as tmp_dir:

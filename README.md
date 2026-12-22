@@ -49,6 +49,7 @@ Because FastAPI serves `/api/*`, `/media/*`, and the built Vue SPA (`frontend/di
 
 ---
 
+<!-- Gene - Dec, 22, 2026: Vercel staging removed; deployments target web20 only
 ## Vercel Staging / Testing Deployment
 
 This repository includes `vercel.json`, `api/index.py`, and root `requirements.txt` so both the **Vue 3 Vite SPA** and **FastAPI backend** deploy together as a single Vercel project for testing and stakeholder previews.
@@ -68,6 +69,7 @@ This repository includes `vercel.json`, `api/index.py`, and root `requirements.t
    - **Print / PDF & Uploads:** When headless Chrome/Edge is unavailable in serverless mode, the **PDF** button opens `/api/v1/articles/{slug}/export/print?autoprint=1` (branded print-to-PDF view). File/ZIP uploads are subject to Vercel's `4.5 MB` request body limit, and local workstation folder scanning is disabled.
 
 ---
+-->
 
 ## CI/CD Automated Deployment (GitHub Actions → `web20`)
 

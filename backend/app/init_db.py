@@ -83,6 +83,20 @@ The myFLO Help Center combines instant client-side fuzzy matching with server-si
         "doc_type": "release_note",
         "tags": '["release-notes","staging","features"]',
         "screen_key": "RELEASENOTES",
+        # "content_md": """# myFLO Help Center — Staging Release Notes
+        #
+        # This staging build lets stakeholders preview the public reader experience, Staff Authoring Studio, and context integration routes.
+        #
+        # ## Highlights in This Build
+        #
+        # - **Public Help Reader:** 3-column reading layout with collapsible category navigation, on-this-page scroll-spy TOC, image lightbox, and reader feedback.
+        # - **Branded Exports:** Download guides directly as branded Word (`.docx`) documents or open the print-ready PDF view.
+        # - **Staff Authoring Studio:** Sign in as staff to upload `.docx`, `.md`, `.pdf`, `.html`, or `.zip` packages, triage duplicate clusters, and edit with live Markdown/WYSIWYG sync.
+        #
+        # > [!NOTE]
+        # > When running on Vercel serverless staging, database edits live in ephemeral `/tmp` storage and reset on cold starts or redeploys.
+        # """,
+        # Gene - Dec, 22, 2026: drop Vercel /tmp note from sample release notes
         "content_md": """# myFLO Help Center — Staging Release Notes
 
 This staging build lets stakeholders preview the public reader experience, Staff Authoring Studio, and context integration routes.
@@ -92,9 +106,6 @@ This staging build lets stakeholders preview the public reader experience, Staff
 - **Public Help Reader:** 3-column reading layout with collapsible category navigation, on-this-page scroll-spy TOC, image lightbox, and reader feedback.
 - **Branded Exports:** Download guides directly as branded Word (`.docx`) documents or open the print-ready PDF view.
 - **Staff Authoring Studio:** Sign in as staff to upload `.docx`, `.md`, `.pdf`, `.html`, or `.zip` packages, triage duplicate clusters, and edit with live Markdown/WYSIWYG sync.
-
-> [!NOTE]
-> When running on Vercel serverless staging, database edits live in ephemeral `/tmp` storage and reset on cold starts or redeploys.
 """,
     },
     {

@@ -1,5 +1,4 @@
-# Gene - Dec 14, 2026: Tests for Vercel serverless entrypoint, staging banner config, demo seeding, and print export fallback
-import importlib.util
+# Gene - Dec, 22, 2026: runtime metadata, staging banner, demo seeding, print export, and blank credential tests
 import os
 from pathlib import Path
 import secrets
@@ -7,41 +6,29 @@ import sqlite3
 from fastapi.testclient import TestClient
 
 
-REPO_ROOT = Path(__file__).resolve().parents[2]
+def test_health_and_runtime_omit_vercel_fields(isolated_env):
+    client, _ = isolated_env
 
+    health = client.get("/api/health")
+    assert health.status_code == 200
+    h_json = health.json()
+    assert h_json["status"] == "ok"
+    assert h_json["database"] == "ok"
+    assert "is_serverless" not in h_json
+    assert "ephemeral_storage" not in h_json
 
-def test_api_index_entrypoint_exposes_app(isolated_env):
-    _client, _ = isolated_env
-    index_path = REPO_ROOT / "api" / "index.py"
-    assert index_path.exists()
-    spec = importlib.util.spec_from_file_location("vercel_api_index", index_path)
-    assert spec is not None and spec.loader is not None
-    mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)
-    assert hasattr(mod, "app")
-    assert getattr(mod.app, "title", "") == "myFLO Help Center API"
-
-
-def test_vercel_config_detection_and_banner_defaults(monkeypatch):
-    from app.config import Settings
-
-    monkeypatch.setenv("VERCEL", "1")
-    monkeypatch.setenv("VERCEL_ENV", "preview")
-    monkeypatch.setenv("VERCEL_GIT_COMMIT_REF", "staging")
-    monkeypatch.setenv("VERCEL_GIT_COMMIT_SHA", "abcdef1234567890")
-    monkeypatch.delenv("MYFLO_HELP_DATA_DIR", raising=False)
-    monkeypatch.delenv("MYFLO_APP_ENV", raising=False)
-    monkeypatch.delenv("MYFLO_STAGING_BANNER", raising=False)
-    monkeypatch.delenv("MYFLO_SEED_DEMO_DATA", raising=False)
-
-    s = Settings(_env_file=None)
-    assert s.is_vercel is True
-    assert s.resolved_app_env == "preview"
-    assert s.data_dir == Path("/tmp/myflo-help-data")
-    assert s.staging_banner_enabled is True
-    assert s.seed_demo_data_enabled is True
-    assert s.git_branch == "staging"
-    assert s.git_sha == "abcdef1"
+    runtime = client.get("/api/v1/runtime")
+    assert runtime.status_code == 200
+    rt_json = runtime.json()
+    assert "environment" in rt_json
+    assert rt_json["capabilities"]["folder_scan"] is True
+    assert "staging_banner" in rt_json
+    assert "release" in rt_json
+    assert "is_vercel" not in rt_json
+    assert "is_serverless" not in rt_json
+    assert "ephemeral_storage" not in rt_json
+    assert "git_branch" not in rt_json
+    assert "git_sha" not in rt_json
 
 
 def test_runtime_endpoint_and_banner_overrides(isolated_env, monkeypatch):
@@ -71,43 +58,6 @@ def test_runtime_endpoint_and_banner_overrides(isolated_env, monkeypatch):
     assert r_prod.status_code == 200
     assert r_prod.json()["environment"] == "production"
     assert r_prod.json()["staging_banner"]["enabled"] is False
-
-
-def test_vercel_serverless_guards_and_health(isolated_env, monkeypatch):
-    client, _ = isolated_env
-    from app.config import get_settings
-
-    monkeypatch.setenv("VERCEL", "1")
-    monkeypatch.setenv("VERCEL_ENV", "preview")
-    get_settings.cache_clear()
-
-    health = client.get("/api/health")
-    assert health.status_code == 200
-    h_json = health.json()
-    assert h_json["status"] == "ok"
-    assert h_json["is_serverless"] is True
-    assert h_json["ephemeral_storage"] is True
-
-    runtime = client.get("/api/v1/runtime")
-    assert runtime.status_code == 200
-    rt_json = runtime.json()
-    assert rt_json["is_vercel"] is True
-    assert rt_json["capabilities"]["folder_scan"] is False
-    assert rt_json["staging_banner"]["enabled"] is True
-    assert rt_json["staging_banner"]["label"] == "PREVIEW ENVIRONMENT"
-
-    # Authenticate as admin and verify folder scan is gracefully rejected on Vercel
-    login = client.post(
-        "/api/v1/auth/login",
-        json={
-            "email": os.environ["MYFLO_DEFAULT_ADMIN_EMAIL"],
-            "password": os.environ["MYFLO_DEFAULT_ADMIN_PASSWORD"],
-        },
-    )
-    assert login.status_code == 200
-    scan = client.post("/api/v1/imports/scan-folder", json={"folder_path": "."})
-    assert scan.status_code == 400
-    assert "serverless staging" in scan.json()["detail"].lower()
 
 
 def test_demo_seeding_and_print_export_rbac(tmp_path: Path, monkeypatch):

@@ -23,9 +23,11 @@
           <UploadCloud class="h-10 w-10 text-[#0A8F5C]" />
           <p class="mt-2 text-sm font-semibold">Drag &amp; drop .docx, .md, .pdf, .html, or .zip files here</p>
           <p class="mt-1 text-xs text-[#4B6359]">All embedded screenshots are extracted &amp; deduplicated automatically</p>
+          <!-- Gene - Dec, 22, 2026: removed Vercel 4.5 MB upload warning
           <p v-if="runtime.isServerless" class="mt-1 text-[11px] font-medium text-amber-700 dark:text-amber-300">
             Vercel serverless uploads are limited to 4.5 MB per request.
           </p>
+          -->
           <input ref="fileInput" type="file" multiple accept=".docx,.md,.markdown,.pdf,.html,.htm,.zip" class="hidden" @change="handlePick" />
           <button type="button" @click="fileInput?.click()" class="myflo-btn-secondary mt-4 !text-xs">
             Choose Files
@@ -80,12 +82,16 @@
           class="rounded-xl border border-amber-300 bg-amber-50 p-3 text-xs text-amber-900 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-200"
         >
           <!-- Gene - Dec 15, 2026: Explain disabled server folder scanning in production as well as serverless -->
+          <!-- Gene - Dec, 22, 2026: drop Vercel serverless branch -->
+          <!--
           <template v-if="runtime.isServerless">
             Server folder scanning is disabled in Vercel serverless staging because cloud functions cannot browse local workstation drives. Use file or <code>.zip</code> upload instead.
           </template>
           <template v-else>
             Server folder scanning is disabled in production for security. Use file or <code>.zip</code> upload instead.
           </template>
+          -->
+          Server folder scanning is disabled in production for security. Use file or <code>.zip</code> upload instead.
         </div>
 
         <div class="space-y-3">

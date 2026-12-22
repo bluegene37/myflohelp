@@ -12,12 +12,14 @@
       </RouterLink>
     </div>
 
+    <!-- Gene - Dec, 22, 2026: removed Vercel ephemeral storage notice
     <div
       v-if="runtime.ephemeralStorage"
       class="rounded-2xl border border-amber-300 bg-amber-50 p-4 text-xs text-amber-900 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-200"
     >
       <strong>Vercel Ephemeral Staging Storage:</strong> Changes made in this preview instance are stored in serverless <code class="font-mono">/tmp</code> and persist only for the active warm container. They reset on cold starts or redeploys — use <strong>Download Full Backup (.zip)</strong> below to export test data.
     </div>
+    -->
 
     <div class="grid gap-6 lg:grid-cols-2 items-start">
       <!-- Gene - Dec, 17, 2026: Group General/AI and SMTP settings cards in the left column -->

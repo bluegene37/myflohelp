@@ -18,6 +18,7 @@
           {{ runtime.bannerMessage }}
         </span>
 
+        <!-- Gene - Dec, 22, 2026: removed Vercel and git pills after moving to web20 only
         <span
           v-if="runtime.isVercel"
           class="hidden sm:inline-flex items-center rounded border border-amber-300/40 bg-black/20 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-amber-200"
@@ -33,6 +34,7 @@
           <span v-if="runtime.gitBranch && runtime.gitSha">@</span>
           <span v-if="runtime.gitSha">{{ runtime.gitSha }}</span>
         </span>
+        -->
         <!-- Gene - Dec, 16, 2026: Show current build version in staging banner -->
         <span
           v-if="runtime.releaseBadgeText"

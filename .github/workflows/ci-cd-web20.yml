@@ -125,7 +125,9 @@ jobs:
           rm -rf _release_bundle
           mkdir -p _release_bundle/backend _release_bundle/frontend
 
-          cp install.bat start.bat backup.bat .env.example README.md requirements.txt _release_bundle/
+          # cp install.bat start.bat backup.bat .env.example README.md requirements.txt _release_bundle/
+          # Gene - Dec, 22, 2026: root Vercel requirements.txt removed; backend/requirements.txt is copied below
+          cp install.bat start.bat backup.bat .env.example README.md _release_bundle/
           if [ -f version.json ]; then
             cp version.json _release_bundle/version.json
           fi

@@ -1965,11 +1965,12 @@ def run_schema_scan(
     conn=Depends(get_db),
 ):
     settings = get_settings()
-    if settings.is_vercel:
-        raise HTTPException(
-            status_code=400,
-            detail="Local Rust scanning is unavailable in serverless staging. Import a JSON snapshot instead.",
-        )
+    # Gene - Dec, 22, 2026: Vercel check removed
+    # if settings.is_vercel:
+    #     raise HTTPException(
+    #         status_code=400,
+    #         detail="Local Rust scanning is unavailable in serverless staging. Import a JSON snapshot instead.",
+    #     )
     if not resolve_schema_scan_enabled(conn, settings):
         raise HTTPException(
             status_code=403,
@@ -2119,8 +2120,9 @@ def browse_schema_scan_folders(
     conn=Depends(get_db),
 ):
     settings = get_settings()
-    if settings.is_vercel:
-        raise HTTPException(status_code=400, detail="Folder browsing is unavailable in serverless staging.")
+    # Gene - Dec, 22, 2026: Vercel check removed
+    # if settings.is_vercel:
+    #     raise HTTPException(status_code=400, detail="Folder browsing is unavailable in serverless staging.")
     if not resolve_schema_scan_enabled(conn, settings):
         raise HTTPException(status_code=403, detail="Local server scanning is disabled in production.")
 
@@ -2184,8 +2186,9 @@ def create_schema_scan_folder(
     conn=Depends(get_db),
 ):
     settings = get_settings()
-    if settings.is_vercel:
-        raise HTTPException(status_code=400, detail="Saved local folders are unavailable in serverless staging.")
+    # Gene - Dec, 22, 2026: Vercel check removed
+    # if settings.is_vercel:
+    #     raise HTTPException(status_code=400, detail="Saved local folders are unavailable in serverless staging.")
     if not resolve_schema_scan_enabled(conn, settings):
         raise HTTPException(status_code=403, detail="Local server scanning is disabled in production.")
 
@@ -2244,8 +2247,9 @@ def update_schema_scan_folder(
     conn=Depends(get_db),
 ):
     settings = get_settings()
-    if settings.is_vercel:
-        raise HTTPException(status_code=400, detail="Saved local folders are unavailable in serverless staging.")
+    # Gene - Dec, 22, 2026: Vercel check removed
+    # if settings.is_vercel:
+    #     raise HTTPException(status_code=400, detail="Saved local folders are unavailable in serverless staging.")
     if not resolve_schema_scan_enabled(conn, settings):
         raise HTTPException(status_code=403, detail="Local server scanning is disabled in production.")
 
@@ -2336,11 +2340,12 @@ def scan_saved_folder(
     conn=Depends(get_db),
 ):
     settings = get_settings()
-    if settings.is_vercel:
-        raise HTTPException(
-            status_code=400,
-            detail="Local Rust scanning is unavailable in serverless staging. Import a JSON snapshot instead.",
-        )
+    # Gene - Dec, 22, 2026: Vercel check removed
+    # if settings.is_vercel:
+    #     raise HTTPException(
+    #         status_code=400,
+    #         detail="Local Rust scanning is unavailable in serverless staging. Import a JSON snapshot instead.",
+    #     )
     if not resolve_schema_scan_enabled(conn, settings):
         raise HTTPException(
             status_code=403,
@@ -2435,11 +2440,12 @@ def sync_sql_metadata(
     conn=Depends(get_db),
 ):
     settings = get_settings()
-    if settings.is_vercel:
-        raise HTTPException(
-            status_code=400,
-            detail="Direct SQL Server sync is unavailable in serverless staging. Import a JSON snapshot instead.",
-        )
+    # Gene - Dec, 22, 2026: Vercel check removed
+    # if settings.is_vercel:
+    #     raise HTTPException(
+    #         status_code=400,
+    #         detail="Direct SQL Server sync is unavailable in serverless staging. Import a JSON snapshot instead.",
+    #     )
     if not resolve_schema_scan_enabled(conn, settings):
         raise HTTPException(
             status_code=403,

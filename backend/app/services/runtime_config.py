@@ -411,8 +411,9 @@ def resolve_import_scan_root(conn: sqlite3.Connection | None, settings: Settings
 
 
 def resolve_folder_scan_enabled(conn: sqlite3.Connection | None, settings: Settings) -> bool:
-    if settings.is_vercel:
-        return False
+    # Gene - Dec, 22, 2026: Vercel check removed
+    # if settings.is_vercel:
+    #     return False
     if settings.is_production:
         return bool(resolve_import_scan_root(conn, settings))
     return True
@@ -437,8 +438,9 @@ def resolve_schema_scan_allowed_root(conn: sqlite3.Connection | None, settings: 
 
 
 def resolve_schema_scan_enabled(conn: sqlite3.Connection | None, settings: Settings) -> bool:
-    if settings.is_vercel:
-        return False
+    # Gene - Dec, 22, 2026: Vercel check removed
+    # if settings.is_vercel:
+    #     return False
     if settings.is_production:
         return bool(resolve_schema_scan_allowed_root(conn, settings))
     return True

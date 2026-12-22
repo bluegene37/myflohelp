@@ -131,7 +131,8 @@ function Sync-ReleasePayload {
         "backup.bat",
         ".env.example",
         "README.md",
-        "requirements.txt",
+        # Gene - Dec, 22, 2026: root Vercel requirements.txt removed; backend\requirements.txt is already synced
+        # "requirements.txt",
         "version.json",
         # "release-manifest.json"
         # Gene - Dec, 19, 2026: sync compiled Windows scanner binary with each deploy
@@ -178,7 +179,8 @@ function Save-RollbackSnapshot {
         "backup.bat",
         ".env.example",
         "README.md",
-        "requirements.txt",
+        # Gene - Dec, 22, 2026: root Vercel requirements.txt removed; backend\requirements.txt is already synced
+        # "requirements.txt",
         "version.json",
         # "release-manifest.json"
         # Gene - Dec, 19, 2026: keep previous scanner binary in rollback snapshots
