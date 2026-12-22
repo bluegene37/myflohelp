@@ -2,7 +2,7 @@
 
 Internal developer and admin release history for myFLO Help Center.
 
-## Unreleased (2026-12-22) `0cf6b4b`
+## v1.2.21 (2026-12-22) `4cd813f`
 **Column callers, query speedups, bundle split, and internal release notes**
 
 Tracks every program using a column even without table links, cuts slow Database Map queries by 10x to 800x, trims the initial JS bundle from 307 KB to 66 KB, and adds this developer and admin changelog.

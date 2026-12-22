@@ -2,10 +2,10 @@
   "schema_version": 1,
   "releases": [
     {
-      "version": "Unreleased",
+      "version": "1.2.21",
       "title": "Column callers, query speedups, bundle split, and internal release notes",
       "release_date": "2026-12-22",
-      "commit_sha": "0cf6b4b",
+      "commit_sha": "4cd813f",
       "entry_type": "release",
       "summary": "Tracks every program using a column even without table links, cuts slow Database Map queries by 10x to 800x, trims the initial JS bundle from 307 KB to 66 KB, and adds this developer and admin changelog.",
       "deploy_notes": "Run Scan Now in Database Map after deploying if the server has not yet rescanned with the updated unipaas-scanner.exe.",
@@ -34,7 +34,8 @@
           "tag": "feature",
           "text": "Added developer and admin only Release Notes and Changelog inside Studio with version overrides, Markdown export, and automatic release-version workflow sync."
         }
-      ]
+      ],
+      "build_number": 34
     },
     {
       "version": "1.2.19",
