@@ -644,12 +644,24 @@
           >
             Prev
           </button>
-          <span class="text-[#4B6359] dark:text-[#98B3A7]">
+          <!-- <span class="text-[#4B6359] dark:text-[#98B3A7]">
             Page {{ tablePage }} / {{ Math.max(1, Math.ceil(tablesTotal / 40)) }} ({{ tablesTotal.toLocaleString() }} tables)
           </span>
           <button
             type="button"
             :disabled="tablePage * 40 >= tablesTotal"
+            @click="tablePage += 1; loadTables()"
+            class="myflo-btn-secondary !py-1 !px-3 !text-xs disabled:opacity-40"
+          >
+            Next
+          </button> -->
+          <!-- Gene - Dec, 22, 2026: use shared page size constant for table card grid -->
+          <span class="text-[#4B6359] dark:text-[#98B3A7]">
+            Page {{ tablePage }} / {{ Math.max(1, Math.ceil(tablesTotal / TABLE_PAGE_SIZE)) }} ({{ tablesTotal.toLocaleString() }} tables)
+          </span>
+          <button
+            type="button"
+            :disabled="tablePage * TABLE_PAGE_SIZE >= tablesTotal"
             @click="tablePage += 1; loadTables()"
             class="myflo-btn-secondary !py-1 !px-3 !text-xs disabled:opacity-40"
           >
@@ -686,9 +698,11 @@
             </span>
             <button
               type="button"
-              @click="tableViewMode = 'split'; detailTab = 'columns'"
+              @click="setTableViewMode('split'); detailTab = 'columns'"
               class="myflo-btn-secondary !py-1 !px-2.5 !text-[11px]"
             >
+              <!-- Gene - Dec, 22, 2026: route through setTableViewMode so paged state resets cleanly -->
+              <!-- Previous handler: tableViewMode = 'split'; detailTab = 'columns' -->
               Inspect Table Details
             </button>
           </div>
@@ -869,11 +883,22 @@
           <div class="rounded-2xl border border-[#E2EDE7] bg-white overflow-hidden dark:border-[#1E332B] dark:bg-[#121F1A]">
             <div class="flex items-center justify-between border-b border-[#E2EDE7] px-3.5 py-2 text-[11px] text-[#4B6359] dark:border-[#1E332B] dark:text-[#98B3A7]">
               <span>{{ tablesTotal.toLocaleString() }} table{{ tablesTotal === 1 ? '' : 's' }}</span>
-              <span>Page {{ tablePage }} / {{ Math.max(1, Math.ceil(tablesTotal / 40)) }}</span>
+              <!-- <span>Page {{ tablePage }} / {{ Math.max(1, Math.ceil(tablesTotal / 40)) }}</span> -->
+              <!-- Gene - Dec, 22, 2026: show loaded count instead of page number in split list -->
+              <span v-if="tablesTotal > 0">
+                {{ hasMoreTables ? `${tables.length.toLocaleString()} / ${tablesTotal.toLocaleString()}` : 'All shown' }}
+              </span>
             </div>
             <div v-if="loadingTables" class="p-6 text-center text-xs text-[#4B6359]">Loading tables...</div>
             <div v-else-if="tables.length === 0" class="p-6 text-center text-xs text-[#4B6359]">No tables match the current filter.</div>
-            <div v-else class="divide-y divide-[#EEF4F1] max-h-[600px] overflow-y-auto dark:divide-[#1E332B]">
+            <!-- <div v-else class="divide-y divide-[#EEF4F1] max-h-[600px] overflow-y-auto dark:divide-[#1E332B]"> -->
+            <!-- Gene - Dec, 22, 2026: lazy-load more tables on scroll -->
+            <div
+              v-else
+              ref="tableListScrollRef"
+              @scroll.passive="handleTableListScroll"
+              class="divide-y divide-[#EEF4F1] max-h-[640px] overflow-y-auto dark:divide-[#1E332B]"
+            >
               <button
                 v-for="t in tables"
                 :key="t.id"
@@ -901,7 +926,27 @@
                   <span v-if="!t.pk_columns?.length" class="font-semibold text-amber-700 dark:text-amber-400">&bull; No PK</span>
                 </div>
               </button>
+              <!-- Gene - Dec, 22, 2026: inline lazy-load status and click fallback -->
+              <div v-if="loadingMoreTables" class="flex items-center justify-center gap-1.5 px-3.5 py-3 text-[11px] text-[#4B6359] dark:text-[#98B3A7]">
+                <RefreshCw class="h-3 w-3 animate-spin text-[#0A8F5C]" />
+                <span>Loading more tables...</span>
+              </div>
+              <button
+                v-else-if="hasMoreTables"
+                type="button"
+                @click="loadMoreTables"
+                class="w-full px-3.5 py-2.5 text-center text-[11px] font-semibold text-[#0A8F5C] transition hover:bg-[#F6FAF8] dark:text-[#72CA9B] dark:hover:bg-[#172821]"
+              >
+                Load more ({{ (tablesTotal - tables.length).toLocaleString() }} remaining)
+              </button>
+              <div
+                v-else-if="tables.length > 0"
+                class="px-3.5 py-2 text-center text-[10px] text-[#4B6359] dark:text-[#98B3A7]"
+              >
+                All {{ tablesTotal.toLocaleString() }} table{{ tablesTotal === 1 ? '' : 's' }} shown
+              </div>
             </div>
+            <!-- Gene - Dec, 22, 2026: removed Prev/Next in split table list; scroll loads more
             <div class="flex items-center justify-between border-t border-[#E2EDE7] px-3 py-2 text-[11px] dark:border-[#1E332B]">
               <button
                 type="button"
@@ -920,6 +965,7 @@
                 Next
               </button>
             </div>
+            -->
           </div>
         </div>
 
@@ -1603,12 +1649,24 @@
           >
             Prev
           </button>
-          <span class="text-[#4B6359] dark:text-[#98B3A7]">
+          <!-- <span class="text-[#4B6359] dark:text-[#98B3A7]">
             Page {{ programPage }} / {{ Math.max(1, Math.ceil(programsTotal / 40)) }} ({{ programsTotal.toLocaleString() }} programs)
           </span>
           <button
             type="button"
             :disabled="programPage * 40 >= programsTotal"
+            @click="programPage += 1; loadPrograms()"
+            class="myflo-btn-secondary !py-1 !px-3 !text-xs disabled:opacity-40"
+          >
+            Next
+          </button> -->
+          <!-- Gene - Dec, 22, 2026: use shared page size constant for program card grid -->
+          <span class="text-[#4B6359] dark:text-[#98B3A7]">
+            Page {{ programPage }} / {{ Math.max(1, Math.ceil(programsTotal / PROGRAM_PAGE_SIZE)) }} ({{ programsTotal.toLocaleString() }} programs)
+          </span>
+          <button
+            type="button"
+            :disabled="programPage * PROGRAM_PAGE_SIZE >= programsTotal"
             @click="programPage += 1; loadPrograms()"
             class="myflo-btn-secondary !py-1 !px-3 !text-xs disabled:opacity-40"
           >
@@ -1649,17 +1707,21 @@
             <!-- Gene - Dec, 19, 2026: jump straight to SQL tab from full map toolbar -->
             <button
               type="button"
-              @click="programViewMode = 'split'; selectProgramDetailTab('sql')"
+              @click="setProgramViewMode('split'); selectProgramDetailTab('sql')"
               class="inline-flex items-center gap-1 rounded-lg border border-sky-200 bg-sky-50 px-2.5 py-1 text-[11px] font-semibold text-sky-700 transition hover:bg-sky-100 dark:border-sky-900/60 dark:bg-sky-950/40 dark:text-sky-300"
             >
+              <!-- Gene - Dec, 22, 2026: route through setProgramViewMode so paged state resets cleanly -->
+              <!-- Previous handler: programViewMode = 'split'; selectProgramDetailTab('sql') -->
               <Code2 class="h-3.5 w-3.5" />
               View SQL{{ programDetail.sql_summary ? ` (${programDetail.sql_summary.sql_tasks})` : '' }}
             </button>
             <button
               type="button"
-              @click="programViewMode = 'split'; programDetailTab = 'tables'"
+              @click="setProgramViewMode('split'); programDetailTab = 'tables'"
               class="myflo-btn-secondary !py-1 !px-2.5 !text-[11px]"
             >
+              <!-- Gene - Dec, 22, 2026: route through setProgramViewMode so paged state resets cleanly -->
+              <!-- Previous handler: programViewMode = 'split'; programDetailTab = 'tables' -->
               Inspect Program Details
             </button>
           </div>
@@ -1799,11 +1861,22 @@
           <div class="rounded-2xl border border-[#E2EDE7] bg-white overflow-hidden dark:border-[#1E332B] dark:bg-[#121F1A]">
             <div class="flex items-center justify-between border-b border-[#E2EDE7] px-3.5 py-2 text-[11px] text-[#4B6359] dark:border-[#1E332B] dark:text-[#98B3A7]">
               <span>{{ programsTotal.toLocaleString() }} program{{ programsTotal === 1 ? '' : 's' }}</span>
-              <span>Page {{ programPage }} / {{ Math.max(1, Math.ceil(programsTotal / 40)) }}</span>
+              <!-- <span>Page {{ programPage }} / {{ Math.max(1, Math.ceil(programsTotal / 40)) }}</span> -->
+              <!-- Gene - Dec, 22, 2026: show loaded count instead of page number in split list -->
+              <span v-if="programsTotal > 0">
+                {{ hasMorePrograms ? `${programsList.length.toLocaleString()} / ${programsTotal.toLocaleString()}` : 'All shown' }}
+              </span>
             </div>
             <div v-if="loadingPrograms" class="p-6 text-center text-xs text-[#4B6359]">Loading programs...</div>
             <div v-else-if="!programsList.length" class="p-6 text-center text-xs text-[#4B6359]">No programs match the current filter.</div>
-            <div v-else class="divide-y divide-[#EEF4F1] max-h-[580px] overflow-y-auto dark:divide-[#1E332B]">
+            <!-- <div v-else class="divide-y divide-[#EEF4F1] max-h-[580px] overflow-y-auto dark:divide-[#1E332B]"> -->
+            <!-- Gene - Dec, 22, 2026: lazy-load more programs on scroll -->
+            <div
+              v-else
+              ref="programListScrollRef"
+              @scroll.passive="handleProgramListScroll"
+              class="divide-y divide-[#EEF4F1] max-h-[640px] overflow-y-auto dark:divide-[#1E332B]"
+            >
               <button
                 v-for="p in programsList"
                 :key="p.program_id"
@@ -1826,11 +1899,32 @@
                   <span v-if="p.folder_name">&bull; {{ p.folder_name }}</span>
                 </div>
               </button>
+              <!-- Gene - Dec, 22, 2026: inline lazy-load status and click fallback -->
+              <div v-if="loadingMorePrograms" class="flex items-center justify-center gap-1.5 px-3.5 py-3 text-[11px] text-[#4B6359] dark:text-[#98B3A7]">
+                <RefreshCw class="h-3 w-3 animate-spin text-[#0A8F5C]" />
+                <span>Loading more programs...</span>
+              </div>
+              <button
+                v-else-if="hasMorePrograms"
+                type="button"
+                @click="loadMorePrograms"
+                class="w-full px-3.5 py-2.5 text-center text-[11px] font-semibold text-[#0A8F5C] transition hover:bg-[#F6FAF8] dark:text-[#72CA9B] dark:hover:bg-[#172821]"
+              >
+                Load more ({{ (programsTotal - programsList.length).toLocaleString() }} remaining)
+              </button>
+              <div
+                v-else-if="programsList.length > 0"
+                class="px-3.5 py-2 text-center text-[10px] text-[#4B6359] dark:text-[#98B3A7]"
+              >
+                All {{ programsTotal.toLocaleString() }} program{{ programsTotal === 1 ? '' : 's' }} shown
+              </div>
             </div>
+            <!-- Gene - Dec, 22, 2026: removed Prev/Next in split program list; scroll loads more
             <div class="flex items-center justify-between border-t border-[#E2EDE7] px-3 py-2 text-[11px] dark:border-[#1E332B]">
               <button type="button" :disabled="programPage <= 1" @click="programPage -= 1; loadPrograms()" class="myflo-btn-secondary !py-1 !px-2.5 !text-[11px] disabled:opacity-40">Prev</button>
               <button type="button" :disabled="programPage * 40 >= programsTotal" @click="programPage += 1; loadPrograms()" class="myflo-btn-secondary !py-1 !px-2.5 !text-[11px] disabled:opacity-40">Next</button>
             </div>
+            -->
           </div>
         </div>
 
@@ -2196,11 +2290,22 @@
           <div class="rounded-2xl border border-[#E2EDE7] bg-white overflow-hidden dark:border-[#1E332B] dark:bg-[#121F1A]">
             <div class="flex items-center justify-between border-b border-[#E2EDE7] px-3.5 py-2 text-[11px] text-[#4B6359] dark:border-[#1E332B] dark:text-[#98B3A7]">
               <span>{{ programsTotal.toLocaleString() }} program{{ programsTotal === 1 ? '' : 's' }}</span>
-              <span>Page {{ programPage }} / {{ Math.max(1, Math.ceil(programsTotal / 40)) }}</span>
+              <!-- <span>Page {{ programPage }} / {{ Math.max(1, Math.ceil(programsTotal / 40)) }}</span> -->
+              <!-- Gene - Dec, 22, 2026: show loaded count instead of page number in SQL program list -->
+              <span v-if="programsTotal > 0">
+                {{ hasMorePrograms ? `${programsList.length.toLocaleString()} / ${programsTotal.toLocaleString()}` : 'All shown' }}
+              </span>
             </div>
             <div v-if="loadingPrograms" class="p-6 text-center text-xs text-[#4B6359]">Loading programs...</div>
             <div v-else-if="!programsList.length && !(selectedProgramId && activeSqlProgramSummary)" class="p-6 text-center text-xs text-[#4B6359]">No programs match the current filter.</div>
-            <div v-else class="divide-y divide-[#EEF4F1] max-h-[680px] overflow-y-auto dark:divide-[#1E332B]">
+            <!-- <div v-else class="divide-y divide-[#EEF4F1] max-h-[680px] overflow-y-auto dark:divide-[#1E332B]"> -->
+            <!-- Gene - Dec, 22, 2026: lazy-load more programs on scroll in SQL Converter -->
+            <div
+              v-else
+              ref="sqlProgramListScrollRef"
+              @scroll.passive="handleProgramListScroll"
+              class="divide-y divide-[#EEF4F1] max-h-[720px] overflow-y-auto dark:divide-[#1E332B]"
+            >
               <!-- Gene - Dec 21, 2026: pin active program with inline child tasks when it is not on the current list page -->
               <div
                 v-if="selectedProgramId && !selectedProgramInSqlList && activeSqlProgramSummary"
@@ -2306,11 +2411,32 @@
                   />
                 </div>
               </div>
+              <!-- Gene - Dec, 22, 2026: inline lazy-load status and click fallback -->
+              <div v-if="loadingMorePrograms" class="flex items-center justify-center gap-1.5 px-3.5 py-3 text-[11px] text-[#4B6359] dark:text-[#98B3A7]">
+                <RefreshCw class="h-3 w-3 animate-spin text-[#0A8F5C]" />
+                <span>Loading more programs...</span>
+              </div>
+              <button
+                v-else-if="hasMorePrograms"
+                type="button"
+                @click="loadMorePrograms"
+                class="w-full px-3.5 py-2.5 text-center text-[11px] font-semibold text-[#0A8F5C] transition hover:bg-[#F6FAF8] dark:text-[#72CA9B] dark:hover:bg-[#172821]"
+              >
+                Load more ({{ (programsTotal - programsList.length).toLocaleString() }} remaining)
+              </button>
+              <div
+                v-else-if="programsList.length > 0"
+                class="px-3.5 py-2 text-center text-[10px] text-[#4B6359] dark:text-[#98B3A7]"
+              >
+                All {{ programsTotal.toLocaleString() }} program{{ programsTotal === 1 ? '' : 's' }} shown
+              </div>
             </div>
+            <!-- Gene - Dec, 22, 2026: removed Prev/Next in SQL Converter program list; scroll loads more
             <div class="flex items-center justify-between border-t border-[#E2EDE7] px-3 py-2 text-[11px] dark:border-[#1E332B]">
               <button type="button" :disabled="programPage <= 1" @click="programPage -= 1; loadPrograms()" class="myflo-btn-secondary !py-1 !px-2.5 !text-[11px] disabled:opacity-40">Prev</button>
               <button type="button" :disabled="programPage * 40 >= programsTotal" @click="programPage += 1; loadPrograms()" class="myflo-btn-secondary !py-1 !px-2.5 !text-[11px] disabled:opacity-40">Next</button>
             </div>
+            -->
           </div>
         </div>
 
@@ -2774,6 +2900,14 @@ const tables = ref([])
 const tablesTotal = ref(0)
 const tablePage = ref(1)
 const loadingTables = ref(false)
+// Gene - Dec, 22, 2026: batch size and lazy-load scroll state for the table list
+const TABLE_PAGE_SIZE = 60
+const loadingMoreTables = ref(false)
+const tablesExhausted = ref(false)
+const tableListScrollRef = ref(null)
+const hasMoreTables = computed(() => !tablesExhausted.value && tables.value.length < tablesTotal.value)
+let tablesRequestSeq = 0
+let tablesPagedMode = false
 const selectedTableId = ref(null)
 const tableDetail = ref(null)
 const loadingDetail = ref(false)
@@ -2811,6 +2945,15 @@ const programsList = ref([])
 const programsTotal = ref(0)
 const programPage = ref(1)
 const loadingPrograms = ref(false)
+// Gene - Dec, 22, 2026: batch size and lazy-load scroll state for the program lists
+const PROGRAM_PAGE_SIZE = 60
+const loadingMorePrograms = ref(false)
+const programsExhausted = ref(false)
+const programListScrollRef = ref(null)
+const sqlProgramListScrollRef = ref(null)
+const hasMorePrograms = computed(() => !programsExhausted.value && programsList.value.length < programsTotal.value)
+let programsRequestSeq = 0
+let programsPagedMode = false
 const selectedProgramId = ref(null)
 const programDetail = ref(null)
 const loadingProgramDetail = ref(false)
@@ -2958,10 +3101,14 @@ function debounce(fn, ms = 250) {
   }
 }
 
-const debouncedLoadTables = debounce(() => { tablePage.value = 1; loadTables() })
+// const debouncedLoadTables = debounce(() => { tablePage.value = 1; loadTables() })
+// Gene - Dec, 22, 2026: reset scroll and exhausted flag when table search changes
+const debouncedLoadTables = debounce(() => { resetTablePageAndLoad() })
 const debouncedReloadDetail = debounce(() => { if (selectedTableId.value) loadTableDetail(selectedTableId.value) })
 const debouncedLoadLinks = debounce(() => { linkPage.value = 1; loadLinks() })
-const debouncedLoadPrograms = debounce(() => { programPage.value = 1; loadPrograms() })
+// const debouncedLoadPrograms = debounce(() => { programPage.value = 1; loadPrograms() })
+// Gene - Dec, 22, 2026: reset scroll and exhausted flag when program search changes
+const debouncedLoadPrograms = debounce(() => { resetProgramPageAndLoad() })
 
 async function loadSummary() {
   loadingSummary.value = true
@@ -2982,14 +3129,60 @@ async function loadSummary() {
   }
 }
 
+// function resetTablePageAndLoad() {
+//   tablePage.value = 1
+//   loadTables()
+// }
+//
+// async function loadTables() {
+//   if (!scan.value) return
+//   loadingTables.value = true
+//   try {
+//     const qs = new URLSearchParams({
+//       q: tableFilters.q,
+//       data_source: tableFilters.data_source,
+//       folder: tableFilters.folder,
+//       has_links: tableFilters.has_links,
+//       pk_status: tableFilters.pk_status,
+//       sync_status: tableFilters.sync_status,
+//       sort: tableFilters.sort,
+//       page: String(tablePage.value),
+//       page_size: '40'
+//     })
+//     const res = await apiRequest(`/api/v1/schema-map/tables?${qs.toString()}`)
+//     tables.value = res.items || []
+//     tablesTotal.value = res.total || 0
+//     if (!selectedTableId.value && tables.value.length > 0) {
+//       selectTable(tables.value[0].id)
+//     }
+//   } catch (err) {
+//     ui.notify(err.message || 'Failed to load tables', 'error')
+//   } finally {
+//     loadingTables.value = false
+//   }
+// }
+// Gene - Dec, 22, 2026: support scroll lazy loading with dedup and stale-response guards
 function resetTablePageAndLoad() {
   tablePage.value = 1
-  loadTables()
+  tablesExhausted.value = false
+  tablesPagedMode = false
+  if (tableListScrollRef.value) {
+    tableListScrollRef.value.scrollTop = 0
+  }
+  loadTables({ append: false })
 }
 
-async function loadTables() {
+async function loadTables({ append = false } = {}) {
   if (!scan.value) return
-  loadingTables.value = true
+  if (append && (loadingTables.value || loadingMoreTables.value || !hasMoreTables.value)) return
+  const targetPage = append ? tablePage.value + 1 : tablePage.value
+  const reqId = ++tablesRequestSeq
+  if (append) {
+    loadingMoreTables.value = true
+  } else {
+    loadingTables.value = true
+    loadingMoreTables.value = false
+  }
   try {
     const qs = new URLSearchParams({
       q: tableFilters.q,
@@ -2999,19 +3192,55 @@ async function loadTables() {
       pk_status: tableFilters.pk_status,
       sync_status: tableFilters.sync_status,
       sort: tableFilters.sort,
-      page: String(tablePage.value),
-      page_size: '40'
+      page: String(targetPage),
+      page_size: String(TABLE_PAGE_SIZE)
     })
     const res = await apiRequest(`/api/v1/schema-map/tables?${qs.toString()}`)
-    tables.value = res.items || []
+    if (reqId !== tablesRequestSeq) return
+    const incoming = res.items || []
     tablesTotal.value = res.total || 0
-    if (!selectedTableId.value && tables.value.length > 0) {
-      selectTable(tables.value[0].id)
+    if (append) {
+      const seen = new Set(tables.value.map((t) => t.id))
+      const uniqueIncoming = incoming.filter((t) => !seen.has(t.id))
+      if (uniqueIncoming.length > 0) {
+        tables.value = [...tables.value, ...uniqueIncoming]
+      }
+      tablePage.value = targetPage
+      tablesPagedMode = false
+      tablesExhausted.value = incoming.length === 0 || tables.value.length >= tablesTotal.value
+    } else {
+      tables.value = incoming
+      tablesPagedMode = targetPage > 1
+      tablesExhausted.value = incoming.length === 0 || incoming.length >= tablesTotal.value
+      if (!selectedTableId.value && tables.value.length > 0) {
+        selectTable(tables.value[0].id)
+      }
     }
   } catch (err) {
-    ui.notify(err.message || 'Failed to load tables', 'error')
+    if (reqId === tablesRequestSeq) {
+      ui.notify(err.message || 'Failed to load tables', 'error')
+    }
   } finally {
-    loadingTables.value = false
+    if (reqId === tablesRequestSeq) {
+      if (append) {
+        loadingMoreTables.value = false
+      } else {
+        loadingTables.value = false
+      }
+    }
+  }
+}
+
+function loadMoreTables() {
+  loadTables({ append: true })
+}
+
+function handleTableListScroll(event) {
+  if (loadingTables.value || loadingMoreTables.value || !hasMoreTables.value) return
+  const el = event?.currentTarget || event?.target || tableListScrollRef.value
+  if (!el) return
+  if (el.scrollHeight - el.scrollTop - el.clientHeight <= 180) {
+    loadMoreTables()
   }
 }
 
@@ -3026,6 +3255,26 @@ function pushNavHistory(kind, id, name) {
   navHistory.value = next.length > 8 ? next.slice(next.length - 8) : next
 }
 
+// function setTableViewMode(mode) {
+//   tableViewMode.value = mode
+//   if (mode !== 'grid') {
+//     drawerOpen.value = false
+//   }
+//   if (mode === 'map' && selectedTableId.value) {
+//     loadTableGraph(selectedTableId.value)
+//   }
+// }
+//
+// function setProgramViewMode(mode) {
+//   programViewMode.value = mode
+//   if (mode !== 'grid') {
+//     programDrawerOpen.value = false
+//   }
+//   if (mode === 'map' && selectedProgramId.value) {
+//     loadProgramGraph(selectedProgramId.value)
+//   }
+// }
+// Gene - Dec, 22, 2026: reset list batches when switching between paged grid and scrolled split list
 function setTableViewMode(mode) {
   tableViewMode.value = mode
   if (mode !== 'grid') {
@@ -3033,6 +3282,11 @@ function setTableViewMode(mode) {
   }
   if (mode === 'map' && selectedTableId.value) {
     loadTableGraph(selectedTableId.value)
+  }
+  if (mode === 'split' && tablesPagedMode) {
+    resetTablePageAndLoad()
+  } else if (mode === 'grid' && tables.value.length > TABLE_PAGE_SIZE) {
+    resetTablePageAndLoad()
   }
 }
 
@@ -3043,6 +3297,11 @@ function setProgramViewMode(mode) {
   }
   if (mode === 'map' && selectedProgramId.value) {
     loadProgramGraph(selectedProgramId.value)
+  }
+  if (mode === 'split' && programsPagedMode) {
+    resetProgramPageAndLoad()
+  } else if (mode === 'grid' && programsList.value.length > PROGRAM_PAGE_SIZE) {
+    resetProgramPageAndLoad()
   }
 }
 
@@ -3129,14 +3388,65 @@ async function loadLinks() {
   }
 }
 
+// function resetProgramPageAndLoad() {
+//   programPage.value = 1
+//   loadPrograms()
+// }
+//
+// async function loadPrograms() {
+//   if (!scan.value) return
+//   loadingPrograms.value = true
+//   try {
+//     const qs = new URLSearchParams({
+//       q: programFilters.q,
+//       folder: programFilters.folder,
+//       task_type: programFilters.task_type,
+//       has_tables: programFilters.has_tables,
+//       has_calls: programFilters.has_calls,
+//       // Gene - Dec, 19, 2026: forward has_sql filter
+//       has_sql: programFilters.has_sql,
+//       write_only: programFilters.write_only,
+//       sort: programFilters.sort,
+//       page: String(programPage.value),
+//       page_size: '40'
+//     })
+//     const res = await apiRequest(`/api/v1/schema-map/programs?${qs.toString()}`)
+//     programsList.value = res.items || []
+//     programsTotal.value = res.total || 0
+//     if (!selectedProgramId.value && programsList.value.length > 0) {
+//       selectProgram(programsList.value[0].program_id)
+//     }
+//   } catch (err) {
+//     ui.notify(err.message || 'Failed to load programs', 'error')
+//   } finally {
+//     loadingPrograms.value = false
+//   }
+// }
+// Gene - Dec, 22, 2026: support scroll lazy loading for Programs and SQL Converter lists
 function resetProgramPageAndLoad() {
   programPage.value = 1
-  loadPrograms()
+  programsExhausted.value = false
+  programsPagedMode = false
+  if (programListScrollRef.value) {
+    programListScrollRef.value.scrollTop = 0
+  }
+  if (sqlProgramListScrollRef.value) {
+    sqlProgramListScrollRef.value.scrollTop = 0
+  }
+  loadPrograms({ append: false })
 }
 
-async function loadPrograms() {
+async function loadPrograms({ append = false } = {}) {
   if (!scan.value) return
-  loadingPrograms.value = true
+  if (append && (loadingPrograms.value || loadingMorePrograms.value || !hasMorePrograms.value)) return
+  const targetPage = append ? programPage.value + 1 : programPage.value
+  const reqId = ++programsRequestSeq
+  if (append) {
+    loadingMorePrograms.value = true
+  } else {
+    loadingPrograms.value = true
+    loadingMorePrograms.value = false
+  }
   try {
     const qs = new URLSearchParams({
       q: programFilters.q,
@@ -3144,23 +3454,58 @@ async function loadPrograms() {
       task_type: programFilters.task_type,
       has_tables: programFilters.has_tables,
       has_calls: programFilters.has_calls,
-      // Gene - Dec, 19, 2026: forward has_sql filter
       has_sql: programFilters.has_sql,
       write_only: programFilters.write_only,
       sort: programFilters.sort,
-      page: String(programPage.value),
-      page_size: '40'
+      page: String(targetPage),
+      page_size: String(PROGRAM_PAGE_SIZE)
     })
     const res = await apiRequest(`/api/v1/schema-map/programs?${qs.toString()}`)
-    programsList.value = res.items || []
+    if (reqId !== programsRequestSeq) return
+    const incoming = res.items || []
     programsTotal.value = res.total || 0
-    if (!selectedProgramId.value && programsList.value.length > 0) {
-      selectProgram(programsList.value[0].program_id)
+    if (append) {
+      const seen = new Set(programsList.value.map((p) => p.program_id))
+      const uniqueIncoming = incoming.filter((p) => !seen.has(p.program_id))
+      if (uniqueIncoming.length > 0) {
+        programsList.value = [...programsList.value, ...uniqueIncoming]
+      }
+      programPage.value = targetPage
+      programsPagedMode = false
+      programsExhausted.value = incoming.length === 0 || programsList.value.length >= programsTotal.value
+    } else {
+      programsList.value = incoming
+      programsPagedMode = targetPage > 1
+      programsExhausted.value = incoming.length === 0 || incoming.length >= programsTotal.value
+      if (!selectedProgramId.value && programsList.value.length > 0) {
+        selectProgram(programsList.value[0].program_id)
+      }
     }
   } catch (err) {
-    ui.notify(err.message || 'Failed to load programs', 'error')
+    if (reqId === programsRequestSeq) {
+      ui.notify(err.message || 'Failed to load programs', 'error')
+    }
   } finally {
-    loadingPrograms.value = false
+    if (reqId === programsRequestSeq) {
+      if (append) {
+        loadingMorePrograms.value = false
+      } else {
+        loadingPrograms.value = false
+      }
+    }
+  }
+}
+
+function loadMorePrograms() {
+  loadPrograms({ append: true })
+}
+
+function handleProgramListScroll(event) {
+  if (loadingPrograms.value || loadingMorePrograms.value || !hasMorePrograms.value) return
+  const el = event?.currentTarget || event?.target
+  if (!el) return
+  if (el.scrollHeight - el.scrollTop - el.clientHeight <= 180) {
+    loadMorePrograms()
   }
 }
 
@@ -3264,14 +3609,24 @@ function handleSqlOpenTable(payload) {
   jumpToTable(payload.tableId)
 }
 
+// function openSqlWorkbench(programId, callerProgramId = null) {
+//   if (!programId) return
+//   drawerOpen.value = false
+//   programDrawerOpen.value = false
+//   mainTab.value = 'sql'
+//   // Gene - Dec 21, 2026: always expand inline child tasks when jumping straight to SQL Converter
+//   sqlActiveProgramExpanded.value = true
+//   if (!programsList.value.length) loadPrograms()
+//   selectProgram(programId, { tab: 'sql', callerProgramId })
+// }
+// Gene - Dec, 22, 2026: reset paged program state when jumping to the scrolled SQL list
 function openSqlWorkbench(programId, callerProgramId = null) {
   if (!programId) return
   drawerOpen.value = false
   programDrawerOpen.value = false
   mainTab.value = 'sql'
-  // Gene - Dec 21, 2026: always expand inline child tasks when jumping straight to SQL Converter
   sqlActiveProgramExpanded.value = true
-  if (!programsList.value.length) loadPrograms()
+  if (!programsList.value.length || programsPagedMode) resetProgramPageAndLoad()
   selectProgram(programId, { tab: 'sql', callerProgramId })
 }
 
@@ -3304,24 +3659,57 @@ async function loadProgramGraph(programId) {
   }
 }
 
+// function switchMainTab(tab) {
+//   mainTab.value = tab
+//   drawerOpen.value = false
+//   programDrawerOpen.value = false
+//   if (tab === 'links' && !linksList.value.length) loadLinks()
+//   if (tab === 'programs' && !programsList.value.length) loadPrograms()
+//   // Gene - Dec 21, 2026: load SQL-bearing programs first when entering SQL Converter tab
+//   if (tab === 'sql') {
+//     sqlActiveProgramExpanded.value = true
+//     if (!programsList.value.length) {
+//       if ((scan.value?.sql_tasks_count || 0) > 0) {
+//         programFilters.has_sql = 'yes'
+//       }
+//       loadPrograms()
+//     } else if (selectedProgramId.value) {
+//       ensureProgramSqlLoaded(selectedProgramId.value)
+//     } else if (programsList.value.length) {
+//       selectProgram(programsList.value[0].program_id, { tab: 'sql' })
+//     }
+//   }
+// }
+// Gene - Dec, 22, 2026: reset paged lists back to batch 1 when entering scrolled split or SQL tabs
 function switchMainTab(tab) {
   mainTab.value = tab
   drawerOpen.value = false
   programDrawerOpen.value = false
+  if (tab === 'tables' && tableViewMode.value === 'split' && tablesPagedMode) {
+    resetTablePageAndLoad()
+  }
   if (tab === 'links' && !linksList.value.length) loadLinks()
-  if (tab === 'programs' && !programsList.value.length) loadPrograms()
-  // Gene - Dec 21, 2026: load SQL-bearing programs first when entering SQL Converter tab
+  if (tab === 'programs') {
+    if (!programsList.value.length || (programViewMode.value === 'split' && programsPagedMode)) {
+      resetProgramPageAndLoad()
+    }
+  }
   if (tab === 'sql') {
     sqlActiveProgramExpanded.value = true
     if (!programsList.value.length) {
       if ((scan.value?.sql_tasks_count || 0) > 0) {
         programFilters.has_sql = 'yes'
       }
-      loadPrograms()
-    } else if (selectedProgramId.value) {
-      ensureProgramSqlLoaded(selectedProgramId.value)
-    } else if (programsList.value.length) {
-      selectProgram(programsList.value[0].program_id, { tab: 'sql' })
+      resetProgramPageAndLoad()
+    } else {
+      if (programsPagedMode) {
+        resetProgramPageAndLoad()
+      }
+      if (selectedProgramId.value) {
+        ensureProgramSqlLoaded(selectedProgramId.value)
+      } else if (programsList.value.length) {
+        selectProgram(programsList.value[0].program_id, { tab: 'sql' })
+      }
     }
   }
 }
@@ -3465,6 +3853,25 @@ function triggerQuickScan(folder) {
   runSavedFolderScan(folder, '')
 }
 
+// async function resetAfterSchemaUpdate() {
+//   selectedTableId.value = null
+//   tableDetail.value = null
+//   tableGraph.value = null
+//   selectedProgramId.value = null
+//   programDetail.value = null
+//   programGraph.value = null
+//   // Gene - Dec, 19, 2026: clear cached SQL viewer data after scan or import
+//   programSqlData.value = null
+//   pendingCallerId.value = null
+//   linksList.value = []
+//   programsList.value = []
+//   navHistory.value = []
+//   await Promise.all([loadSummary(), loadFolders()])
+//   await loadTables()
+//   if (mainTab.value === 'programs' || mainTab.value === 'sql') await loadPrograms()
+//   if (mainTab.value === 'links') await loadLinks()
+// }
+// Gene - Dec, 22, 2026: reset page numbers and exhausted flags after rescan or import
 async function resetAfterSchemaUpdate() {
   selectedTableId.value = null
   tableDetail.value = null
@@ -3472,15 +3879,21 @@ async function resetAfterSchemaUpdate() {
   selectedProgramId.value = null
   programDetail.value = null
   programGraph.value = null
-  // Gene - Dec, 19, 2026: clear cached SQL viewer data after scan or import
   programSqlData.value = null
   pendingCallerId.value = null
   linksList.value = []
   programsList.value = []
   navHistory.value = []
+  tablePage.value = 1
+  tablesExhausted.value = false
+  tablesPagedMode = false
+  programPage.value = 1
+  programsExhausted.value = false
+  programsPagedMode = false
+  linkPage.value = 1
   await Promise.all([loadSummary(), loadFolders()])
-  await loadTables()
-  if (mainTab.value === 'programs' || mainTab.value === 'sql') await loadPrograms()
+  await loadTables({ append: false })
+  if (mainTab.value === 'programs' || mainTab.value === 'sql') await loadPrograms({ append: false })
   if (mainTab.value === 'links') await loadLinks()
 }
 

@@ -452,13 +452,24 @@ def list_schema_tables(
     elif sync_status == "sql_only":
         where.append("t.in_xml = 0 AND t.in_sql = 1")
 
+    # order_sql = {
+    #     "name": "t.name ASC",
+    #     "programs": "t.program_usage_count DESC, t.name ASC",
+    #     "columns": "t.column_count DESC, t.name ASC",
+    #     "indexes": "t.index_count DESC, t.name ASC",
+    #     "rows": "COALESCE(t.sql_row_count, -1) DESC, t.name ASC",
+    # }.get(sort, "(t.outgoing_link_count + t.incoming_link_count) DESC, t.program_usage_count DESC, t.name ASC")
+    # Gene - Dec, 22, 2026: add t.id tie-breaker so offset pages stay stable during scroll loads
     order_sql = {
-        "name": "t.name ASC",
-        "programs": "t.program_usage_count DESC, t.name ASC",
-        "columns": "t.column_count DESC, t.name ASC",
-        "indexes": "t.index_count DESC, t.name ASC",
-        "rows": "COALESCE(t.sql_row_count, -1) DESC, t.name ASC",
-    }.get(sort, "(t.outgoing_link_count + t.incoming_link_count) DESC, t.program_usage_count DESC, t.name ASC")
+        "name": "t.name ASC, t.id ASC",
+        "programs": "t.program_usage_count DESC, t.name ASC, t.id ASC",
+        "columns": "t.column_count DESC, t.name ASC, t.id ASC",
+        "indexes": "t.index_count DESC, t.name ASC, t.id ASC",
+        "rows": "COALESCE(t.sql_row_count, -1) DESC, t.name ASC, t.id ASC",
+    }.get(
+        sort,
+        "(t.outgoing_link_count + t.incoming_link_count) DESC, t.program_usage_count DESC, t.name ASC, t.id ASC",
+    )
 
     where_clause = " AND ".join(where)
     total = conn.execute(f"SELECT COUNT(*) FROM schema_tables t WHERE {where_clause}", params).fetchone()[0]
@@ -1242,12 +1253,21 @@ def list_schema_programs(
             "EXISTS (SELECT 1 FROM schema_table_usages u WHERE u.scan_id = p.scan_id AND u.program_id = p.program_id AND u.access_mode = 'W')"
         )
 
+    # order_sql = {
+    #     # Gene - Dec 21, 2026: allow sorting programs by SQL task count and default fallback to program ID
+    #     "sql": "p.sql_task_count DESC, p.table_count DESC, p.name ASC",
+    #     "tables": "p.table_count DESC, p.link_count DESC, p.name ASC",
+    #     "calls": "(p.outgoing_call_count + p.incoming_call_count) DESC, p.table_count DESC, p.name ASC",
+    #     "links": "p.link_count DESC, p.table_count DESC, p.name ASC",
+    #     "name": "p.name ASC, p.program_id ASC",
+    #     "id": "p.program_id ASC",
+    # }.get(sort, "p.program_id ASC")
+    # Gene - Dec, 22, 2026: add program_id tie-breaker so offset pages stay stable during scroll loads
     order_sql = {
-        # Gene - Dec 21, 2026: allow sorting programs by SQL task count and default fallback to program ID
-        "sql": "p.sql_task_count DESC, p.table_count DESC, p.name ASC",
-        "tables": "p.table_count DESC, p.link_count DESC, p.name ASC",
-        "calls": "(p.outgoing_call_count + p.incoming_call_count) DESC, p.table_count DESC, p.name ASC",
-        "links": "p.link_count DESC, p.table_count DESC, p.name ASC",
+        "sql": "p.sql_task_count DESC, p.table_count DESC, p.name ASC, p.program_id ASC",
+        "tables": "p.table_count DESC, p.link_count DESC, p.name ASC, p.program_id ASC",
+        "calls": "(p.outgoing_call_count + p.incoming_call_count) DESC, p.table_count DESC, p.name ASC, p.program_id ASC",
+        "links": "p.link_count DESC, p.table_count DESC, p.name ASC, p.program_id ASC",
         "name": "p.name ASC, p.program_id ASC",
         "id": "p.program_id ASC",
     }.get(sort, "p.program_id ASC")

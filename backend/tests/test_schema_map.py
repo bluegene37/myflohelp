@@ -938,3 +938,99 @@ def test_rust_scanner_end_to_end_sql_and_bindings(isolated_env, tmp_path):
     assert binding["caller_expr"] == "[dJobs].[jobID]"
     assert binding["source_table"] == "dJobs"
     assert binding["source_column"] == "jobID"
+
+
+# Gene - Dec, 22, 2026: make sure offset pages stay unique when rows tie on sort columns
+def test_schema_map_pagination_stability_with_ties(isolated_env):
+    from app.database import db_session
+    from app.services.schema_scanner import ingest_scanner_payload
+
+    tables = [
+        {
+            "xml_id": i,
+            "name": "SameTable" if i <= 8 else f"Table_{i:02d}",
+            "physical_name": f"tbl_{i:02d}",
+            "data_source": "MyFlo",
+            "folder_name": "Core",
+            "object_type": "T",
+            "comment": "",
+            "position_index": 1,
+            "columns": [],
+            "indexes": [],
+        }
+        for i in range(1, 16)
+    ]
+    programs = [
+        {
+            "program_id": i,
+            "name": "SameProgram" if i <= 8 else f"Program_{i:02d}",
+            "public_name": "",
+            "folder_name": "Core",
+            "filename": f"Prg_{i}.xml",
+            "task_type": "O",
+            "last_modified": "01/05/2026 10:00:00",
+            "is_unused": False,
+            "is_orphan": False,
+        }
+        for i in range(1, 16)
+    ]
+    payload = {
+        "scanner_version": "0.1.0",
+        "source_dir": r"C:\Fake\source",
+        "include_unused": False,
+        "include_orphans": False,
+        "duration_ms": 10,
+        "stats": {
+            "tables_total": len(tables),
+            "columns_total": 0,
+            "xml_indexes_total": 0,
+            "programs_listed": len(programs),
+            "programs_scanned": len(programs),
+            "programs_skipped_unused": 0,
+            "subtasks_skipped_unused": 0,
+            "links_total": 0,
+            "link_usages_total": 0,
+            "table_usages_total": 0,
+            "program_calls_total": 0,
+        },
+        "warnings": [],
+        "tables": tables,
+        "programs": programs,
+        "links": [],
+        "table_usages": [],
+        "program_calls": [],
+    }
+
+    client, _ = isolated_env
+    _login_super_admin(client)
+    with db_session() as conn:
+        ingest_scanner_payload(conn, payload)
+
+    t1 = client.get("/api/v1/schema-map/tables", params={"page": 1, "page_size": 10}).json()
+    t2 = client.get("/api/v1/schema-map/tables", params={"page": 2, "page_size": 10}).json()
+    assert t1["total"] == 15
+    assert t2["total"] == 15
+    assert len(t1["items"]) == 10
+    assert len(t2["items"]) == 5
+    t1_ids = {item["id"] for item in t1["items"]}
+    t2_ids = {item["id"] for item in t2["items"]}
+    assert t1_ids.isdisjoint(t2_ids)
+    assert len(t1_ids | t2_ids) == 15
+
+    for sort_key in ("id", "tables", "sql"):
+        p1 = client.get(
+            "/api/v1/schema-map/programs",
+            params={"sort": sort_key, "page": 1, "page_size": 10},
+        ).json()
+        p2 = client.get(
+            "/api/v1/schema-map/programs",
+            params={"sort": sort_key, "page": 2, "page_size": 10},
+        ).json()
+        assert p1["total"] == 15
+        assert p2["total"] == 15
+        assert len(p1["items"]) == 10
+        assert len(p2["items"]) == 5
+        p1_ids = {item["program_id"] for item in p1["items"]}
+        p2_ids = {item["program_id"] for item in p2["items"]}
+        assert p1_ids.isdisjoint(p2_ids)
+        assert len(p1_ids | p2_ids) == 15
