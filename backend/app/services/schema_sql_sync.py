@@ -656,6 +656,7 @@ def recompute_scan_counters(conn: sqlite3.Connection, scan_id: int) -> None:
     #     ),
     # )
     # Gene - Dec, 19, 2026: include sql_tasks_count in scan-level counters
+    # Gene - Dec 22, 2026: include column_usages_count in scan-level counters
     counts = conn.execute(
         """
         SELECT
@@ -669,9 +670,10 @@ def recompute_scan_counters(conn: sqlite3.Connection, scan_id: int) -> None:
             (SELECT COUNT(*) FROM schema_link_usages WHERE scan_id = ?) AS link_usages_count,
             (SELECT COUNT(*) FROM schema_table_usages WHERE scan_id = ?) AS table_usages_count,
             (SELECT COUNT(*) FROM schema_program_calls WHERE scan_id = ?) AS program_calls_count,
-            (SELECT COUNT(*) FROM schema_program_tasks WHERE scan_id = ? AND has_data_source = 1) AS sql_tasks_count
+            (SELECT COUNT(*) FROM schema_program_tasks WHERE scan_id = ? AND has_data_source = 1) AS sql_tasks_count,
+            (SELECT COUNT(*) FROM schema_column_usages WHERE scan_id = ?) AS column_usages_count
         """,
-        (scan_id,) * 11,
+        (scan_id,) * 12,
     ).fetchone()
     conn.execute(
         """
@@ -679,7 +681,7 @@ def recompute_scan_counters(conn: sqlite3.Connection, scan_id: int) -> None:
         SET tables_count = ?, columns_count = ?, indexes_count = ?, sql_indexes_count = ?,
             pk_tables_count = ?, sql_fk_count = ?, links_count = ?,
             link_usages_count = ?, table_usages_count = ?, program_calls_count = ?,
-            sql_tasks_count = ?
+            sql_tasks_count = ?, column_usages_count = ?
         WHERE id = ?
         """,
         (
@@ -694,9 +696,12 @@ def recompute_scan_counters(conn: sqlite3.Connection, scan_id: int) -> None:
             counts["table_usages_count"],
             counts["program_calls_count"],
             counts["sql_tasks_count"],
+            counts["column_usages_count"],
             scan_id,
         ),
     )
+
+    recompute_column_counters(conn, scan_id, has_full_col_usages=counts["column_usages_count"] > 0)
 
     # Gene - Dec 19, 2026: Batch-recompute per-program table, link, and call counts via GROUP BY maps
     tbl_counts = {
@@ -778,3 +783,115 @@ def recompute_scan_counters(conn: sqlite3.Connection, scan_id: int) -> None:
                 for pid in prog_ids
             ],
         )
+
+
+# Gene - Dec 22, 2026: Batch-recompute cached per-column link and program counts without correlated subqueries
+def recompute_column_counters(
+    conn: sqlite3.Connection,
+    scan_id: int,
+    has_full_col_usages: bool | None = None,
+) -> None:
+    cols = conn.execute(
+        "SELECT id, table_id, name, db_column_name FROM schema_columns WHERE scan_id = ?",
+        (scan_id,),
+    ).fetchall()
+    if not cols:
+        return
+
+    if has_full_col_usages is None:
+        has_full_col_usages = (
+            conn.execute(
+                "SELECT 1 FROM schema_column_usages WHERE scan_id = ? LIMIT 1",
+                (scan_id,),
+            ).fetchone()
+            is not None
+        )
+
+    out_links_by_key: dict[tuple[int, str], set[int]] = {}
+    in_links_by_key: dict[tuple[int, str], set[int]] = {}
+    for lr in conn.execute(
+        "SELECT id, from_table_id, from_col_name, to_table_id, to_col_name FROM schema_links WHERE scan_id = ?",
+        (scan_id,),
+    ).fetchall():
+        lid = int(lr["id"])
+        fkey = (int(lr["from_table_id"]), str(lr["from_col_name"] or "").lower())
+        tkey = (int(lr["to_table_id"]), str(lr["to_col_name"] or "").lower())
+        out_links_by_key.setdefault(fkey, set()).add(lid)
+        in_links_by_key.setdefault(tkey, set()).add(lid)
+
+    progs_by_col_id: dict[int, set[int]] = {}
+    write_progs_by_col_id: dict[int, set[int]] = {}
+    progs_by_key: dict[tuple[int, str], set[int]] = {}
+    write_progs_by_key: dict[tuple[int, str], set[int]] = {}
+
+    if has_full_col_usages:
+        for ur in conn.execute(
+            "SELECT table_id, column_id, col_name, program_id, access_mode FROM schema_column_usages WHERE scan_id = ?",
+            (scan_id,),
+        ).fetchall():
+            pid = int(ur["program_id"])
+            is_write = ur["access_mode"] == "W"
+            cid = ur["column_id"]
+            if cid is not None:
+                cid_int = int(cid)
+                progs_by_col_id.setdefault(cid_int, set()).add(pid)
+                if is_write:
+                    write_progs_by_col_id.setdefault(cid_int, set()).add(pid)
+            else:
+                k = (int(ur["table_id"]), str(ur["col_name"] or "").lower())
+                progs_by_key.setdefault(k, set()).add(pid)
+                if is_write:
+                    write_progs_by_key.setdefault(k, set()).add(pid)
+    else:
+        for lur in conn.execute(
+            """
+            SELECT l.from_table_id, l.from_col_name, l.to_table_id, l.to_col_name,
+                   lu.program_id, lu.via
+            FROM schema_link_usages lu
+            JOIN schema_links l ON l.id = lu.link_id
+            WHERE l.scan_id = ?
+            """,
+            (scan_id,),
+        ).fetchall():
+            pid = int(lur["program_id"])
+            is_write = lur["via"] == "link_write_init"
+            fkey = (int(lur["from_table_id"]), str(lur["from_col_name"] or "").lower())
+            tkey = (int(lur["to_table_id"]), str(lur["to_col_name"] or "").lower())
+            progs_by_key.setdefault(fkey, set()).add(pid)
+            progs_by_key.setdefault(tkey, set()).add(pid)
+            if is_write:
+                write_progs_by_key.setdefault(fkey, set()).add(pid)
+                write_progs_by_key.setdefault(tkey, set()).add(pid)
+
+    updates = []
+    for c in cols:
+        cid = int(c["id"])
+        tid = int(c["table_id"])
+        match_names = {
+            n for n in (str(c["name"] or "").lower(), str(c["db_column_name"] or "").lower()) if n
+        }
+        out_set: set[int] = set()
+        in_set: set[int] = set()
+        prog_set: set[int] = set(progs_by_col_id.get(cid, ()))
+        write_set: set[int] = set(write_progs_by_col_id.get(cid, ()))
+        for nm in match_names:
+            k = (tid, nm)
+            if k in out_links_by_key:
+                out_set.update(out_links_by_key[k])
+            if k in in_links_by_key:
+                in_set.update(in_links_by_key[k])
+            if k in progs_by_key:
+                prog_set.update(progs_by_key[k])
+            if k in write_progs_by_key:
+                write_set.update(write_progs_by_key[k])
+        updates.append((len(out_set), len(in_set), len(prog_set), len(write_set), cid))
+
+    conn.executemany(
+        """
+        UPDATE schema_columns
+        SET outgoing_link_count = ?, incoming_link_count = ?,
+            program_usage_count = ?, write_program_count = ?
+        WHERE id = ?
+        """,
+        updates,
+    )

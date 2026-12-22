@@ -1045,3 +1045,287 @@ def test_schema_map_pagination_stability_with_ties(isolated_env):
         p2_ids = {item["program_id"] for item in p2["items"]}
         assert p1_ids.isdisjoint(p2_ids)
         assert len(p1_ids | p2_ids) == 15
+
+
+# Gene - Dec 22, 2026: Verify column list, detail, graph, fallback, export/import, and legacy DB migration
+def test_schema_map_column_focus_endpoints_and_fallback(isolated_env, tmp_path):
+    from app.database import init_schema
+
+    client, _ = isolated_env
+    _login_super_admin(client)
+
+    # 1. Legacy snapshot without column_usages falls back cleanly to schema_link_usages
+    legacy_snap = _sample_snapshot()
+    imp_old = client.post(
+        "/api/v1/schema-map/import-json",
+        files={"file": ("legacy.json", io.BytesIO(json.dumps(legacy_snap).encode("utf-8")), "application/json")},
+    )
+    assert imp_old.status_code == 200, imp_old.text
+
+    djobs_id = client.get("/api/v1/schema-map/tables?q=dJobs").json()["items"][0]["id"]
+    tbl_cols_old = client.get(f"/api/v1/schema-map/tables/{djobs_id}/columns").json()
+    assert tbl_cols_old["has_full_column_scan"] is False
+    by_name_old = {c["name"]: c for c in tbl_cols_old["items"]}
+    assert by_name_old["jobCustomerID"]["outgoing_link_count"] == 1
+    assert by_name_old["jobCustomerID"]["program_usage_count"] == 1
+
+    old_cd = client.get(f"/api/v1/schema-map/tables/{djobs_id}/columns/{by_name_old['jobCustomerID']['id']}").json()
+    assert old_cd["has_full_column_scan"] is False
+    assert old_cd["programs_total"] == 1
+    assert old_cd["programs"][0]["program_id"] == 3380
+    assert "link" in old_cd["programs"][0]["usage_kinds"]
+
+    # 2. Full snapshot with column_usages populates counts, role filters, indexes, and graph
+    full_snap = _sample_snapshot()
+    full_snap["column_usages"] = [
+        {
+            "table_xml_id": 131,
+            "col_xml_id": 22,
+            "col_name": "jobCustomerID",
+            "program_id": 3380,
+            "usage_kinds": ["expr_ref", "link", "select"],
+            "access_mode": "R",
+            "task_count": 2,
+            "sample_tasks": ["InvoiceReports > Print Header", "InvoiceReports > Totals"],
+            "is_unused": False,
+        },
+        {
+            "table_xml_id": 131,
+            "col_xml_id": 22,
+            "col_name": "jobCustomerID",
+            "program_id": 100,
+            "usage_kinds": ["select", "update"],
+            "access_mode": "W",
+            "task_count": 1,
+            "sample_tasks": ["Job Details"],
+            "is_unused": False,
+        },
+        {
+            "table_xml_id": 131,
+            "col_xml_id": 1,
+            "col_name": "jobID",
+            "program_id": 100,
+            "usage_kinds": ["select"],
+            "access_mode": "R",
+            "task_count": 1,
+            "sample_tasks": ["Job Details"],
+            "is_unused": False,
+        },
+    ]
+    full_snap["stats"]["column_usages_total"] = 3
+    imp_full = client.post(
+        "/api/v1/schema-map/import-json",
+        files={"file": ("full.json", io.BytesIO(json.dumps(full_snap).encode("utf-8")), "application/json")},
+    )
+    assert imp_full.status_code == 200, imp_full.text
+    assert imp_full.json()["scan"]["column_usages_count"] == 3
+
+    tbls = client.get("/api/v1/schema-map/tables").json()["items"]
+    t_by_name = {t["name"]: t["id"] for t in tbls}
+    djobs_id = t_by_name["dJobs"]
+    mcus_id = t_by_name["mCustomers"]
+
+    tbl_detail = client.get(f"/api/v1/schema-map/tables/{djobs_id}").json()
+    assert tbl_detail["has_full_column_scan"] is True
+    assert tbl_detail["outgoing_links"][0]["to_column_id"] is not None
+    assert tbl_detail["outgoing_links"][0]["from_column_id"] is not None
+
+    col_list = client.get(f"/api/v1/schema-map/tables/{djobs_id}/columns").json()
+    assert col_list["has_full_column_scan"] is True
+    cols_map = {c["name"]: c for c in col_list["items"]}
+    jcid = cols_map["jobCustomerID"]["id"]
+    jid = cols_map["jobID"]["id"]
+    assert cols_map["jobCustomerID"]["outgoing_link_count"] == 1
+    assert cols_map["jobCustomerID"]["program_usage_count"] == 2
+    assert cols_map["jobCustomerID"]["write_program_count"] == 1
+    assert cols_map["jobID"]["program_usage_count"] == 1
+    assert cols_map["jobID"]["write_program_count"] == 0
+
+    cd_all = client.get(f"/api/v1/schema-map/tables/{djobs_id}/columns/{jcid}").json()
+    assert cd_all["has_full_column_scan"] is True
+    assert cd_all["role_counts"]["all"] == 2
+    assert cd_all["role_counts"]["write"] == 1
+    assert cd_all["role_counts"]["update"] == 1
+    assert cd_all["role_counts"]["link"] == 1
+    assert cd_all["programs"][0]["program_id"] == 100  # write sorted first
+    assert cd_all["outgoing_links"][0]["to_table_id"] == mcus_id
+    assert cd_all["outgoing_links"][0]["to_column_id"] is not None
+
+    cd_write = client.get(
+        f"/api/v1/schema-map/tables/{djobs_id}/columns/{jcid}",
+        params={"usage_role": "update", "access": "W", "usage_q": "#100"},
+    ).json()
+    assert cd_write["programs_total"] == 1
+    assert cd_write["programs"][0]["program_id"] == 100
+
+    cd_jid = client.get(f"/api/v1/schema-map/tables/{djobs_id}/columns/{jid}").json()
+    assert cd_jid["role_counts"]["select_only"] == 1
+    assert len(cd_jid["indexes"]) == 1
+    assert cd_jid["indexes"][0]["column_role"] == "key"
+
+    cg_all = client.get(f"/api/v1/schema-map/tables/{djobs_id}/columns/{jcid}/graph?scope=all").json()
+    assert "flowchart LR" in cg_all["mermaid"]
+    assert cg_all["totals"]["outgoing_links"] == 1
+    assert cg_all["totals"]["programs"] == 2
+    assert cg_all["totals"]["write_programs"] == 1
+    assert any(n["kind"] == "column" and n["role"] == "outgoing" for n in cg_all["nodes"])
+    assert any(n["kind"] == "program" and n["has_write"] is True for n in cg_all["nodes"])
+
+    cg_write = client.get(f"/api/v1/schema-map/tables/{djobs_id}/columns/{jcid}/graph?scope=programs&program_filter=write").json()
+    prog_nodes = [n for n in cg_write["nodes"] if n["kind"] == "program"]
+    assert len(prog_nodes) == 1 and prog_nodes[0]["id"] == 100
+
+    # 3. Export/Import round-trip preserves column_usages
+    exp = client.get("/api/v1/schema-map/export-json").json()
+    assert exp["stats"]["column_usages_total"] == 3
+    assert len(exp["column_usages"]) == 3
+
+    # 4. Legacy DB migration adds column_usages_count, schema_columns counters, and schema_column_usages table
+    mig_db = tmp_path / "legacy_cols.db"
+    conn = sqlite3.connect(str(mig_db))
+    conn.row_factory = sqlite3.Row
+    conn.executescript(
+        """
+        CREATE TABLE schema_scans (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            source_dir TEXT NOT NULL DEFAULT '',
+            program_calls_count INTEGER NOT NULL DEFAULT 0,
+            sql_tasks_count INTEGER NOT NULL DEFAULT 0
+        );
+        CREATE TABLE schema_tables (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            scan_id INTEGER NOT NULL,
+            name TEXT NOT NULL,
+            physical_name TEXT NOT NULL DEFAULT '',
+            data_source TEXT NOT NULL DEFAULT '',
+            folder_name TEXT NOT NULL DEFAULT ''
+        );
+        CREATE TABLE schema_columns (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            scan_id INTEGER NOT NULL,
+            table_id INTEGER NOT NULL,
+            ordinal INTEGER NOT NULL DEFAULT 0,
+            name TEXT NOT NULL,
+            db_column_name TEXT NOT NULL DEFAULT ''
+        );
+        CREATE TABLE schema_links (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            scan_id INTEGER NOT NULL,
+            from_table_id INTEGER NOT NULL,
+            from_col_name TEXT NOT NULL,
+            to_table_id INTEGER NOT NULL,
+            to_col_name TEXT NOT NULL,
+            confidence TEXT NOT NULL DEFAULT 'low',
+            link_origin TEXT NOT NULL DEFAULT 'unipaas'
+        );
+        CREATE TABLE schema_link_usages (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            scan_id INTEGER NOT NULL,
+            link_id INTEGER NOT NULL,
+            program_id INTEGER NOT NULL,
+            via TEXT NOT NULL DEFAULT ''
+        );
+        CREATE TABLE schema_programs (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            scan_id INTEGER NOT NULL,
+            program_id INTEGER NOT NULL,
+            name TEXT NOT NULL
+        );
+        CREATE TABLE schema_program_calls (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            scan_id INTEGER NOT NULL,
+            from_program_id INTEGER NOT NULL,
+            to_program_id INTEGER NOT NULL
+        );
+        INSERT INTO schema_scans (source_dir) VALUES ('legacy');
+        INSERT INTO schema_tables (scan_id, name) VALUES (1, 'A'), (1, 'B');
+        INSERT INTO schema_columns (scan_id, table_id, name, db_column_name) VALUES (1, 1, 'fkB', 'fkB'), (1, 2, 'idB', 'idB');
+        INSERT INTO schema_links (scan_id, from_table_id, from_col_name, to_table_id, to_col_name) VALUES (1, 1, 'fkB', 2, 'idB');
+        INSERT INTO schema_link_usages (scan_id, link_id, program_id, via) VALUES (1, 1, 42, 'locate');
+        """
+    )
+    init_schema(conn)
+    scan_cols = {r["name"] for r in conn.execute("PRAGMA table_info(schema_scans)").fetchall()}
+    sc_cols = {r["name"] for r in conn.execute("PRAGMA table_info(schema_columns)").fetchall()}
+    tables = {r["name"] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()}
+    backfilled = dict(conn.execute("SELECT outgoing_link_count, program_usage_count FROM schema_columns WHERE id = 1").fetchone())
+    conn.close()
+
+    assert "column_usages_count" in scan_cols
+    assert {"outgoing_link_count", "incoming_link_count", "program_usage_count", "write_program_count"}.issubset(sc_cols)
+    assert "schema_column_usages" in tables
+    assert backfilled == {"outgoing_link_count": 1, "program_usage_count": 1}
+
+
+# Gene - Dec 22, 2026: End-to-end Rust binary test verifying column_usages ingestion and query
+def test_rust_scanner_end_to_end_column_usages(isolated_env, tmp_path):
+    import pytest
+    from app.config import get_settings
+    from app.database import db_session
+    from app.services.schema_scanner import ingest_scanner_payload, run_rust_scanner
+
+    if not get_settings().schema_scanner_path.is_file():
+        pytest.skip("Rust scanner release binary not built")
+
+    src = tmp_path / "mini_cols"
+    src.mkdir()
+    (src / "Models.xml").write_text("<Application><ModelsRepository><Models/></ModelsRepository></Application>", encoding="utf-8")
+    (src / "DataSources.xml").write_text(
+        """<Application><DataSourceRepository><DataObjects>
+          <DataObject id="1" name="dJobs" PhysicalName="dJobs" data_source="MyFlo">
+            <Columns>
+              <Column id="1" name="jobID"><PropertyList model="FIELD"><Model attr_obj="FIELD_NUMERIC"/><_Whole val="10"/><DbColumnName val="jobID"/></PropertyList></Column>
+              <Column id="2" name="jobNote"><PropertyList model="FIELD"><Model attr_obj="FIELD_ALPHA"/><Picture valUnicode="50"/><DbColumnName val="jobNote"/></PropertyList></Column>
+            </Columns>
+          </DataObject>
+        </DataObjects></DataSourceRepository></Application>""",
+        encoding="utf-8",
+    )
+    (src / "ProgramHeaders.xml").write_text(
+        """<Application><ProgramsRepositoryHeaders>
+          <Header id="10" Description="Note Updater"><TaskType val="B"/></Header>
+        </ProgramsRepositoryHeaders></Application>""",
+        encoding="utf-8",
+    )
+    (src / "Progs.xml").write_text(
+        """<Application><ProgramsRepositoryOutLine><Program id="10"/></ProgramsRepositoryOutLine></Application>""",
+        encoding="utf-8",
+    )
+    (src / "Prg_10.xml").write_text(
+        """<Application><ProgramsRepository><Programs>
+          <Task>
+            <Header Description="Note Updater" ISN_2="1"/>
+            <Information><DB comp="-1" obj="1"/><InitialMode val="M"/></Information>
+            <TaskLogic>
+              <LogicUnit><Level val="R"/><Type val="M"/><LogicLines>
+                <LogicLine><Select FieldID="1"><Column val="1"/><Type val="R"/><Range MIN="1" MAX="1"/></Select></LogicLine>
+                <LogicLine><Select FieldID="2"><Column val="2"/><Type val="R"/></Select></LogicLine>
+              </LogicLines></LogicUnit>
+              <LogicUnit><Level val="R"/><Type val="S"/><LogicLines>
+                <LogicLine><Update><FieldID val="2"/><WithValue val="2"/></Update></LogicLine>
+              </LogicLines></LogicUnit>
+            </TaskLogic>
+            <Expressions>
+              <Expression id="1"><ExpSyntax val="5"/></Expression>
+              <Expression id="2"><ExpSyntax val="'DONE'"/></Expression>
+            </Expressions>
+          </Task>
+        </Programs></ProgramsRepository></Application>""",
+        encoding="utf-8",
+    )
+
+    payload = run_rust_scanner(str(src))
+    assert payload["stats"]["column_usages_total"] >= 2
+
+    client, _ = isolated_env
+    _login_super_admin(client)
+    with db_session() as conn:
+        ingest_scanner_payload(conn, payload)
+
+    djobs_id = client.get("/api/v1/schema-map/tables?q=dJobs").json()["items"][0]["id"]
+    cols = {c["name"]: c for c in client.get(f"/api/v1/schema-map/tables/{djobs_id}/columns").json()["items"]}
+    note_detail = client.get(f"/api/v1/schema-map/tables/{djobs_id}/columns/{cols['jobNote']['id']}").json()
+    assert note_detail["has_full_column_scan"] is True
+    assert note_detail["programs_total"] == 1
+    assert note_detail["programs"][0]["access_mode"] == "W"
+    assert "update" in note_detail["programs"][0]["usage_kinds"]

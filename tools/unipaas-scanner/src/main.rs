@@ -99,6 +99,8 @@ fn main() {
             program_calls_total: agg.program_calls.len(),
             // Gene - Dec, 19, 2026: count SQL-producing tasks across scanned programs
             sql_tasks_total: agg.program_tasks.iter().filter(|t| t.has_data_source).count(),
+            // Gene - Dec 22, 2026: Include aggregated per-program column usage total
+            column_usages_total: agg.column_usages.len(),
         },
         tables: ds.tables,
         programs: agg.programs_out,
@@ -106,6 +108,8 @@ fn main() {
         table_usages: agg.table_usages,
         program_calls: agg.program_calls,
         program_tasks: agg.program_tasks,
+        // Gene - Dec 22, 2026: Emit per-program column usages in scanner snapshot
+        column_usages: agg.column_usages,
         warnings,
     };
 

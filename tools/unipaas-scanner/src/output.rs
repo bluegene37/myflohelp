@@ -17,6 +17,8 @@ pub struct ScanOutput {
     pub program_calls: Vec<OutProgramCall>,
     // Gene - Dec, 19, 2026: per-program and per-subtask T-SQL conversions
     pub program_tasks: Vec<OutProgramTask>,
+    // Gene - Dec 22, 2026: per-program column usage records for column impact mapping
+    pub column_usages: Vec<OutColumnUsage>,
     pub warnings: Vec<String>,
 }
 
@@ -38,6 +40,8 @@ pub struct ScanStats {
     pub program_calls_total: usize,
     // Gene - Dec, 19, 2026: count of tasks carrying SQL or non-logic data sources
     pub sql_tasks_total: usize,
+    // Gene - Dec 22, 2026: count of aggregated per-program column usage records
+    pub column_usages_total: usize,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -226,4 +230,18 @@ pub struct OutProgramTask {
     pub sql_text: String,
     pub params: Vec<OutTaskParam>,
     pub direct_sql_args: Vec<OutDirectSqlArg>,
+}
+
+// Gene - Dec 22, 2026: Aggregated per-program column usage record for column impact mapping
+#[derive(Debug, Clone, Serialize)]
+pub struct OutColumnUsage {
+    pub table_xml_id: i64,
+    pub col_xml_id: i64,
+    pub col_name: String,
+    pub program_id: i64,
+    pub usage_kinds: Vec<String>,
+    pub access_mode: String,
+    pub task_count: usize,
+    pub sample_tasks: Vec<String>,
+    pub is_unused: bool,
 }

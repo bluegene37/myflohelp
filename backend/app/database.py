@@ -425,6 +425,8 @@ CREATE TABLE IF NOT EXISTS schema_scans (
     program_calls_count INTEGER NOT NULL DEFAULT 0,
     -- Gene - Dec, 19, 2026: count tasks carrying SQL or non-logic data sources
     sql_tasks_count INTEGER NOT NULL DEFAULT 0,
+    -- Gene - Dec 22, 2026: count aggregated per-program column usage rows
+    column_usages_count INTEGER NOT NULL DEFAULT 0,
     duration_ms INTEGER NOT NULL DEFAULT 0,
     warnings_json TEXT NOT NULL DEFAULT '[]',
     scanned_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
@@ -477,7 +479,12 @@ CREATE TABLE IF NOT EXISTS schema_columns (
     default_value TEXT NOT NULL DEFAULT '',
     is_pk_xml INTEGER NOT NULL DEFAULT 0,
     is_pk_sql INTEGER NOT NULL DEFAULT 0,
-    is_fk_sql INTEGER NOT NULL DEFAULT 0
+    is_fk_sql INTEGER NOT NULL DEFAULT 0,
+    -- Gene - Dec 22, 2026: cached link and program usage counts per column for fast tree expansion
+    outgoing_link_count INTEGER NOT NULL DEFAULT 0,
+    incoming_link_count INTEGER NOT NULL DEFAULT 0,
+    program_usage_count INTEGER NOT NULL DEFAULT 0,
+    write_program_count INTEGER NOT NULL DEFAULT 0
 );
 
 CREATE INDEX IF NOT EXISTS idx_schema_cols_table ON schema_columns(scan_id, table_id, ordinal);
@@ -567,6 +574,26 @@ CREATE TABLE IF NOT EXISTS schema_table_usages (
 
 CREATE INDEX IF NOT EXISTS idx_schema_table_usages_table ON schema_table_usages(scan_id, table_id, usage_kind);
 CREATE INDEX IF NOT EXISTS idx_schema_table_usages_prog ON schema_table_usages(scan_id, program_id);
+
+-- Gene - Dec 22, 2026: Per-program aggregated column usages for column impact mapping
+CREATE TABLE IF NOT EXISTS schema_column_usages (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    scan_id INTEGER NOT NULL REFERENCES schema_scans(id) ON DELETE CASCADE,
+    table_id INTEGER NOT NULL REFERENCES schema_tables(id) ON DELETE CASCADE,
+    column_id INTEGER REFERENCES schema_columns(id) ON DELETE CASCADE,
+    col_xml_id INTEGER,
+    col_name TEXT NOT NULL,
+    program_id INTEGER NOT NULL,
+    usage_kinds TEXT NOT NULL DEFAULT '',
+    access_mode TEXT NOT NULL DEFAULT 'R',
+    task_count INTEGER NOT NULL DEFAULT 1,
+    sample_tasks_json TEXT NOT NULL DEFAULT '[]',
+    is_unused INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE INDEX IF NOT EXISTS idx_schema_col_usages_col ON schema_column_usages(scan_id, table_id, column_id);
+CREATE INDEX IF NOT EXISTS idx_schema_col_usages_name ON schema_column_usages(scan_id, table_id, col_name);
+CREATE INDEX IF NOT EXISTS idx_schema_col_usages_prog ON schema_column_usages(scan_id, program_id);
 
 CREATE TABLE IF NOT EXISTS schema_programs (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -718,6 +745,28 @@ def init_schema(conn: sqlite3.Connection) -> None:
     call_cols = {r["name"] for r in conn.execute("PRAGMA table_info(schema_program_calls)").fetchall()}
     if "arg_bindings_json" not in call_cols:
         conn.execute("ALTER TABLE schema_program_calls ADD COLUMN arg_bindings_json TEXT NOT NULL DEFAULT '[]'")
+    # Gene - Dec 22, 2026: Add column_usages_count and cached per-column counters on existing DBs
+    if "column_usages_count" not in scan_cols:
+        conn.execute("ALTER TABLE schema_scans ADD COLUMN column_usages_count INTEGER NOT NULL DEFAULT 0")
+    schema_col_cols = {r["name"] for r in conn.execute("PRAGMA table_info(schema_columns)").fetchall()}
+    added_col_counters = False
+    if "outgoing_link_count" not in schema_col_cols:
+        conn.execute("ALTER TABLE schema_columns ADD COLUMN outgoing_link_count INTEGER NOT NULL DEFAULT 0")
+        added_col_counters = True
+    if "incoming_link_count" not in schema_col_cols:
+        conn.execute("ALTER TABLE schema_columns ADD COLUMN incoming_link_count INTEGER NOT NULL DEFAULT 0")
+    if "program_usage_count" not in schema_col_cols:
+        conn.execute("ALTER TABLE schema_columns ADD COLUMN program_usage_count INTEGER NOT NULL DEFAULT 0")
+    if "write_program_count" not in schema_col_cols:
+        conn.execute("ALTER TABLE schema_columns ADD COLUMN write_program_count INTEGER NOT NULL DEFAULT 0")
+    if added_col_counters:
+        from .services.schema_sql_sync import recompute_column_counters
+
+        existing_scan_ids = [
+            int(r["id"]) for r in conn.execute("SELECT id FROM schema_scans").fetchall()
+        ]
+        for sid in existing_scan_ids:
+            recompute_column_counters(conn, sid)
     if added_table_count:
         conn.execute(
             """

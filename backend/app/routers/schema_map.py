@@ -572,6 +572,225 @@ def _fetch_top_programs_for_links(conn, link_ids: list[int], limit_per_link: int
     return out
 
 
+def _column_match_names(col_row) -> list[str]:
+    """Return unique lowercased logical and physical column names for matching links/usages."""
+    # Gene - Dec 22, 2026: Match both logical and db_column_name without double-counting
+    out: list[str] = []
+    for raw in (col_row["name"], col_row["db_column_name"]):
+        val = str(raw or "").strip().lower()
+        if val and val not in out:
+            out.append(val)
+    return out
+
+
+def _resolve_column_ids_for_links(
+    conn,
+    scan_id: int,
+    links: list[dict[str, Any]],
+) -> dict[tuple[int, str], int]:
+    """Build a (table_id, lower_col_name) -> schema_columns.id lookup for all tables in links."""
+    # Gene - Dec 22, 2026: Resolve target/source column IDs so link pills jump straight to Column Focus
+    tids = sorted(
+        {
+            int(tid)
+            for l in links
+            for tid in (l.get("from_table_id"), l.get("to_table_id"))
+            if tid is not None
+        }
+    )
+    if not tids:
+        return {}
+    lookup: dict[tuple[int, str], int] = {}
+    for start in range(0, len(tids), 200):
+        chunk = tids[start : start + 200]
+        ph = ",".join("?" for _ in chunk)
+        rows = conn.execute(
+            f"SELECT id, table_id, name, db_column_name FROM schema_columns WHERE scan_id = ? AND table_id IN ({ph})",
+            [scan_id, *chunk],
+        ).fetchall()
+        for r in rows:
+            cid = int(r["id"])
+            tid = int(r["table_id"])
+            if r["name"]:
+                lookup[(tid, str(r["name"]).strip().lower())] = cid
+            if r["db_column_name"]:
+                lookup.setdefault((tid, str(r["db_column_name"]).strip().lower()), cid)
+    return lookup
+
+
+def _serialize_column_row(c) -> dict[str, Any]:
+    # Gene - Dec 22, 2026: Include cached link/program counts for TableColumnTree and Columns tab
+    keys = c.keys() if hasattr(c, "keys") else ()
+    return {
+        "id": c["id"],
+        "xml_col_id": c["xml_col_id"],
+        "ordinal": c["ordinal"],
+        "name": c["name"],
+        "db_column_name": c["db_column_name"],
+        "data_type": c["data_type"],
+        "sql_data_type": c["sql_data_type"],
+        "picture": c["picture"],
+        "size_len": c["size_len"],
+        "decimals": c["decimals"],
+        "nullable": bool(c["nullable"]),
+        "default_value": c["default_value"],
+        "is_pk_xml": bool(c["is_pk_xml"]),
+        "is_pk_sql": bool(c["is_pk_sql"]),
+        "is_fk_sql": bool(c["is_fk_sql"]),
+        "outgoing_link_count": int(c["outgoing_link_count"] or 0) if "outgoing_link_count" in keys else 0,
+        "incoming_link_count": int(c["incoming_link_count"] or 0) if "incoming_link_count" in keys else 0,
+        "program_usage_count": int(c["program_usage_count"] or 0) if "program_usage_count" in keys else 0,
+        "write_program_count": int(c["write_program_count"] or 0) if "write_program_count" in keys else 0,
+    }
+
+
+def _fetch_column_program_usages(
+    conn,
+    scan_id: int,
+    table_id: int,
+    col_row,
+    has_full_scan: bool,
+) -> list[dict[str, Any]]:
+    """Return deduplicated per-program usages for a column (full scan or legacy link-usage fallback)."""
+    # Gene - Dec 22, 2026: Share full/fallback column program lookup between detail and graph endpoints
+    match_names = _column_match_names(col_row)
+    col_id = int(col_row["id"])
+    by_prog: dict[int, dict[str, Any]] = {}
+
+    if has_full_scan:
+        if match_names:
+            ph = ",".join("?" for _ in match_names)
+            rows = conn.execute(
+                f"""
+                SELECT u.program_id, u.usage_kinds, u.access_mode, u.task_count,
+                       u.sample_tasks_json, u.is_unused,
+                       p.name AS program_name, p.filename AS program_file,
+                       p.folder_name AS program_folder, p.task_type, p.sql_task_count
+                FROM schema_column_usages u
+                LEFT JOIN schema_programs p
+                    ON p.scan_id = u.scan_id AND p.program_id = u.program_id
+                WHERE u.scan_id = ? AND u.table_id = ?
+                  AND (u.column_id = ? OR (u.column_id IS NULL AND LOWER(u.col_name) IN ({ph})))
+                """,
+                [scan_id, table_id, col_id, *match_names],
+            ).fetchall()
+        else:
+            rows = conn.execute(
+                """
+                SELECT u.program_id, u.usage_kinds, u.access_mode, u.task_count,
+                       u.sample_tasks_json, u.is_unused,
+                       p.name AS program_name, p.filename AS program_file,
+                       p.folder_name AS program_folder, p.task_type, p.sql_task_count
+                FROM schema_column_usages u
+                LEFT JOIN schema_programs p
+                    ON p.scan_id = u.scan_id AND p.program_id = u.program_id
+                WHERE u.scan_id = ? AND u.table_id = ? AND u.column_id = ?
+                """,
+                (scan_id, table_id, col_id),
+            ).fetchall()
+
+        for r in rows:
+            pid = int(r["program_id"])
+            kinds = [k for k in str(r["usage_kinds"] or "").split(",") if k]
+            sample_tasks = _safe_json_list(r["sample_tasks_json"])
+            is_write = r["access_mode"] == "W"
+            entry = by_prog.get(pid)
+            if entry is None:
+                by_prog[pid] = {
+                    "program_id": pid,
+                    "program_name": r["program_name"] or f"Program {pid}",
+                    "program_file": r["program_file"] or f"Prg_{pid}.xml",
+                    "program_folder": r["program_folder"] or "",
+                    "task_type": r["task_type"] or "",
+                    "sql_task_count": int(r["sql_task_count"] or 0),
+                    "usage_kinds": set(kinds),
+                    "has_write": is_write,
+                    "task_count": max(1, int(r["task_count"] or 1)),
+                    "sample_tasks": set(sample_tasks),
+                    "is_unused": bool(r["is_unused"]),
+                }
+            else:
+                entry["usage_kinds"].update(kinds)
+                if is_write:
+                    entry["has_write"] = True
+                entry["task_count"] = max(entry["task_count"], int(r["task_count"] or 1))
+                entry["sample_tasks"].update(sample_tasks)
+                if not r["is_unused"]:
+                    entry["is_unused"] = False
+    elif match_names:
+        ph = ",".join("?" for _ in match_names)
+        rows = conn.execute(
+            f"""
+            SELECT lu.program_id, lu.program_name, lu.program_file, lu.program_folder,
+                   lu.task_path, lu.via, lu.is_unused,
+                   p.task_type, p.sql_task_count
+            FROM schema_link_usages lu
+            JOIN schema_links l ON l.id = lu.link_id
+            LEFT JOIN schema_programs p
+                ON p.scan_id = lu.scan_id AND p.program_id = lu.program_id
+            WHERE l.scan_id = ?
+              AND ((l.from_table_id = ? AND LOWER(l.from_col_name) IN ({ph}))
+                   OR (l.to_table_id = ? AND LOWER(l.to_col_name) IN ({ph})))
+            """,
+            [scan_id, table_id, *match_names, table_id, *match_names],
+        ).fetchall()
+        for r in rows:
+            pid = int(r["program_id"])
+            via = str(r["via"] or "").strip().lower()
+            kinds = {"link"}
+            if via == "link_write_init":
+                kinds.add("init")
+            elif via in ("range", "locate"):
+                kinds.add(via)
+            is_write = via == "link_write_init"
+            task_path = str(r["task_path"] or "").strip()
+            entry = by_prog.get(pid)
+            if entry is None:
+                by_prog[pid] = {
+                    "program_id": pid,
+                    "program_name": r["program_name"] or f"Program {pid}",
+                    "program_file": r["program_file"] or f"Prg_{pid}.xml",
+                    "program_folder": r["program_folder"] or "",
+                    "task_type": r["task_type"] or "",
+                    "sql_task_count": int(r["sql_task_count"] or 0),
+                    "usage_kinds": kinds,
+                    "has_write": is_write,
+                    "task_count": 0,
+                    "sample_tasks": {task_path} if task_path else set(),
+                    "is_unused": bool(r["is_unused"]),
+                }
+            else:
+                entry["usage_kinds"].update(kinds)
+                if is_write:
+                    entry["has_write"] = True
+                if task_path:
+                    entry["sample_tasks"].add(task_path)
+                if not r["is_unused"]:
+                    entry["is_unused"] = False
+
+    items = []
+    for e in by_prog.values():
+        sorted_tasks = sorted(t for t in e["sample_tasks"] if t)
+        t_cnt = e["task_count"] if has_full_scan else max(1, len(sorted_tasks))
+        items.append(
+            {
+                "program_id": e["program_id"],
+                "program_name": e["program_name"],
+                "program_file": e["program_file"],
+                "program_folder": e["program_folder"],
+                "task_type": e["task_type"],
+                "sql_task_count": e["sql_task_count"],
+                "usage_kinds": sorted(e["usage_kinds"]),
+                "access_mode": "W" if e["has_write"] else "R",
+                "task_count": t_cnt,
+                "sample_tasks": sorted_tasks[:8],
+                "is_unused": e["is_unused"],
+            }
+        )
+    items.sort(key=lambda x: (-int(x["access_mode"] == "W"), -x["task_count"], x["program_name"].lower()))
+    return items
+
+
 @router.get("/tables/{table_id}")
 def get_schema_table_detail(
     table_id: int,
@@ -624,6 +843,15 @@ def get_schema_table_detail(
     outgoing = [_serialize_link_row(r, table_info["name"], r["peer_name"], top_progs.get(r["id"], [])) for r in out_rows]
     incoming = [_serialize_link_row(r, r["peer_name"], table_info["name"], top_progs.get(r["id"], [])) for r in in_rows]
 
+    # Gene - Dec 22, 2026: Resolve source/target column IDs and match both logical and DB column names
+    col_id_lookup = _resolve_column_ids_for_links(conn, scan_id, outgoing + incoming)
+    for l in outgoing:
+        l["from_column_id"] = col_id_lookup.get((int(l["from_table_id"]), l["from_column"].lower()))
+        l["to_column_id"] = col_id_lookup.get((int(l["to_table_id"]), l["to_column"].lower()))
+    for l in incoming:
+        l["from_column_id"] = col_id_lookup.get((int(l["from_table_id"]), l["from_column"].lower()))
+        l["to_column_id"] = col_id_lookup.get((int(l["to_table_id"]), l["to_column"].lower()))
+
     out_by_col: dict[str, list[dict[str, Any]]] = {}
     for l in outgoing:
         out_by_col.setdefault(l["from_column"].lower(), []).append(
@@ -632,6 +860,7 @@ def get_schema_table_detail(
                 "table_id": l["to_table_id"],
                 "table": l["to_table"],
                 "column": l["to_column"],
+                "column_id": l["to_column_id"],
                 "confidence": l["confidence"],
                 "link_origin": l["link_origin"],
                 "program_count": l["program_count"],
@@ -645,6 +874,7 @@ def get_schema_table_detail(
                 "table_id": l["from_table_id"],
                 "table": l["from_table"],
                 "column": l["from_column"],
+                "column_id": l["from_column_id"],
                 "confidence": l["confidence"],
                 "link_origin": l["link_origin"],
                 "program_count": l["program_count"],
@@ -657,28 +887,24 @@ def get_schema_table_detail(
     ).fetchall()
     columns = []
     for c in col_rows:
-        cname_low = c["name"].lower()
-        columns.append(
-            {
-                "id": c["id"],
-                "xml_col_id": c["xml_col_id"],
-                "ordinal": c["ordinal"],
-                "name": c["name"],
-                "db_column_name": c["db_column_name"],
-                "data_type": c["data_type"],
-                "sql_data_type": c["sql_data_type"],
-                "picture": c["picture"],
-                "size_len": c["size_len"],
-                "decimals": c["decimals"],
-                "nullable": bool(c["nullable"]),
-                "default_value": c["default_value"],
-                "is_pk_xml": bool(c["is_pk_xml"]),
-                "is_pk_sql": bool(c["is_pk_sql"]),
-                "is_fk_sql": bool(c["is_fk_sql"]),
-                "outgoing_links": out_by_col.get(cname_low, []),
-                "incoming_links": in_by_col.get(cname_low, []),
-            }
-        )
+        match_names = _column_match_names(c)
+        col_out: list[dict[str, Any]] = []
+        seen_out: set[int] = set()
+        col_in: list[dict[str, Any]] = []
+        seen_in: set[int] = set()
+        for nm in match_names:
+            for item in out_by_col.get(nm, []):
+                if item["link_id"] not in seen_out:
+                    seen_out.add(item["link_id"])
+                    col_out.append(item)
+            for item in in_by_col.get(nm, []):
+                if item["link_id"] not in seen_in:
+                    seen_in.add(item["link_id"])
+                    col_in.append(item)
+        col_obj = _serialize_column_row(c)
+        col_obj["outgoing_links"] = col_out
+        col_obj["incoming_links"] = col_in
+        columns.append(col_obj)
 
     idx_rows = conn.execute(
         """
@@ -756,6 +982,519 @@ def get_schema_table_detail(
         "incoming_links": incoming,
         "usages": usages,
         "usages_total": usages_total,
+        "has_full_column_scan": bool(scan.get("column_usages_count") or 0),
+    }
+
+
+# Gene - Dec 22, 2026: Lightweight table columns endpoint for expanding child columns in the Split List
+@router.get("/tables/{table_id}/columns")
+def list_table_columns(
+    table_id: int,
+    user=Depends(require_menu("schema_map")),
+    conn=Depends(get_db),
+):
+    scan = _get_latest_scan(conn)
+    if not scan:
+        raise HTTPException(status_code=404, detail="No schema scan available yet")
+    scan_id = scan["id"]
+
+    trow = conn.execute(
+        "SELECT id, name FROM schema_tables WHERE id = ? AND scan_id = ?",
+        (table_id, scan_id),
+    ).fetchone()
+    if not trow:
+        raise HTTPException(status_code=404, detail="Table not found")
+
+    col_rows = conn.execute(
+        "SELECT * FROM schema_columns WHERE scan_id = ? AND table_id = ? ORDER BY ordinal ASC, id ASC",
+        (scan_id, table_id),
+    ).fetchall()
+    return {
+        "table_id": int(trow["id"]),
+        "table_name": trow["name"],
+        "has_full_column_scan": bool(scan.get("column_usages_count") or 0),
+        "items": [_serialize_column_row(c) for c in col_rows],
+    }
+
+
+# Gene - Dec 22, 2026: Column focus detail showing connected table columns, indexes, and all programs using the column
+@router.get("/tables/{table_id}/columns/{column_id}")
+def get_column_detail(
+    table_id: int,
+    column_id: int,
+    usage_q: str = Query(default="", max_length=120),
+    usage_role: str = Query(default="all"),
+    access: str = Query(default="all"),
+    user=Depends(require_menu("schema_map")),
+    conn=Depends(get_db),
+):
+    scan = _get_latest_scan(conn)
+    if not scan:
+        raise HTTPException(status_code=404, detail="No schema scan available yet")
+    scan_id = scan["id"]
+    has_full_scan = bool(scan.get("column_usages_count") or 0)
+
+    trow = conn.execute(
+        "SELECT * FROM schema_tables WHERE id = ? AND scan_id = ?",
+        (table_id, scan_id),
+    ).fetchone()
+    if not trow:
+        raise HTTPException(status_code=404, detail="Table not found")
+
+    crow = conn.execute(
+        "SELECT * FROM schema_columns WHERE id = ? AND table_id = ? AND scan_id = ?",
+        (column_id, table_id, scan_id),
+    ).fetchone()
+    if not crow:
+        raise HTTPException(status_code=404, detail="Column not found")
+
+    table_info = _serialize_table_row(trow)
+    col_info = _serialize_column_row(crow)
+    match_names = _column_match_names(crow)
+    match_set = set(match_names)
+
+    out_rows = []
+    in_rows = []
+    if match_names:
+        ph = ",".join("?" for _ in match_names)
+        out_rows = conn.execute(
+            f"""
+            SELECT l.*, tt.name AS peer_name
+            FROM schema_links l
+            JOIN schema_tables tt ON tt.id = l.to_table_id
+            WHERE l.scan_id = ? AND l.from_table_id = ? AND LOWER(l.from_col_name) IN ({ph})
+            ORDER BY CASE l.confidence WHEN 'high' THEN 0 WHEN 'medium' THEN 1 ELSE 2 END,
+                     l.program_count DESC, tt.name ASC, l.to_col_name ASC
+            """,
+            [scan_id, table_id, *match_names],
+        ).fetchall()
+        in_rows = conn.execute(
+            f"""
+            SELECT l.*, ft.name AS peer_name
+            FROM schema_links l
+            JOIN schema_tables ft ON ft.id = l.from_table_id
+            WHERE l.scan_id = ? AND l.to_table_id = ? AND LOWER(l.to_col_name) IN ({ph})
+            ORDER BY CASE l.confidence WHEN 'high' THEN 0 WHEN 'medium' THEN 1 ELSE 2 END,
+                     l.program_count DESC, ft.name ASC, l.from_col_name ASC
+            """,
+            [scan_id, table_id, *match_names],
+        ).fetchall()
+
+    all_link_ids = [r["id"] for r in out_rows] + [r["id"] for r in in_rows]
+    top_progs = _fetch_top_programs_for_links(conn, all_link_ids)
+    outgoing = [_serialize_link_row(r, table_info["name"], r["peer_name"], top_progs.get(r["id"], [])) for r in out_rows]
+    incoming = [_serialize_link_row(r, r["peer_name"], table_info["name"], top_progs.get(r["id"], [])) for r in in_rows]
+
+    col_id_lookup = _resolve_column_ids_for_links(conn, scan_id, outgoing + incoming)
+    for l in outgoing + incoming:
+        l["from_column_id"] = col_id_lookup.get((int(l["from_table_id"]), l["from_column"].lower()))
+        l["to_column_id"] = col_id_lookup.get((int(l["to_table_id"]), l["to_column"].lower()))
+
+    # Indexes referencing this column as a key or included column
+    idx_rows = conn.execute(
+        """
+        SELECT * FROM schema_indexes
+        WHERE scan_id = ? AND table_id = ?
+        ORDER BY is_primary DESC,
+                 CASE source WHEN 'both' THEN 0 WHEN 'sql_only' THEN 1 ELSE 2 END,
+                 name ASC
+        """,
+        (scan_id, table_id),
+    ).fetchall()
+    indexes = []
+    for idx in idx_rows:
+        key_cols = _safe_json_list(idx["columns_json"])
+        inc_cols = _safe_json_list(idx["included_columns_json"])
+        matched_role = None
+        key_ordinal = None
+        key_order = ""
+        for pos, kc in enumerate(key_cols, start=1):
+            k_name = str(kc.get("name") or "").strip().lower()
+            k_db = str(kc.get("db_column_name") or "").strip().lower()
+            if (k_name and k_name in match_set) or (k_db and k_db in match_set):
+                matched_role = "key"
+                key_ordinal = int(kc.get("ordinal") or pos)
+                key_order = str(kc.get("order") or "ASC")
+                break
+        if matched_role is None:
+            for ic in inc_cols:
+                if str(ic or "").strip().lower() in match_set:
+                    matched_role = "included"
+                    break
+        if matched_role is not None:
+            indexes.append(
+                {
+                    "id": idx["id"],
+                    "xml_index_id": idx["xml_index_id"],
+                    "name": idx["name"],
+                    "physical_name": idx["physical_name"],
+                    "source": idx["source"],
+                    "index_type": idx["index_type"],
+                    "is_primary": bool(idx["is_primary"]),
+                    "is_position_index": bool(idx["is_position_index"]),
+                    "is_unique": bool(idx["is_unique"]),
+                    "is_unique_constraint": bool(idx["is_unique_constraint"]),
+                    "is_clustered": bool(idx["is_clustered"]),
+                    "columns": key_cols,
+                    "included_columns": inc_cols,
+                    "filter_definition": idx["filter_definition"],
+                    "column_role": matched_role,
+                    "key_ordinal": key_ordinal,
+                    "key_order": key_order,
+                }
+            )
+
+    all_programs = _fetch_column_program_usages(conn, scan_id, table_id, crow, has_full_scan)
+
+    role_counts = {
+        "all": len(all_programs),
+        "write": 0,
+        "update": 0,
+        "filter": 0,
+        "link": 0,
+        "init": 0,
+        "expr_ref": 0,
+        "direct_sql": 0,
+        "select_only": 0,
+    }
+    for p in all_programs:
+        kinds = set(p["usage_kinds"])
+        if p["access_mode"] == "W":
+            role_counts["write"] += 1
+        if "update" in kinds:
+            role_counts["update"] += 1
+        if "range" in kinds or "locate" in kinds:
+            role_counts["filter"] += 1
+        if "link" in kinds:
+            role_counts["link"] += 1
+        if "init" in kinds:
+            role_counts["init"] += 1
+        if "expr_ref" in kinds:
+            role_counts["expr_ref"] += 1
+        if "direct_sql" in kinds:
+            role_counts["direct_sql"] += 1
+        if kinds == {"select"}:
+            role_counts["select_only"] += 1
+
+    term = usage_q.strip().lower()
+    id_term = term[1:].strip() if term.startswith("#") else term
+    filtered_programs = []
+    for p in all_programs:
+        if access in ("W", "R") and p["access_mode"] != access:
+            continue
+        kinds = set(p["usage_kinds"])
+        if usage_role == "write" and p["access_mode"] != "W":
+            continue
+        elif usage_role == "update" and "update" not in kinds:
+            continue
+        elif usage_role == "filter" and not ("range" in kinds or "locate" in kinds):
+            continue
+        elif usage_role == "link" and "link" not in kinds:
+            continue
+        elif usage_role == "init" and "init" not in kinds:
+            continue
+        elif usage_role == "expr_ref" and "expr_ref" not in kinds:
+            continue
+        elif usage_role == "direct_sql" and "direct_sql" not in kinds:
+            continue
+        elif usage_role == "select_only" and kinds != {"select"}:
+            continue
+        if term:
+            hay = f"{p['program_name']} {p['program_file']} {p['program_folder']} {' '.join(p['sample_tasks'])}".lower()
+            if term not in hay and str(p["program_id"]) != id_term:
+                continue
+        filtered_programs.append(p)
+
+    return {
+        "table": table_info,
+        "column": col_info,
+        "has_full_column_scan": has_full_scan,
+        "outgoing_links": outgoing,
+        "incoming_links": incoming,
+        "indexes": indexes,
+        "programs": filtered_programs[:500],
+        "programs_total": len(filtered_programs),
+        "role_counts": role_counts,
+    }
+
+
+# Gene - Dec 22, 2026: Interactive column ego-network showing incoming/outgoing table columns and programs using the column
+@router.get("/tables/{table_id}/columns/{column_id}/graph")
+def get_column_graph(
+    table_id: int,
+    column_id: int,
+    scope: str = Query(default="all", pattern="^(all|tables|programs)$"),
+    min_confidence: str = Query(default="low", pattern="^(high|medium|low)$"),
+    program_filter: str = Query(default="all", pattern="^(all|write|active)$"),
+    max_tables: int = Query(default=16, ge=4, le=40),
+    max_programs: int = Query(default=14, ge=4, le=30),
+    user=Depends(require_menu("schema_map")),
+    conn=Depends(get_db),
+):
+    scan = _get_latest_scan(conn)
+    if not scan:
+        raise HTTPException(status_code=404, detail="No schema scan available yet")
+    scan_id = scan["id"]
+    has_full_scan = bool(scan.get("column_usages_count") or 0)
+
+    trow = conn.execute(
+        "SELECT id, name FROM schema_tables WHERE id = ? AND scan_id = ?",
+        (table_id, scan_id),
+    ).fetchone()
+    if not trow:
+        raise HTTPException(status_code=404, detail="Table not found")
+
+    crow = conn.execute(
+        "SELECT * FROM schema_columns WHERE id = ? AND table_id = ? AND scan_id = ?",
+        (column_id, table_id, scan_id),
+    ).fetchone()
+    if not crow:
+        raise HTTPException(status_code=404, detail="Column not found")
+
+    center_key = f"col:{table_id}:{column_id}"
+    col_type = str(crow["sql_data_type"] or crow["data_type"] or "").strip()
+    nodes: list[dict[str, Any]] = [
+        {
+            "key": center_key,
+            "kind": "column",
+            "table_id": int(trow["id"]),
+            "column_id": int(crow["id"]),
+            "table_name": trow["name"],
+            "column_name": crow["name"],
+            "name": f"{trow['name']}.{crow['name']}",
+            "meta": f"{trow['name']} · {col_type}" if col_type else trow["name"],
+            "role": "center",
+            "has_write": False,
+        }
+    ]
+    edges: list[dict[str, Any]] = []
+    match_names = _column_match_names(crow)
+    allowed = [k for k, v in _CONF_RANK.items() if v >= _CONF_RANK[min_confidence]]
+
+    incoming_links_total = 0
+    outgoing_links_total = 0
+    node_by_key: dict[str, dict[str, Any]] = {center_key: nodes[0]}
+
+    if match_names:
+        m_ph = ",".join("?" for _ in match_names)
+        c_ph = ",".join("?" for _ in allowed)
+        raw_links = conn.execute(
+            f"""
+            SELECT l.*, ft.name AS from_name, tt.name AS to_name
+            FROM schema_links l
+            JOIN schema_tables ft ON ft.id = l.from_table_id
+            JOIN schema_tables tt ON tt.id = l.to_table_id
+            WHERE l.scan_id = ?
+              AND ((l.from_table_id = ? AND LOWER(l.from_col_name) IN ({m_ph}))
+                   OR (l.to_table_id = ? AND LOWER(l.to_col_name) IN ({m_ph})))
+              AND (l.confidence IN ({c_ph}) OR l.link_origin IN ('sql_fk','both'))
+            ORDER BY CASE l.link_origin WHEN 'both' THEN 0 WHEN 'sql_fk' THEN 1 ELSE 2 END,
+                     CASE l.confidence WHEN 'high' THEN 0 WHEN 'medium' THEN 1 ELSE 2 END,
+                     l.program_count DESC
+            """,
+            [scan_id, table_id, *match_names, table_id, *match_names, *allowed],
+        ).fetchall()
+        out_raw = [r for r in raw_links if int(r["from_table_id"]) == table_id and str(r["from_col_name"]).lower() in match_names]
+        in_raw = [r for r in raw_links if int(r["to_table_id"]) == table_id and str(r["to_col_name"]).lower() in match_names]
+        outgoing_links_total = len(out_raw)
+        incoming_links_total = len(in_raw)
+
+        if scope in ("all", "tables"):
+            col_id_lookup = _resolve_column_ids_for_links(conn, scan_id, [dict(r) for r in raw_links])
+            half = max(2, max_tables // 2)
+            selected_out = out_raw[:half]
+            selected_in = in_raw[: max(2, max_tables - len(selected_out))]
+
+            for r in selected_in:
+                ftid = int(r["from_table_id"])
+                fcname = str(r["from_col_name"])
+                fcid = col_id_lookup.get((ftid, fcname.lower()))
+                nkey = f"col:{ftid}:{fcid if fcid is not None else fcname.lower()}"
+                if nkey != center_key and nkey not in node_by_key:
+                    n_obj = {
+                        "key": nkey,
+                        "kind": "column",
+                        "table_id": ftid,
+                        "column_id": fcid,
+                        "table_name": r["from_name"],
+                        "column_name": fcname,
+                        "name": f"{r['from_name']}.{fcname}",
+                        "meta": r["from_name"],
+                        "role": "incoming",
+                        "has_write": False,
+                    }
+                    node_by_key[nkey] = n_obj
+                    nodes.append(n_obj)
+                edges.append(
+                    {
+                        "id": f"cl-in-{r['id']}",
+                        "kind": "table_link",
+                        "direction": "in",
+                        "link_id": int(r["id"]),
+                        "from_key": nkey,
+                        "to_key": center_key,
+                        "from_table_id": ftid,
+                        "from_table": r["from_name"],
+                        "from_column": fcname,
+                        "from_column_id": fcid,
+                        "to_table_id": table_id,
+                        "to_table": trow["name"],
+                        "to_column": r["to_col_name"],
+                        "to_column_id": column_id,
+                        "confidence": r["confidence"],
+                        "link_origin": r["link_origin"],
+                        "via_kinds": _safe_json_list(r["via_kinds_json"]),
+                        "program_count": int(r["program_count"] or 0),
+                        "fk_name": r["fk_name"],
+                        "label": f"{r['program_count']}p" if int(r["program_count"] or 0) > 0 else "FK",
+                    }
+                )
+
+            for r in selected_out:
+                ttid = int(r["to_table_id"])
+                tcname = str(r["to_col_name"])
+                tcid = col_id_lookup.get((ttid, tcname.lower()))
+                nkey = f"col:{ttid}:{tcid if tcid is not None else tcname.lower()}"
+                if nkey != center_key:
+                    if nkey in node_by_key:
+                        node_by_key[nkey]["role"] = "both"
+                    else:
+                        n_obj = {
+                            "key": nkey,
+                            "kind": "column",
+                            "table_id": ttid,
+                            "column_id": tcid,
+                            "table_name": r["to_name"],
+                            "column_name": tcname,
+                            "name": f"{r['to_name']}.{tcname}",
+                            "meta": r["to_name"],
+                            "role": "outgoing",
+                            "has_write": False,
+                        }
+                        node_by_key[nkey] = n_obj
+                        nodes.append(n_obj)
+                edges.append(
+                    {
+                        "id": f"cl-out-{r['id']}",
+                        "kind": "table_link",
+                        "direction": "out",
+                        "link_id": int(r["id"]),
+                        "from_key": center_key,
+                        "to_key": nkey,
+                        "from_table_id": table_id,
+                        "from_table": trow["name"],
+                        "from_column": r["from_col_name"],
+                        "from_column_id": column_id,
+                        "to_table_id": ttid,
+                        "to_table": r["to_name"],
+                        "to_column": tcname,
+                        "to_column_id": tcid,
+                        "confidence": r["confidence"],
+                        "link_origin": r["link_origin"],
+                        "via_kinds": _safe_json_list(r["via_kinds_json"]),
+                        "program_count": int(r["program_count"] or 0),
+                        "fk_name": r["fk_name"],
+                        "label": f"{r['program_count']}p" if int(r["program_count"] or 0) > 0 else "FK",
+                    }
+                )
+
+    all_programs = _fetch_column_program_usages(conn, scan_id, table_id, crow, has_full_scan)
+    write_programs_total = sum(1 for p in all_programs if p["access_mode"] == "W")
+    if program_filter == "write":
+        prog_candidates = [p for p in all_programs if p["access_mode"] == "W"]
+    elif program_filter == "active":
+        prog_candidates = [p for p in all_programs if any(k != "select" for k in p["usage_kinds"])]
+    else:
+        prog_candidates = all_programs
+
+    if scope in ("all", "programs"):
+        for p in prog_candidates[:max_programs]:
+            pkey = f"prog:{p['program_id']}"
+            is_write = p["access_mode"] == "W"
+            kinds = p["usage_kinds"]
+            label = "WRITE" if is_write else (kinds[0].upper() if kinds else "READ")
+            if pkey not in node_by_key:
+                n_obj = {
+                    "key": pkey,
+                    "kind": "program",
+                    "id": p["program_id"],
+                    "name": p["program_name"],
+                    "meta": f"{p['program_file']} · {p['task_count']}t",
+                    "role": "program",
+                    "has_write": is_write,
+                }
+                node_by_key[pkey] = n_obj
+                nodes.append(n_obj)
+            edges.append(
+                {
+                    "id": f"cp-{p['program_id']}",
+                    "kind": "program_usage",
+                    "from_key": center_key,
+                    "to_key": pkey,
+                    "program_id": p["program_id"],
+                    "program_name": p["program_name"],
+                    "program_file": p["program_file"],
+                    "has_write": is_write,
+                    "usage_kinds": kinds,
+                    "task_count": p["task_count"],
+                    "sample_tasks": p["sample_tasks"],
+                    "label": label,
+                }
+            )
+
+    m_lines = ["flowchart LR"]
+    center_mid = f"C_{table_id}_{column_id}"
+    m_lines.append(f'  {center_mid}["{trow["name"]}.{crow["name"]}"]')
+    for n in nodes:
+        if n["role"] == "center":
+            continue
+        safe_n = str(n["name"]).replace('"', "'")
+        if n["kind"] == "column":
+            nid = f"C_{n['table_id']}_{n['column_id'] or _mermaid_ident(n['column_name'])}"
+            m_lines.append(f'  {nid}[("{safe_n}")]')
+        else:
+            m_lines.append(f'  P_{n["id"]}["{safe_n}"]')
+    for e in edges[:30]:
+        f_id = (
+            center_mid
+            if e["from_key"] == center_key
+            else (
+                f"P_{e['program_id']}"
+                if e["from_key"].startswith("prog:")
+                else f"C_{e['from_table_id']}_{e['from_column_id'] or _mermaid_ident(e['from_column'])}"
+            )
+        )
+        t_id = (
+            center_mid
+            if e["to_key"] == center_key
+            else (
+                f"P_{e['program_id']}"
+                if e["to_key"].startswith("prog:")
+                else f"C_{e['to_table_id']}_{e['to_column_id'] or _mermaid_ident(e['to_column'])}"
+            )
+        )
+        m_lines.append(f'  {f_id} -->|"{e["label"]}"| {t_id}')
+
+    return {
+        "center_column": {
+            "table_id": int(trow["id"]),
+            "table_name": trow["name"],
+            "column_id": int(crow["id"]),
+            "column_name": crow["name"],
+            "data_type": crow["data_type"],
+            "sql_data_type": crow["sql_data_type"],
+        },
+        "has_full_column_scan": has_full_scan,
+        "nodes": nodes,
+        "edges": edges,
+        "totals": {
+            "incoming_links": incoming_links_total,
+            "outgoing_links": outgoing_links_total,
+            "programs": len(all_programs),
+            "write_programs": write_programs_total,
+            "filtered_programs": len(prog_candidates),
+        },
+        "mermaid": "\n".join(m_lines),
     }
 
 

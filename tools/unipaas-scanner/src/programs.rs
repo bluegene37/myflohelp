@@ -4,8 +4,8 @@ use crate::datasources::DataSourcesCatalog;
 // Gene - Dec, 19, 2026: integrate sql_gen output types and caller argument bindings
 use crate::models::ModelDef;
 use crate::output::{
-    OutCallArgBinding, OutLink, OutLinkUsage, OutProgram, OutProgramCall, OutProgramTask,
-    OutTableUsage,
+    OutCallArgBinding, OutColumnUsage, OutLink, OutLinkUsage, OutProgram, OutProgramCall,
+    OutProgramTask, OutTableUsage,
 };
 use crate::sql_gen::{self, GlobalVarInfo, ResolvedProgCallArgs};
 use crate::unused::is_unused_name;
@@ -36,6 +36,93 @@ fn call_prog_expr_re() -> &'static Regex {
     RE.get_or_init(|| {
         Regex::new(r"(?i)\bCallProg\s*\(\s*'\{(\d+)\s*,\s*-1\}'PROG").unwrap()
     })
+}
+
+// Gene - Dec 22, 2026: SQL identifier and SET-assignment matchers for Direct SQL column usage extraction
+fn sql_ident_re() -> &'static Regex {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| Regex::new(r"[a-zA-Z_][a-zA-Z0-9_]*").unwrap())
+}
+
+fn sql_set_assign_re() -> &'static Regex {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| {
+        Regex::new(r"(?i)(?:\[?[a-zA-Z_][a-zA-Z0-9_]*\]?\.)?\[?([a-zA-Z_][a-zA-Z0-9_]*)\]?\s*=").unwrap()
+    })
+}
+
+fn sql_set_clause_re() -> &'static Regex {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| Regex::new(r"(?is)\bUPDATE\b.*?\bSET\b(.*?)(?:\bWHERE\b|\bFROM\b|;|$)").unwrap())
+}
+
+fn sql_insert_cols_re() -> &'static Regex {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| {
+        Regex::new(r"(?is)\bINSERT\s+(?:INTO\s+)?(?:\[?[a-zA-Z_][a-zA-Z0-9_]*\]?\.)?\[?[a-zA-Z_][a-zA-Z0-9_]*\]?\s*\(([^)]*)\)\s*(?:VALUES|SELECT)\b").unwrap()
+    })
+}
+
+fn strip_sql_single_quoted(stmt: &str) -> String {
+    let mut out = String::with_capacity(stmt.len());
+    let mut chars = stmt.chars().peekable();
+    let mut in_quote = false;
+    while let Some(ch) = chars.next() {
+        if ch == '\'' {
+            if in_quote && chars.peek() == Some(&'\'') {
+                chars.next();
+                out.push(' ');
+                out.push(' ');
+            } else {
+                in_quote = !in_quote;
+                out.push(' ');
+            }
+        } else if in_quote {
+            out.push(' ');
+        } else {
+            out.push(ch);
+        }
+    }
+    out
+}
+
+fn extract_direct_sql_write_cols(cleaned: &str) -> HashSet<String> {
+    let mut cols = HashSet::new();
+    for caps in sql_set_clause_re().captures_iter(cleaned) {
+        if let Some(m) = caps.get(1) {
+            for assign in sql_set_assign_re().captures_iter(m.as_str()) {
+                cols.insert(assign[1].to_ascii_lowercase());
+            }
+        }
+    }
+    for caps in sql_insert_cols_re().captures_iter(cleaned) {
+        if let Some(m) = caps.get(1) {
+            for ident in sql_ident_re().find_iter(m.as_str()) {
+                cols.insert(ident.as_str().to_ascii_lowercase());
+            }
+        }
+    }
+    cols
+}
+
+fn record_col_usage(
+    map: &mut HashMap<(i64, i64), (BTreeSet<&'static str>, bool)>,
+    ds: &DataSourcesCatalog,
+    tid: i64,
+    cid: i64,
+    kind: &'static str,
+    is_write: bool,
+) {
+    if !ds.col_by_isn.contains_key(&(tid, cid)) {
+        return;
+    }
+    let entry = map
+        .entry((tid, cid))
+        .or_insert_with(|| (BTreeSet::new(), false));
+    entry.0.insert(kind);
+    if is_write {
+        entry.1 = true;
+    }
 }
 
 fn single_quoted_literal(expr: &str) -> Option<String> {
@@ -394,6 +481,8 @@ struct RawSelect {
 struct RawUpdate {
     field_id: i64,
     with_exp: usize,
+    // Gene - Dec 22, 2026: Retain Parent depth so parent-targeted updates count as column writes
+    parent_depth: usize,
 }
 
 #[derive(Default, Clone)]
@@ -432,6 +521,9 @@ struct RawTask {
     updates: Vec<RawUpdate>,
     subtask_calls: Vec<RawSubtaskCall>,
     prog_calls: Vec<RawProgCall>,
+    // Gene - Dec 22, 2026: Track CallTask variable args and FORM_MERGE field bindings for column usage
+    call_var_fids: Vec<i64>,
+    merge_refs: Vec<(usize, i64)>,
     expressions: Vec<String>,
     subtasks: Vec<RawTask>,
 }
@@ -469,11 +561,22 @@ struct PendingProgCall {
     is_unused: bool,
 }
 
+// Gene - Dec 22, 2026: Pending per-task column usage record aggregated by program after parallel walk
+struct PendingColumnUsage {
+    table_id: i64,
+    col_id: i64,
+    task_path: String,
+    usage_kinds: Vec<String>,
+    has_write: bool,
+    is_unused: bool,
+}
+
 #[derive(Default)]
 struct FileScanResult {
     links: Vec<PendingLinkUsage>,
     table_usages: Vec<PendingTableUsage>,
     prog_calls: Vec<PendingProgCall>,
+    column_usages: Vec<PendingColumnUsage>,
     subtasks_skipped_unused: usize,
     warning: Option<String>,
     // Gene - Dec, 19, 2026: store SQL generation results from parallel pass
@@ -520,7 +623,8 @@ fn parse_prg_xml(xml: &str) -> Result<Vec<RawTask>, String> {
     let mut skipped_block_depth: usize = 0;
     let mut cur_block: Option<bool> = None;
     let mut cur_sel_disabled = false;
-    let mut cur_upd_has_parent = false;
+    // Gene - Dec 22, 2026: Track numeric Parent depth instead of boolean discard
+    let mut cur_upd_parent_depth: usize = 0;
 
     // Inside Record Main (Level=R, Type=M)
     let mut link_stack: Vec<RawLink> = Vec::new();
@@ -638,7 +742,7 @@ fn parse_prg_xml(xml: &str) -> Result<Vec<RawTask>, String> {
                         cur_block = Some(d);
                     }
                     b"Update" if in_logic_unit => {
-                        cur_upd_has_parent = false;
+                        cur_upd_parent_depth = 0;
                         let d = attr_val(e, b"Disabled")
                             .as_deref()
                             .is_some_and(|v| v == "1" || v.eq_ignore_ascii_case("Y"));
@@ -664,6 +768,15 @@ fn parse_prg_xml(xml: &str) -> Result<Vec<RawTask>, String> {
                             inv.3 += 1;
                         }
                     }
+                    // Gene - Dec 22, 2026: Capture MERGE_PARM FieldID/Parent references for column usage tracking
+                    b"MERGE_PARM" if !stack.is_empty() && !lu_disabled && !lu_always_false && skipped_block_depth == 0 => {
+                        if let Some(fid) = attr_val(e, b"FieldID").and_then(|s| s.parse::<i64>().ok()) {
+                            let parent_depth = attr_val(e, b"Parent").and_then(|s| s.parse::<usize>().ok()).unwrap_or(0);
+                            if let Some(t) = stack.last_mut() {
+                                t.merge_refs.push((parent_depth, fid));
+                            }
+                        }
+                    }
                     _ => handle_inner_tag(
                         e,
                         &mut stack,
@@ -682,7 +795,7 @@ fn parse_prg_xml(xml: &str) -> Result<Vec<RawTask>, String> {
                         &mut lu_always_false,
                         &mut cur_block,
                         &mut cur_sel_disabled,
-                        &mut cur_upd_has_parent,
+                        &mut cur_upd_parent_depth,
                         in_pending_link,
                         &mut pending_link,
                         &mut cur_select,
@@ -727,6 +840,15 @@ fn parse_prg_xml(xml: &str) -> Result<Vec<RawTask>, String> {
                             inv.3 += 1;
                         }
                     }
+                    // Gene - Dec 22, 2026: Capture MERGE_PARM FieldID/Parent references for column usage tracking
+                    b"MERGE_PARM" if !stack.is_empty() && !lu_disabled && !lu_always_false && skipped_block_depth == 0 => {
+                        if let Some(fid) = attr_val(e, b"FieldID").and_then(|s| s.parse::<i64>().ok()) {
+                            let parent_depth = attr_val(e, b"Parent").and_then(|s| s.parse::<usize>().ok()).unwrap_or(0);
+                            if let Some(t) = stack.last_mut() {
+                                t.merge_refs.push((parent_depth, fid));
+                            }
+                        }
+                    }
                     _ => handle_inner_tag(
                         e,
                         &mut stack,
@@ -745,7 +867,7 @@ fn parse_prg_xml(xml: &str) -> Result<Vec<RawTask>, String> {
                         &mut lu_always_false,
                         &mut cur_block,
                         &mut cur_sel_disabled,
-                        &mut cur_upd_has_parent,
+                        &mut cur_upd_parent_depth,
                         in_pending_link,
                         &mut pending_link,
                         &mut cur_select,
@@ -815,15 +937,15 @@ fn parse_prg_xml(xml: &str) -> Result<Vec<RawTask>, String> {
                         if !lu_disabled
                             && !lu_always_false
                             && skipped_block_depth == 0
-                            && !cur_upd_has_parent
                         {
                             t.updates.push(RawUpdate {
                                 field_id: fid,
                                 with_exp: exp,
+                                parent_depth: cur_upd_parent_depth,
                             });
                         }
                     }
-                    cur_upd_has_parent = false;
+                    cur_upd_parent_depth = 0;
                 }
                 b"Argument" if cur_arg.is_some() => {
                     if let (Some((_, _, args, _)), Some(arg)) = (&mut cur_call, cur_arg.take()) {
@@ -835,6 +957,12 @@ fn parse_prg_xml(xml: &str) -> Result<Vec<RawTask>, String> {
                         (stack.last_mut(), cur_call.take())
                     {
                         if !lu_disabled && !lu_always_false && skipped_block_depth == 0 {
+                            // Gene - Dec 22, 2026: Record real variable arguments passed to subtasks or programs
+                            for arg in &args {
+                                if let Some(vfid) = arg.variable_fid {
+                                    t.call_var_fids.push(vfid);
+                                }
+                            }
                             if op_type == "T" {
                                 t.subtask_calls.push(RawSubtaskCall {
                                     target_isn2: tid,
@@ -926,7 +1054,7 @@ fn handle_inner_tag(
     lu_always_false: &mut bool,
     cur_block: &mut Option<bool>,
     cur_sel_disabled: &mut bool,
-    cur_upd_has_parent: &mut bool,
+    cur_upd_parent_depth: &mut usize,
     in_pending_link: bool,
     pending_link: &mut Option<RawLink>,
     cur_select: &mut Option<RawSelect>,
@@ -1126,8 +1254,8 @@ fn handle_inner_tag(
                 b"WithValue" => upd.1 = attr_val(e, b"val").and_then(|s| s.parse().ok()),
                 b"Parent" => {
                     let pv = attr_val(e, b"val").unwrap_or_default();
-                    if !pv.is_empty() && pv != "0" {
-                        *cur_upd_has_parent = true;
+                    if let Ok(depth) = pv.trim().parse::<usize>() {
+                        *cur_upd_parent_depth = depth;
                     }
                 }
                 b"Condition" => {
@@ -1337,7 +1465,8 @@ fn walk_task<'a>(
         }
     }
     for upd in &task.updates {
-        if virtual_fids.contains(&upd.field_id) && upd.with_exp >= 1 && upd.with_exp <= task.expressions.len() {
+        // Gene - Dec 22, 2026: Only local updates participate in virtual source resolution
+        if upd.parent_depth == 0 && virtual_fids.contains(&upd.field_id) && upd.with_exp >= 1 && upd.with_exp <= task.expressions.len() {
             if let Some((d, ref_fid)) = single_field_ref(&task.expressions[upd.with_exp - 1]) {
                 if let Some(r) = resolve_ref(ancestor_stack, d, ref_fid) {
                     if r.resolution == "direct" {
@@ -1422,6 +1551,65 @@ fn walk_task<'a>(
         recorded_tables.insert(lnk.table_id);
     }
 
+    // Gene - Dec 22, 2026: Collect task-scoped real column usages across select, filter, init, update, expr, link, and Direct SQL
+    let mut task_col_usages: HashMap<(i64, i64), (BTreeSet<&'static str>, bool)> = HashMap::new();
+    for sel in &task.selects {
+        if sel.sel_type != "R" {
+            continue;
+        }
+        let Some(tid) = sel.table_id else {
+            continue;
+        };
+        record_col_usage(&mut task_col_usages, ds, tid, sel.col_val, "select", false);
+        if sel.range_min.is_some() || sel.range_max.is_some() {
+            record_col_usage(&mut task_col_usages, ds, tid, sel.col_val, "range", false);
+        }
+        if sel.locate_min.is_some() || sel.locate_max.is_some() {
+            record_col_usage(&mut task_col_usages, ds, tid, sel.col_val, "locate", false);
+        }
+        if sel.ass_exp.is_some() {
+            let is_write_init = (sel.in_link && matches!(sel.link_mode.as_str(), "W" | "A" | "C"))
+                || (!sel.in_link && task.initial_mode == "C");
+            record_col_usage(&mut task_col_usages, ds, tid, sel.col_val, "init", is_write_init);
+        }
+    }
+    for upd in &task.updates {
+        if upd.parent_depth != 32768 && upd.parent_depth < ancestor_stack.len() {
+            let frame = &ancestor_stack[ancestor_stack.len() - 1 - upd.parent_depth];
+            if let Some(&(tid, cid)) = frame.real_cols.get(&upd.field_id) {
+                record_col_usage(&mut task_col_usages, ds, tid, cid, "update", true);
+            }
+        }
+    }
+    for exp in &task.expressions {
+        for caps in field_ref_re().captures_iter(exp) {
+            let (Ok(depth), Ok(fid)) = (caps[1].parse::<usize>(), caps[2].parse::<i64>()) else {
+                continue;
+            };
+            if depth != 32768 && depth < ancestor_stack.len() {
+                let frame = &ancestor_stack[ancestor_stack.len() - 1 - depth];
+                if let Some(&(tid, cid)) = frame.real_cols.get(&fid) {
+                    record_col_usage(&mut task_col_usages, ds, tid, cid, "expr_ref", false);
+                }
+            }
+        }
+    }
+    if let Some(top) = ancestor_stack.last() {
+        for &vfid in &task.call_var_fids {
+            if let Some(&(tid, cid)) = top.real_cols.get(&vfid) {
+                record_col_usage(&mut task_col_usages, ds, tid, cid, "expr_ref", false);
+            }
+        }
+    }
+    for &(depth, fid) in &task.merge_refs {
+        if depth != 32768 && depth < ancestor_stack.len() {
+            let frame = &ancestor_stack[ancestor_stack.len() - 1 - depth];
+            if let Some(&(tid, cid)) = frame.real_cols.get(&fid) {
+                record_col_usage(&mut task_col_usages, ds, tid, cid, "expr_ref", false);
+            }
+        }
+    }
+
     // Direct SQL statements
     for stmt in &task.sql_stmts {
         let upper = stmt.to_ascii_uppercase();
@@ -1430,9 +1618,11 @@ fn walk_task<'a>(
         } else {
             "R"
         };
+        let mut matched_tids: HashSet<i64> = HashSet::new();
         for caps in direct_sql_table_re().captures_iter(stmt) {
             let tbl_name = caps[1].to_ascii_lowercase();
             if let Some(&tid) = ds.table_id_by_lower_name.get(&tbl_name) {
+                matched_tids.insert(tid);
                 out.table_usages.push(PendingTableUsage {
                     table_id: tid,
                     task_path: task_path.clone(),
@@ -1442,6 +1632,34 @@ fn walk_task<'a>(
                     is_unused: task_unused,
                 });
                 recorded_tables.insert(tid);
+            }
+        }
+        // Gene - Dec 22, 2026: Extract column references and UPDATE SET / INSERT target writes from Direct SQL
+        if !matched_tids.is_empty() {
+            let cleaned = strip_sql_single_quoted(stmt);
+            let tokens: HashSet<String> = sql_ident_re()
+                .find_iter(&cleaned)
+                .map(|m| m.as_str().to_ascii_lowercase())
+                .collect();
+            let write_cols = extract_direct_sql_write_cols(&cleaned);
+            for tid in matched_tids {
+                if let Some(&t_idx) = ds.table_by_id.get(&tid) {
+                    for col in &ds.tables[t_idx].columns {
+                        let db_low = col.db_column_name.to_ascii_lowercase();
+                        let nm_low = col.name.to_ascii_lowercase();
+                        if tokens.contains(&db_low) || tokens.contains(&nm_low) {
+                            let is_w = write_cols.contains(&db_low) || write_cols.contains(&nm_low);
+                            record_col_usage(
+                                &mut task_col_usages,
+                                ds,
+                                tid,
+                                col.xml_col_id,
+                                "direct_sql",
+                                is_w,
+                            );
+                        }
+                    }
+                }
             }
         }
     }
@@ -1558,8 +1776,23 @@ fn walk_task<'a>(
                     task_path: task_path.clone(),
                     is_unused: task_unused,
                 });
+                // Gene - Dec 22, 2026: Mark both sides of an inferred link as "link" column usages
+                record_col_usage(&mut task_col_usages, ds, resolved.table_id, resolved.col_id, "link", false);
+                record_col_usage(&mut task_col_usages, ds, to_table_id, to_col_id, "link", false);
             }
         }
+    }
+
+    // Gene - Dec 22, 2026: Flush task-level real column usages into FileScanResult
+    for ((tid, cid), (kinds, has_write)) in task_col_usages {
+        out.column_usages.push(PendingColumnUsage {
+            table_id: tid,
+            col_id: cid,
+            task_path: task_path.clone(),
+            usage_kinds: kinds.into_iter().map(|k| k.to_string()).collect(),
+            has_write,
+            is_unused: task_unused,
+        });
     }
 
     // Gene - Dec 19, 2026: Emit external program calls from CallTask(P), Invoke(B), and CallProg expressions
@@ -1713,6 +1946,8 @@ pub struct ProgramScanAggregate {
     pub program_calls: Vec<OutProgramCall>,
     // Gene - Dec, 19, 2026: carry generated per-task SQL records
     pub program_tasks: Vec<OutProgramTask>,
+    // Gene - Dec 22, 2026: carry aggregated per-program column usages
+    pub column_usages: Vec<OutColumnUsage>,
     pub warnings: Vec<String>,
 }
 
@@ -1794,6 +2029,14 @@ pub fn scan_programs_parallel(
     }
 
     let mut link_buckets: HashMap<(i64, i64, i64, i64), LinkBucket> = HashMap::new();
+    // Gene - Dec 22, 2026: Aggregate column usages by (table_id, col_id, program_id)
+    struct ColUsageBucket {
+        usage_kinds: BTreeSet<String>,
+        has_write: bool,
+        task_paths: BTreeSet<String>,
+        all_unused: bool,
+    }
+    let mut col_usage_buckets: HashMap<(i64, i64, i64), ColUsageBucket> = HashMap::new();
     let mut seen_table_usages: HashSet<(i64, i64, String, String)> = HashSet::new();
     let mut table_usages: Vec<OutTableUsage> = Vec::new();
     // Gene - Dec 19, 2026: Index included programs so program_calls only reference active scanned programs
@@ -1937,6 +2180,28 @@ pub fn scan_programs_parallel(
                 });
             }
         }
+
+        // Gene - Dec 22, 2026: Fold task-level column usages into per-program buckets
+        for cu in &file_res.column_usages {
+            let bucket = col_usage_buckets
+                .entry((cu.table_id, cu.col_id, meta.program_id))
+                .or_insert_with(|| ColUsageBucket {
+                    usage_kinds: BTreeSet::new(),
+                    has_write: false,
+                    task_paths: BTreeSet::new(),
+                    all_unused: true,
+                });
+            for k in &cu.usage_kinds {
+                bucket.usage_kinds.insert(k.clone());
+            }
+            if cu.has_write {
+                bucket.has_write = true;
+            }
+            bucket.task_paths.insert(cu.task_path.clone());
+            if !cu.is_unused {
+                bucket.all_unused = false;
+            }
+        }
     }
 
     let mut links: Vec<OutLink> = Vec::with_capacity(link_buckets.len());
@@ -2058,6 +2323,34 @@ pub fn scan_programs_parallel(
     });
     all_prog_tasks.sort_by(|a, b| a.program_id.cmp(&b.program_id).then_with(|| a.sort_order.cmp(&b.sort_order)));
 
+    // Gene - Dec 22, 2026: Materialize sorted OutColumnUsage rows with compact sample task lists
+    let mut column_usages: Vec<OutColumnUsage> = Vec::with_capacity(col_usage_buckets.len());
+    for ((tid, cid, pid), bucket) in col_usage_buckets {
+        let (&t_idx, &c_idx) = match (ds.table_by_id.get(&tid), ds.col_by_isn.get(&(tid, cid))) {
+            (Some(a), Some(b)) => (a, b),
+            _ => continue,
+        };
+        let task_count = bucket.task_paths.len();
+        let sample_tasks: Vec<String> = bucket.task_paths.into_iter().take(8).collect();
+        column_usages.push(OutColumnUsage {
+            table_xml_id: tid,
+            col_xml_id: cid,
+            col_name: ds.tables[t_idx].columns[c_idx].name.clone(),
+            program_id: pid,
+            usage_kinds: bucket.usage_kinds.into_iter().collect(),
+            access_mode: if bucket.has_write { "W" } else { "R" }.to_string(),
+            task_count,
+            sample_tasks,
+            is_unused: bucket.all_unused,
+        });
+    }
+    column_usages.sort_by(|a, b| {
+        a.table_xml_id
+            .cmp(&b.table_xml_id)
+            .then_with(|| a.col_xml_id.cmp(&b.col_xml_id))
+            .then_with(|| a.program_id.cmp(&b.program_id))
+    });
+
     let programs_scanned = programs_out.len();
     ProgramScanAggregate {
         programs_out,
@@ -2069,6 +2362,7 @@ pub fn scan_programs_parallel(
         table_usages,
         program_calls,
         program_tasks: all_prog_tasks,
+        column_usages,
         warnings: agg_warnings,
     }
 }
@@ -2368,5 +2662,152 @@ mod tests {
         assert_eq!(res.links[0].to_table_id, 2);
         assert!(res.prog_calls.iter().any(|c| c.target_program_id == Some(555)));
         assert!(!res.prog_calls.iter().any(|c| c.target_program_id == Some(999)));
+    }
+
+    // Gene - Dec 22, 2026: Verify per-column usage kinds across Select, Range, Locate, Link Write Init, Update (local+parent), Expr, CallTask, Direct SQL, and BU skip
+    #[test]
+    fn extracts_column_usages_across_operations_and_skips_unused_subtasks() {
+        let ds_xml = r#"
+        <Application>
+          <DataSourceRepository>
+            <DataObjects>
+              <DataObject id="10" name="dJobs" PhysicalName="dJobs" data_source="MyFlo">
+                <Columns>
+                  <Column id="1" name="jobID"/>
+                  <Column id="2" name="jobStatus"/>
+                  <Column id="3" name="jobCustID"/>
+                  <Column id="4" name="jobNote"/>
+                  <Column id="5" name="jobUnused"/>
+                </Columns>
+              </DataObject>
+              <DataObject id="20" name="mCustomers" PhysicalName="mCustomers" data_source="MyFlo">
+                <Columns>
+                  <Column id="1" name="cusID"/>
+                  <Column id="2" name="cusTier"/>
+                </Columns>
+              </DataObject>
+            </DataObjects>
+          </DataSourceRepository>
+        </Application>"#;
+        let ds = parse_datasources_str(ds_xml, &HashMap::new()).unwrap();
+
+        let prg_xml = r#"
+        <Application>
+          <ProgramsRepository>
+            <Programs>
+              <Task MainProgram="N">
+                <Header Description="Job Worker" ISN_2="1"/>
+                <Information><DB comp="-1" obj="10"/><InitialMode val="M"/></Information>
+                <TaskLogic>
+                  <LogicUnit>
+                    <Level val="R"/>
+                    <Type val="M"/>
+                    <LogicLines>
+                      <LogicLine><Select FieldID="1"><Column val="1"/><Type val="R"/><Range MIN="1" MAX="1"/></Select></LogicLine>
+                      <LogicLine><Select FieldID="2"><Column val="2"/><Type val="R"/></Select></LogicLine>
+                      <LogicLine><Select FieldID="3"><Column val="3"/><Type val="R"/></Select></LogicLine>
+                      <LogicLine><Select FieldID="4"><Column val="4"/><Type val="R"/></Select></LogicLine>
+                      <LogicLine><LNK Mode="W"><DB comp="-1" obj="20"/></LNK></LogicLine>
+                      <LogicLine><Select FieldID="5"><Column val="1"/><Type val="R"/><Locate MIN="2" MAX="2"/></Select></LogicLine>
+                      <LogicLine><Select FieldID="6"><Column val="2"/><Type val="R"/><ASS val="3"/></Select></LogicLine>
+                      <LogicLine><END_LINK/></LogicLine>
+                    </LogicLines>
+                  </LogicUnit>
+                  <LogicUnit>
+                    <Level val="R"/>
+                    <Type val="S"/>
+                    <LogicLines>
+                      <LogicLine><Update><FieldID val="2"/><WithValue val="3"/></Update></LogicLine>
+                      <LogicLine><CallTask><OperationType val="P"/><TaskID comp="-1" obj="77"/><Arguments><Argument><Variable val="4"/></Argument></Arguments></CallTask></LogicLine>
+                    </LogicLines>
+                  </LogicUnit>
+                </TaskLogic>
+                <Expressions>
+                  <Expression id="1"><ExpSyntax val="123"/></Expression>
+                  <Expression id="2"><ExpSyntax val="{0,3}"/></Expression>
+                  <Expression id="3"><ExpSyntax val="'OPEN'"/></Expression>
+                </Expressions>
+                <Task>
+                  <Header Description="Parent Updater" ISN_2="2"/>
+                  <SQL_FORM DB="MyFlo">
+                    <SQL_STMT_U val="UPDATE dJobs SET jobNote = 'jobID literal' WHERE jobID = :1"/>
+                  </SQL_FORM>
+                  <TaskLogic>
+                    <LogicUnit>
+                      <Level val="R"/>
+                      <Type val="S"/>
+                      <LogicLines>
+                        <LogicLine><Update><Parent val="1"/><FieldID val="3"/><WithValue val="1"/></Update></LogicLine>
+                      </LogicLines>
+                    </LogicUnit>
+                  </TaskLogic>
+                  <Expressions>
+                    <Expression id="1"><ExpSyntax val="456"/></Expression>
+                  </Expressions>
+                </Task>
+                <Task>
+                  <Header Description="SkipBU" ISN_2="3"/>
+                  <Information><DB comp="-1" obj="10"/></Information>
+                  <TaskLogic>
+                    <LogicUnit>
+                      <Level val="R"/>
+                      <Type val="M"/>
+                      <LogicLines>
+                        <LogicLine><Select FieldID="1"><Column val="5"/><Type val="R"/></Select></LogicLine>
+                      </LogicLines>
+                    </LogicUnit>
+                  </TaskLogic>
+                </Task>
+              </Task>
+            </Programs>
+          </ProgramsRepository>
+        </Application>"#;
+
+        let res = scan_prg_str(prg_xml, false, false, &ds);
+        let find_all = |tid: i64, cid: i64| {
+            let mut kinds = BTreeSet::new();
+            let mut write = false;
+            for cu in res.column_usages.iter().filter(|u| u.table_id == tid && u.col_id == cid) {
+                for k in &cu.usage_kinds {
+                    kinds.insert(k.clone());
+                }
+                write |= cu.has_write;
+            }
+            (kinds, write)
+        };
+
+        // jobID: ranged + Direct SQL read (NOT write despite literal 'jobID literal')
+        let (k1, w1) = find_all(10, 1);
+        assert!(k1.contains("select") && k1.contains("range") && k1.contains("direct_sql"));
+        assert!(!w1);
+
+        // jobStatus: locally updated
+        let (k2, w2) = find_all(10, 2);
+        assert!(k2.contains("select") && k2.contains("update"));
+        assert!(w2);
+
+        // jobCustID: referenced in expr, linked to mCustomers.cusID, and updated by child task via Parent=1
+        let (k3, w3) = find_all(10, 3);
+        assert!(k3.contains("expr_ref") && k3.contains("link") && k3.contains("update"));
+        assert!(w3);
+
+        // jobNote: passed as CallTask variable arg and written by Direct SQL UPDATE SET
+        let (k4, w4) = find_all(10, 4);
+        assert!(k4.contains("expr_ref") && k4.contains("direct_sql"));
+        assert!(w4);
+
+        // jobUnused: only inside SkipBU, must not appear
+        let (k5, _) = find_all(10, 5);
+        assert!(k5.is_empty());
+
+        // mCustomers.cusID: locate + link
+        let (kc1, wc1) = find_all(20, 1);
+        assert!(kc1.contains("locate") && kc1.contains("link"));
+        assert!(!wc1);
+
+        // mCustomers.cusTier: ASS init inside Link Write => write
+        let (kc2, wc2) = find_all(20, 2);
+        assert!(kc2.contains("init"));
+        assert!(wc2);
     }
 }

@@ -461,6 +461,79 @@ def ingest_scanner_payload(
             prog_task_rows,
         )
 
+    # Gene - Dec 22, 2026: Bulk insert aggregated per-program column usages if present in payload
+    col_usages_payload = payload.get("column_usages") or []
+    if col_usages_payload:
+        col_id_by_xml: dict[tuple[int, int], int] = {}
+        col_id_by_name: dict[tuple[int, str], int] = {}
+        for cr in conn.execute(
+            "SELECT id, table_id, xml_col_id, name, db_column_name FROM schema_columns WHERE scan_id = ?",
+            (scan_id,),
+        ).fetchall():
+            cid = int(cr["id"])
+            tid = int(cr["table_id"])
+            if cr["xml_col_id"] is not None:
+                col_id_by_xml[(tid, int(cr["xml_col_id"]))] = cid
+            if cr["name"]:
+                col_id_by_name[(tid, str(cr["name"]).lower())] = cid
+            if cr["db_column_name"]:
+                col_id_by_name.setdefault((tid, str(cr["db_column_name"]).lower()), cid)
+
+        col_usage_rows = []
+        for cu in col_usages_payload:
+            txml = cu.get("table_xml_id")
+            tid = (
+                table_id_by_xml.get(int(txml))
+                if txml is not None
+                else table_id_by_name.get(str(cu.get("table_name") or "").lower())
+            )
+            if tid is None:
+                continue
+            col_xml_id = cu.get("col_xml_id")
+            col_name = str(cu.get("col_name") or "")
+            cid = (
+                col_id_by_xml.get((tid, int(col_xml_id)))
+                if col_xml_id is not None
+                else None
+            )
+            if cid is None and col_name:
+                cid = col_id_by_name.get((tid, col_name.lower()))
+            raw_kinds = cu.get("usage_kinds") or []
+            if isinstance(raw_kinds, str):
+                kinds_list = sorted({k.strip() for k in raw_kinds.split(",") if k.strip()})
+            else:
+                kinds_list = sorted({str(k).strip() for k in raw_kinds if str(k).strip()})
+            access_mode = "W" if str(cu.get("access_mode") or "R").upper() == "W" else "R"
+            sample_tasks = cu.get("sample_tasks") or []
+            if not isinstance(sample_tasks, list):
+                sample_tasks = []
+            col_usage_rows.append(
+                (
+                    scan_id,
+                    tid,
+                    cid,
+                    col_xml_id,
+                    col_name,
+                    int(cu.get("program_id") or 0),
+                    ",".join(kinds_list),
+                    access_mode,
+                    max(1, int(cu.get("task_count") or 1)),
+                    json.dumps(sample_tasks[:8]),
+                    1 if cu.get("is_unused") else 0,
+                )
+            )
+        if col_usage_rows:
+            conn.executemany(
+                """
+                INSERT INTO schema_column_usages (
+                    scan_id, table_id, column_id, col_xml_id, col_name,
+                    program_id, usage_kinds, access_mode, task_count,
+                    sample_tasks_json, is_unused
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                col_usage_rows,
+            )
+
     sql_summary = None
     if sql_meta is not None:
         sql_summary = merge_sql_metadata_into_scan(conn, scan_id, sql_meta)
@@ -734,6 +807,31 @@ def export_scan_snapshot(conn: sqlite3.Connection, scan_id: int) -> dict[str, An
         ).fetchall()
     ]
 
+    # Gene - Dec 22, 2026: Export per-program column usages in portable JSON snapshots
+    column_usages_out = []
+    for cu in conn.execute(
+        "SELECT * FROM schema_column_usages WHERE scan_id = ? ORDER BY table_id ASC, col_xml_id ASC, program_id ASC",
+        (scan_id,),
+    ).fetchall():
+        ti = t_id_to_info.get(cu["table_id"])
+        if not ti:
+            continue
+        kinds_raw = str(cu["usage_kinds"] or "")
+        column_usages_out.append(
+            {
+                "table_xml_id": ti["xml_id"],
+                "table_name": ti["name"],
+                "col_xml_id": cu["col_xml_id"],
+                "col_name": cu["col_name"],
+                "program_id": cu["program_id"],
+                "usage_kinds": [k for k in kinds_raw.split(",") if k],
+                "access_mode": cu["access_mode"],
+                "task_count": cu["task_count"],
+                "sample_tasks": json.loads(cu["sample_tasks_json"] or "[]"),
+                "is_unused": bool(cu["is_unused"]),
+            }
+        )
+
     return {
         "scanner_version": scan["scanner_version"],
         "source_dir": scan["source_dir"],
@@ -756,6 +854,7 @@ def export_scan_snapshot(conn: sqlite3.Connection, scan_id: int) -> dict[str, An
             "table_usages_total": scan["table_usages_count"],
             "program_calls_total": scan["program_calls_count"],
             "sql_tasks_total": scan["sql_tasks_count"],
+            "column_usages_total": scan["column_usages_count"],
         },
         "warnings": json.loads(scan["warnings_json"] or "[]"),
         "tables": tables_out,
@@ -764,4 +863,5 @@ def export_scan_snapshot(conn: sqlite3.Connection, scan_id: int) -> dict[str, An
         "table_usages": table_usages_out,
         "program_calls": program_calls_out,
         "program_tasks": program_tasks_out,
+        "column_usages": column_usages_out,
     }

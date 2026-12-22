@@ -449,8 +449,8 @@
               ? 'bg-[#0A8F5C] text-white font-semibold'
               : 'bg-[#ECF7F1] text-[#077349] hover:bg-[#D4EFE0] dark:bg-[#173026] dark:text-[#72CA9B]'"
           >
-            <span class="rounded bg-black/10 px-1 text-[9px] font-bold">{{ item.kind === 'program' ? 'P' : 'T' }}</span>
-            <span :class="item.kind === 'table' ? 'font-mono' : ''">{{ item.name }}</span>
+            <span class="rounded bg-black/10 px-1 text-[9px] font-bold">{{ item.kind === 'program' ? 'P' : (item.kind === 'column' ? 'C' : 'T') }}</span>
+            <span :class="item.kind !== 'program' ? 'font-mono' : ''">{{ item.name }}</span>
           </button>
         </template>
       </div>
@@ -689,6 +689,18 @@
               {{ t.name }} ({{ t.outgoing_link_count + t.incoming_link_count }} links)
             </option>
           </select>
+          <!-- Gene - Dec 22, 2026: Optional column picker in Full Map mode to inspect column-level connections -->
+          <select
+            v-if="tableDetail?.columns?.length"
+            :value="selectedColumnId || ''"
+            @change="$event.target.value ? selectColumn(tableDetail.table.id, Number($event.target.value)) : clearColumnFocus()"
+            class="min-w-[210px] rounded-lg border border-[#DCEAE2] bg-[#F6FAF8] px-3 py-2 font-mono text-xs dark:border-[#1E332B] dark:bg-[#0B1411]"
+          >
+            <option value="">All Columns (Table Map)</option>
+            <option v-for="col in tableDetail.columns" :key="`mcol-${col.id}`" :value="col.id">
+              {{ col.name }} ({{ (col.outgoing_link_count || 0) + (col.incoming_link_count || 0) }} tbl, {{ col.program_usage_count || 0 }}p)
+            </option>
+          </select>
           <div v-if="tableDetail" class="flex flex-wrap items-center gap-2 ml-auto text-[11px]">
             <span v-if="tableDetail.table.pk_columns?.length" class="rounded-full bg-[#ECF7F1] px-2.5 py-0.5 font-semibold text-[#077349] border border-[#C8E9D7] dark:bg-[#173026] dark:border-[#1E332B] dark:text-[#72CA9B]">
               PK: {{ tableDetail.table.pk_columns.join(', ') }}
@@ -698,18 +710,35 @@
             </span>
             <button
               type="button"
-              @click="setTableViewMode('split'); detailTab = 'columns'"
+              @click="setTableViewMode('split'); if (selectedColumnId) { columnDetailTab = 'programs' } else { detailTab = 'columns' }"
               class="myflo-btn-secondary !py-1 !px-2.5 !text-[11px]"
             >
               <!-- Gene - Dec, 22, 2026: route through setTableViewMode so paged state resets cleanly -->
               <!-- Previous handler: tableViewMode = 'split'; detailTab = 'columns' -->
-              Inspect Table Details
+              {{ selectedColumnId ? 'Inspect Column Details' : 'Inspect Table Details' }}
             </button>
           </div>
         </div>
 
         <div class="rounded-2xl border border-[#E2EDE7] bg-white p-4 dark:border-[#1E332B] dark:bg-[#121F1A]">
+          <ColumnGraphCanvas
+            v-if="selectedColumnId"
+            :graph="columnGraph"
+            :loading="loadingColumnGraph"
+            :scope="columnGraphScope"
+            :min-confidence="columnGraphMinConf"
+            :program-filter="columnGraphProgFilter"
+            :expanded="true"
+            @update:scope="columnGraphScope = $event; loadColumnGraph(selectedTableId, selectedColumnId)"
+            @update:min-confidence="columnGraphMinConf = $event; loadColumnGraph(selectedTableId, selectedColumnId)"
+            @update:program-filter="columnGraphProgFilter = $event; loadColumnGraph(selectedTableId, selectedColumnId)"
+            @select-column="handleSelectColumnEvent"
+            @select-program="openProgram"
+            @open-program-sql="openProgram($event, { tab: 'sql' })"
+            @inspect-link="openLinkUsagesModal"
+          />
           <SchemaGraphCanvas
+            v-else
             :graph="tableGraph"
             :loading="loadingGraph"
             :min-confidence="graphMinConfidence"
@@ -720,7 +749,83 @@
           />
         </div>
 
-        <div v-if="tableDetail" class="grid grid-cols-1 gap-4 lg:grid-cols-3">
+        <div v-if="selectedColumnId && columnDetail" class="grid grid-cols-1 gap-4 lg:grid-cols-3">
+          <div class="rounded-2xl border border-[#E2EDE7] bg-white p-4 space-y-2.5 dark:border-[#1E332B] dark:bg-[#121F1A]">
+            <h3 class="text-xs font-bold uppercase tracking-wide text-[#077349] dark:text-[#72CA9B]">
+              Outgoing Table Columns ({{ columnDetail.outgoing_links.length }})
+            </h3>
+            <div v-if="!columnDetail.outgoing_links.length" class="text-xs text-[#4B6359]">No outgoing column links.</div>
+            <div v-else class="grid grid-cols-1 gap-2 max-h-[360px] overflow-y-auto">
+              <div
+                v-for="l in columnDetail.outgoing_links"
+                :key="`mco-${l.id}`"
+                class="rounded-xl border border-[#E2EDE7] bg-[#F8FCFA] p-2.5 text-xs space-y-1 dark:border-[#1E332B] dark:bg-[#0D1714]"
+              >
+                <div class="flex items-center justify-between gap-1">
+                  <button type="button" @click="jumpToColumnOrTable(l.to_table_id, l.to_column_id)" class="truncate font-mono font-bold text-[#0A8F5C] hover:underline">
+                    &rarr; {{ l.to_table }}.{{ l.to_column }}
+                  </button>
+                  <span :class="confBadgeClass(l.confidence)">{{ l.confidence }}</span>
+                </div>
+                <button type="button" @click="openLinkUsagesModal(l)" class="text-[10px] font-semibold text-[#0A8F5C] hover:underline">
+                  {{ l.program_count }} prog{{ l.program_count === 1 ? '' : 's' }} ({{ l.via_kinds.join(', ') || 'FK' }})
+                </button>
+              </div>
+            </div>
+          </div>
+          <div class="rounded-2xl border border-[#E2EDE7] bg-white p-4 space-y-2.5 dark:border-[#1E332B] dark:bg-[#121F1A]">
+            <h3 class="text-xs font-bold uppercase tracking-wide text-blue-700 dark:text-blue-300">
+              Incoming Table Columns ({{ columnDetail.incoming_links.length }})
+            </h3>
+            <div v-if="!columnDetail.incoming_links.length" class="text-xs text-[#4B6359]">No incoming column links.</div>
+            <div v-else class="grid grid-cols-1 gap-2 max-h-[360px] overflow-y-auto">
+              <div
+                v-for="l in columnDetail.incoming_links"
+                :key="`mci-${l.id}`"
+                class="rounded-xl border border-[#E2EDE7] bg-[#F8FCFA] p-2.5 text-xs space-y-1 dark:border-[#1E332B] dark:bg-[#0D1714]"
+              >
+                <div class="flex items-center justify-between gap-1">
+                  <button type="button" @click="jumpToColumnOrTable(l.from_table_id, l.from_column_id)" class="truncate font-mono font-bold text-blue-700 dark:text-blue-300 hover:underline">
+                    &larr; {{ l.from_table }}.{{ l.from_column }}
+                  </button>
+                  <span :class="confBadgeClass(l.confidence)">{{ l.confidence }}</span>
+                </div>
+                <button type="button" @click="openLinkUsagesModal(l)" class="text-[10px] font-semibold text-[#0A8F5C] hover:underline">
+                  {{ l.program_count }} prog{{ l.program_count === 1 ? '' : 's' }} ({{ l.via_kinds.join(', ') || 'FK' }})
+                </button>
+              </div>
+            </div>
+          </div>
+          <div class="rounded-2xl border border-[#E2EDE7] bg-white p-4 space-y-2.5 dark:border-[#1E332B] dark:bg-[#121F1A]">
+            <h3 class="text-xs font-bold uppercase tracking-wide text-purple-700 dark:text-purple-300">
+              Programs Using Column ({{ columnDetail.programs_total }})
+            </h3>
+            <div v-if="!columnDetail.programs.length" class="text-xs text-[#4B6359]">No program usages recorded.</div>
+            <div v-else class="grid grid-cols-1 gap-2 max-h-[360px] overflow-y-auto">
+              <div
+                v-for="p in columnDetail.programs.slice(0, 20)"
+                :key="`mcp-${p.program_id}`"
+                class="rounded-xl border border-[#E2EDE7] bg-[#F8FCFA] p-2.5 text-xs space-y-1 dark:border-[#1E332B] dark:bg-[#0D1714]"
+              >
+                <div class="flex items-center justify-between gap-1">
+                  <button type="button" @click="openProgram(p.program_id)" class="truncate font-bold text-purple-700 dark:text-purple-300 hover:underline text-left">
+                    {{ p.program_name }}
+                  </button>
+                  <span
+                    class="shrink-0 rounded px-1.5 py-0.5 text-[9px] font-bold"
+                    :class="p.access_mode === 'W' ? 'bg-amber-100 text-amber-800 dark:bg-amber-950/50 dark:text-amber-300' : 'bg-[#ECF7F1] text-[#077349] dark:bg-[#173026] dark:text-[#72CA9B]'"
+                  >
+                    {{ p.access_mode === 'W' ? 'WRITE' : 'READ' }}
+                  </span>
+                </div>
+                <div class="flex flex-wrap gap-1">
+                  <span v-for="uk in p.usage_kinds" :key="uk" :class="colUsageKindBadgeClass(uk)">{{ colUsageKindLabel(uk) }}</span>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div v-else-if="tableDetail" class="grid grid-cols-1 gap-4 lg:grid-cols-3">
           <div class="rounded-2xl border border-[#E2EDE7] bg-white p-4 space-y-2.5 dark:border-[#1E332B] dark:bg-[#121F1A]">
             <h3 class="text-xs font-bold uppercase tracking-wide text-[#077349] dark:text-[#72CA9B]">
               Outgoing Connections ({{ tableDetail.outgoing_links.length }})
@@ -890,42 +995,120 @@
               </span>
             </div>
             <div v-if="loadingTables" class="p-6 text-center text-xs text-[#4B6359]">Loading tables...</div>
-            <div v-else-if="tables.length === 0" class="p-6 text-center text-xs text-[#4B6359]">No tables match the current filter.</div>
+            <div v-else-if="tables.length === 0 && !(selectedTableId && activeTableSummary)" class="p-6 text-center text-xs text-[#4B6359]">No tables match the current filter.</div>
             <!-- <div v-else class="divide-y divide-[#EEF4F1] max-h-[600px] overflow-y-auto dark:divide-[#1E332B]"> -->
             <!-- Gene - Dec, 22, 2026: lazy-load more tables on scroll -->
+            <!-- Gene - Dec 22, 2026: add inline expandable child column tree on each table row -->
             <div
               v-else
               ref="tableListScrollRef"
               @scroll.passive="handleTableListScroll"
               class="divide-y divide-[#EEF4F1] max-h-[640px] overflow-y-auto dark:divide-[#1E332B]"
             >
-              <button
+              <!-- Pinned active table when jumped to from outside the loaded scroll slice -->
+              <div
+                v-if="selectedTableId && !selectedTableInSplitList && activeTableSummary"
+                class="bg-[#ECF7F1]/70 dark:bg-[#173026]/70"
+              >
+                <div class="flex items-start gap-1 border-l-4 border-l-[#0A8F5C] px-2 py-2.5">
+                  <button
+                    type="button"
+                    @click.stop="toggleTableColumnsExpand(activeTableSummary.id)"
+                    class="mt-0.5 shrink-0 rounded p-0.5 text-[#077349] hover:bg-black/5 dark:text-[#72CA9B] dark:hover:bg-white/10"
+                    :title="expandedTableId === activeTableSummary.id ? 'Collapse columns' : 'Expand columns'"
+                  >
+                    <ChevronDown v-if="expandedTableId === activeTableSummary.id" class="h-3.5 w-3.5" />
+                    <ChevronRight v-else class="h-3.5 w-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    @click="handleTableRowClick(activeTableSummary.id)"
+                    class="min-w-0 flex-1 text-left"
+                  >
+                    <div class="flex items-center justify-between gap-2">
+                      <span class="truncate text-xs font-bold text-[#10221B] dark:text-[#EDF5F0]">{{ activeTableSummary.name }}</span>
+                      <span class="shrink-0 rounded-full bg-[#0A8F5C] px-1.5 py-0.5 text-[9px] font-bold text-white">Active</span>
+                    </div>
+                    <div class="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[10px] text-[#4B6359] dark:text-[#98B3A7]">
+                      <span>{{ activeTableSummary.data_source || 'N/A' }}</span>
+                      <span>&bull; {{ activeTableSummary.column_count }} cols</span>
+                      <span>&bull; {{ (activeTableSummary.outgoing_link_count || 0) + (activeTableSummary.incoming_link_count || 0) }} links</span>
+                    </div>
+                  </button>
+                </div>
+                <div
+                  v-if="expandedTableId === activeTableSummary.id"
+                  class="border-t border-[#DCEAE2] bg-[#F8FCFA] px-2 py-2 dark:border-[#1E332B] dark:bg-[#0D1714]"
+                >
+                  <TableColumnTree
+                    :table-id="activeTableSummary.id"
+                    :columns="tableColumnsCache[activeTableSummary.id] || []"
+                    :loading="loadingTableColsId === activeTableSummary.id"
+                    :selected-column-id="selectedTableId === activeTableSummary.id ? selectedColumnId : null"
+                    @select-table-overview="handleTableRowClick(activeTableSummary.id)"
+                    @select-column="handleSelectColumnEvent"
+                  />
+                </div>
+              </div>
+
+              <div
                 v-for="t in tables"
                 :key="t.id"
-                type="button"
-                @click="selectTable(t.id)"
-                class="w-full px-3.5 py-2.5 text-left transition hover:bg-[#F6FAF8] dark:hover:bg-[#172821]"
-                :class="selectedTableId === t.id ? 'bg-[#ECF7F1] border-l-4 border-l-[#0A8F5C] dark:bg-[#173026]' : ''"
+                class="transition"
+                :class="selectedTableId === t.id ? 'bg-[#ECF7F1]/70 dark:bg-[#173026]/70' : ''"
               >
-                <div class="flex items-center justify-between gap-2">
-                  <span class="truncate text-xs font-bold text-[#10221B] dark:text-[#EDF5F0]">{{ t.name }}</span>
-                  <span
-                    class="shrink-0 rounded px-1.5 py-0.5 text-[10px] font-semibold"
-                    :class="t.in_xml && t.in_sql
-                      ? 'bg-[#ECF7F1] text-[#077349] dark:bg-[#122920] dark:text-[#72CA9B]'
-                      : (t.in_sql ? 'bg-blue-50 text-blue-700 dark:bg-blue-950/50 dark:text-blue-300' : 'bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300')"
+                <div
+                  class="flex items-start gap-1 px-2 py-2.5 transition hover:bg-[#F6FAF8] dark:hover:bg-[#172821]"
+                  :class="selectedTableId === t.id ? 'border-l-4 border-l-[#0A8F5C] bg-[#ECF7F1] dark:bg-[#173026]' : ''"
+                >
+                  <button
+                    type="button"
+                    @click.stop="toggleTableColumnsExpand(t.id)"
+                    class="mt-0.5 shrink-0 rounded p-0.5 text-[#5D7A6E] hover:bg-black/5 dark:text-[#98B3A7] dark:hover:bg-white/10"
+                    :title="expandedTableId === t.id ? 'Collapse columns' : 'Expand columns'"
                   >
-                    {{ t.in_xml && t.in_sql ? 'XML+SQL' : (t.in_sql ? 'SQL' : 'XML') }}
-                  </span>
+                    <ChevronDown v-if="expandedTableId === t.id" class="h-3.5 w-3.5 text-[#077349] dark:text-[#72CA9B]" />
+                    <ChevronRight v-else class="h-3.5 w-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    @click="handleTableRowClick(t.id)"
+                    class="min-w-0 flex-1 text-left"
+                  >
+                    <div class="flex items-center justify-between gap-2">
+                      <span class="truncate text-xs font-bold text-[#10221B] dark:text-[#EDF5F0]">{{ t.name }}</span>
+                      <span
+                        class="shrink-0 rounded px-1.5 py-0.5 text-[10px] font-semibold"
+                        :class="t.in_xml && t.in_sql
+                          ? 'bg-[#ECF7F1] text-[#077349] dark:bg-[#122920] dark:text-[#72CA9B]'
+                          : (t.in_sql ? 'bg-blue-50 text-blue-700 dark:bg-blue-950/50 dark:text-blue-300' : 'bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300')"
+                      >
+                        {{ t.in_xml && t.in_sql ? 'XML+SQL' : (t.in_sql ? 'SQL' : 'XML') }}
+                      </span>
+                    </div>
+                    <div class="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[10px] text-[#4B6359] dark:text-[#98B3A7]">
+                      <span>{{ t.data_source || 'N/A' }}</span>
+                      <span>&bull; {{ t.column_count }} cols</span>
+                      <span>&bull; {{ t.outgoing_link_count + t.incoming_link_count }} links</span>
+                      <span>&bull; {{ t.program_usage_count }} progs</span>
+                      <span v-if="!t.pk_columns?.length" class="font-semibold text-amber-700 dark:text-amber-400">&bull; No PK</span>
+                    </div>
+                  </button>
                 </div>
-                <div class="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[10px] text-[#4B6359] dark:text-[#98B3A7]">
-                  <span>{{ t.data_source || 'N/A' }}</span>
-                  <span>&bull; {{ t.column_count }} cols</span>
-                  <span>&bull; {{ t.outgoing_link_count + t.incoming_link_count }} links</span>
-                  <span>&bull; {{ t.program_usage_count }} progs</span>
-                  <span v-if="!t.pk_columns?.length" class="font-semibold text-amber-700 dark:text-amber-400">&bull; No PK</span>
+                <div
+                  v-if="expandedTableId === t.id"
+                  class="border-t border-[#DCEAE2] bg-[#F8FCFA] px-2 py-2 dark:border-[#1E332B] dark:bg-[#0D1714]"
+                >
+                  <TableColumnTree
+                    :table-id="t.id"
+                    :columns="tableColumnsCache[t.id] || []"
+                    :loading="loadingTableColsId === t.id"
+                    :selected-column-id="selectedTableId === t.id ? selectedColumnId : null"
+                    @select-table-overview="handleTableRowClick(t.id)"
+                    @select-column="handleSelectColumnEvent"
+                  />
                 </div>
-              </button>
+              </div>
               <!-- Gene - Dec, 22, 2026: inline lazy-load status and click fallback -->
               <div v-if="loadingMoreTables" class="flex items-center justify-center gap-1.5 px-3.5 py-3 text-[11px] text-[#4B6359] dark:text-[#98B3A7]">
                 <RefreshCw class="h-3 w-3 animate-spin text-[#0A8F5C]" />
@@ -981,7 +1164,362 @@
               ? 'w-full max-w-4xl h-full overflow-y-auto rounded-none sm:rounded-2xl shadow-2xl bg-white dark:bg-[#121F1A] border border-[#E2EDE7] dark:border-[#1E332B]'
               : ''"
           >
-          <div v-if="loadingDetail" class="rounded-2xl border border-[#E2EDE7] bg-white p-10 text-center text-xs text-[#4B6359] dark:border-[#1E332B] dark:bg-[#121F1A]">
+          <!-- Gene - Dec 22, 2026: Column Focus Inspector when a child column is selected -->
+          <div v-if="selectedColumnId" class="rounded-2xl border border-[#E2EDE7] bg-white overflow-hidden dark:border-[#1E332B] dark:bg-[#121F1A]" :class="tableViewMode === 'grid' ? '!border-0' : ''">
+            <div v-if="loadingColumnDetail && !columnDetail" class="p-10 text-center text-xs text-[#4B6359] dark:text-[#98B3A7]">
+              Loading column connections and program usages...
+            </div>
+            <template v-else-if="columnDetail">
+              <!-- Column Header -->
+              <div class="border-b border-[#E2EDE7] p-4 space-y-2 dark:border-[#1E332B]">
+                <div class="flex flex-wrap items-start justify-between gap-2">
+                  <div class="min-w-0 space-y-0.5">
+                    <div class="flex flex-wrap items-center gap-1.5 text-sm">
+                      <button
+                        type="button"
+                        @click="clearColumnFocus"
+                        class="inline-flex items-center gap-1 font-mono font-bold text-[#0A8F5C] hover:underline"
+                      >
+                        <ArrowLeft class="h-3.5 w-3.5" />
+                        {{ columnDetail.table.name }}
+                      </button>
+                      <span class="text-[#94A3B8]">&rsaquo;</span>
+                      <h2 class="font-mono text-lg font-extrabold text-[#10221B] dark:text-[#EDF5F0]">
+                        {{ columnDetail.column.name }}
+                      </h2>
+                    </div>
+                    <p class="text-[11px] text-[#4B6359] dark:text-[#98B3A7]">
+                      <span>#{{ columnDetail.column.ordinal }}</span>
+                      <span v-if="columnDetail.column.db_column_name && columnDetail.column.db_column_name !== columnDetail.column.name">
+                        &bull; DB: <code class="font-mono">{{ columnDetail.column.db_column_name }}</code>
+                      </span>
+                      &bull; XML: <code class="font-mono">{{ columnDetail.column.data_type || '-' }}<span v-if="columnDetail.column.size_len">({{ columnDetail.column.size_len }})</span></code>
+                      <span v-if="columnDetail.column.sql_data_type"> &bull; SQL: <code class="font-mono text-blue-700 dark:text-blue-300">{{ columnDetail.column.sql_data_type }}</code></span>
+                      <span v-if="columnDetail.column.default_value"> &bull; Default: <code class="font-mono">{{ columnDetail.column.default_value }}</code></span>
+                    </p>
+                  </div>
+
+                  <div class="flex flex-wrap items-center gap-1.5 text-[11px]">
+                    <span v-if="columnDetail.column.is_pk_sql || columnDetail.column.is_pk_xml" class="rounded-full bg-[#ECF7F1] px-2.5 py-0.5 font-bold text-[#077349] border border-[#C8E9D7] dark:bg-[#173026] dark:border-[#1E332B] dark:text-[#72CA9B]">PK</span>
+                    <span v-if="columnDetail.column.is_fk_sql" class="rounded-full bg-blue-100 px-2.5 py-0.5 font-bold text-blue-800 dark:bg-blue-950/60 dark:text-blue-300">FK</span>
+                    <span v-if="columnDetail.column.nullable" class="rounded-full bg-slate-100 px-2 py-0.5 text-slate-600 dark:bg-slate-800 dark:text-slate-300">NULL</span>
+                    <button
+                      type="button"
+                      @click="clearColumnFocus"
+                      class="myflo-btn-secondary !py-1 !px-2.5 !text-[11px]"
+                    >
+                      Back to Table
+                    </button>
+                    <button
+                      v-if="tableViewMode === 'grid'"
+                      type="button"
+                      @click="drawerOpen = false"
+                      class="rounded-lg p-1.5 text-[#4B6359] hover:bg-[#ECF7F1] dark:text-[#98B3A7]"
+                      title="Close drawer"
+                    >
+                      <X class="h-4 w-4" />
+                    </button>
+                  </div>
+                </div>
+
+                <div
+                  v-if="!columnDetail.has_full_column_scan"
+                  class="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-[11px] text-amber-900 dark:border-amber-900/60 dark:bg-amber-950/30 dark:text-amber-200"
+                >
+                  <span>Showing programs from inferred column links only. Rescan XML to capture all reads, filters, updates, expressions, and Direct SQL usages.</span>
+                  <button
+                    v-if="canScan && capabilities.local_scan_enabled && defaultFolder"
+                    type="button"
+                    :disabled="scanning"
+                    @click="triggerQuickScan(defaultFolder)"
+                    class="rounded-lg bg-amber-600 px-2.5 py-1 text-[10.5px] font-bold text-white hover:bg-amber-700 disabled:opacity-60"
+                  >
+                    {{ scanning ? 'Scanning...' : 'Scan Now' }}
+                  </button>
+                </div>
+
+                <!-- Column Sub-tabs -->
+                <div class="flex flex-wrap gap-1.5 pt-1 text-xs">
+                  <button
+                    v-for="cst in [
+                      { id: 'map', label: 'Column Map' },
+                      { id: 'connections', label: `Table Connections (${columnDetail.outgoing_links.length + columnDetail.incoming_links.length})` },
+                      { id: 'programs', label: `All Programs (${columnDetail.role_counts?.all ?? columnDetail.programs_total})` },
+                      { id: 'indexes', label: `Indexes (${columnDetail.indexes.length})` }
+                    ]"
+                    :key="cst.id"
+                    type="button"
+                    @click="columnDetailTab = cst.id"
+                    class="rounded-lg px-3 py-1.5 font-semibold transition"
+                    :class="columnDetailTab === cst.id
+                      ? 'bg-[#ECF7F1] text-[#077349] dark:bg-[#173026] dark:text-[#72CA9B]'
+                      : 'text-[#4B6359] hover:bg-[#F6FAF8] dark:text-[#98B3A7] dark:hover:bg-[#172821]'"
+                  >
+                    {{ cst.label }}
+                  </button>
+                </div>
+              </div>
+
+              <!-- Column Sub-tab Content -->
+              <div class="p-4">
+                <div v-if="columnDetailTab === 'map'">
+                  <ColumnGraphCanvas
+                    :graph="columnGraph"
+                    :loading="loadingColumnGraph"
+                    :scope="columnGraphScope"
+                    :min-confidence="columnGraphMinConf"
+                    :program-filter="columnGraphProgFilter"
+                    @update:scope="columnGraphScope = $event; loadColumnGraph(selectedTableId, selectedColumnId)"
+                    @update:min-confidence="columnGraphMinConf = $event; loadColumnGraph(selectedTableId, selectedColumnId)"
+                    @update:program-filter="columnGraphProgFilter = $event; loadColumnGraph(selectedTableId, selectedColumnId)"
+                    @select-column="handleSelectColumnEvent"
+                    @select-program="openProgram"
+                    @open-program-sql="openProgram($event, { tab: 'sql' })"
+                    @inspect-link="openLinkUsagesModal"
+                  />
+                </div>
+
+                <div v-else-if="columnDetailTab === 'connections'" class="space-y-5">
+                  <div>
+                    <h3 class="mb-2 text-xs font-bold uppercase tracking-wide text-[#077349] dark:text-[#72CA9B]">
+                      Outgoing Links ({{ columnDetail.outgoing_links.length }})
+                    </h3>
+                    <div v-if="!columnDetail.outgoing_links.length" class="text-xs text-[#4B6359] dark:text-[#98B3A7]">No outgoing table connections for this column.</div>
+                    <div v-else class="overflow-x-auto">
+                      <table class="w-full text-left text-xs">
+                        <thead class="border-b border-[#E2EDE7] text-[11px] text-[#4B6359] dark:border-[#1E332B] dark:text-[#98B3A7]">
+                          <tr>
+                            <th class="py-1.5 pr-2">Target Table.Column</th>
+                            <th class="py-1.5 pr-2">Origin / Via</th>
+                            <th class="py-1.5 pr-2">Confidence</th>
+                            <th class="py-1.5">Programs</th>
+                          </tr>
+                        </thead>
+                        <tbody class="divide-y divide-[#EEF4F1] dark:divide-[#1E332B]">
+                          <tr v-for="l in columnDetail.outgoing_links" :key="`col-out-${l.id}`">
+                            <td class="py-2 pr-2">
+                              <button type="button" @click="jumpToColumnOrTable(l.to_table_id, l.to_column_id)" class="font-mono font-semibold text-[#0A8F5C] hover:underline">
+                                {{ l.to_table }}.{{ l.to_column }}
+                              </button>
+                            </td>
+                            <td class="py-2 pr-2 text-[11px]">
+                              <span :class="originBadgeClass(l.link_origin)">{{ originShort(l.link_origin) }}</span>
+                              <span v-if="l.via_kinds?.length" class="ml-1 text-[#4B6359] dark:text-[#98B3A7]">{{ l.via_kinds.join(', ') }}</span>
+                            </td>
+                            <td class="py-2 pr-2"><span :class="confBadgeClass(l.confidence)">{{ l.confidence }}</span></td>
+                            <td class="py-2">
+                              <button type="button" @click="openLinkUsagesModal(l)" class="font-semibold text-[#0A8F5C] hover:underline">
+                                {{ l.program_count }} prog{{ l.program_count === 1 ? '' : 's' }}
+                              </button>
+                              <div v-if="l.top_programs?.length" class="max-w-[220px] truncate text-[10px] text-[#4B6359] dark:text-[#98B3A7]">
+                                {{ l.top_programs.join(', ') }}
+                              </div>
+                            </td>
+                          </tr>
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
+
+                  <div>
+                    <h3 class="mb-2 text-xs font-bold uppercase tracking-wide text-blue-700 dark:text-blue-300">
+                      Incoming Links ({{ columnDetail.incoming_links.length }})
+                    </h3>
+                    <div v-if="!columnDetail.incoming_links.length" class="text-xs text-[#4B6359] dark:text-[#98B3A7]">No incoming table connections for this column.</div>
+                    <div v-else class="overflow-x-auto">
+                      <table class="w-full text-left text-xs">
+                        <thead class="border-b border-[#E2EDE7] text-[11px] text-[#4B6359] dark:border-[#1E332B] dark:text-[#98B3A7]">
+                          <tr>
+                            <th class="py-1.5 pr-2">Source Table.Column</th>
+                            <th class="py-1.5 pr-2">Origin / Via</th>
+                            <th class="py-1.5 pr-2">Confidence</th>
+                            <th class="py-1.5">Programs</th>
+                          </tr>
+                        </thead>
+                        <tbody class="divide-y divide-[#EEF4F1] dark:divide-[#1E332B]">
+                          <tr v-for="l in columnDetail.incoming_links" :key="`col-in-${l.id}`">
+                            <td class="py-2 pr-2">
+                              <button type="button" @click="jumpToColumnOrTable(l.from_table_id, l.from_column_id)" class="font-mono font-semibold text-blue-700 hover:underline dark:text-blue-300">
+                                {{ l.from_table }}.{{ l.from_column }}
+                              </button>
+                            </td>
+                            <td class="py-2 pr-2 text-[11px]">
+                              <span :class="originBadgeClass(l.link_origin)">{{ originShort(l.link_origin) }}</span>
+                              <span v-if="l.via_kinds?.length" class="ml-1 text-[#4B6359] dark:text-[#98B3A7]">{{ l.via_kinds.join(', ') }}</span>
+                            </td>
+                            <td class="py-2 pr-2"><span :class="confBadgeClass(l.confidence)">{{ l.confidence }}</span></td>
+                            <td class="py-2">
+                              <button type="button" @click="openLinkUsagesModal(l)" class="font-semibold text-[#0A8F5C] hover:underline">
+                                {{ l.program_count }} prog{{ l.program_count === 1 ? '' : 's' }}
+                              </button>
+                              <div v-if="l.top_programs?.length" class="max-w-[220px] truncate text-[10px] text-[#4B6359] dark:text-[#98B3A7]">
+                                {{ l.top_programs.join(', ') }}
+                              </div>
+                            </td>
+                          </tr>
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
+                </div>
+
+                <div v-else-if="columnDetailTab === 'programs'" class="space-y-3">
+                  <div class="flex flex-wrap items-center gap-2 text-xs">
+                    <input
+                      v-model="colUsageFilters.q"
+                      @input="debouncedReloadColumnDetail"
+                      type="text"
+                      placeholder="Filter program, #ID, file, folder, or subtask..."
+                      class="w-full sm:w-72 rounded-lg border border-[#DCEAE2] bg-[#F6FAF8] px-3 py-1.5 focus:border-[#0A8F5C] focus:outline-none dark:border-[#1E332B] dark:bg-[#0B1411]"
+                    />
+                    <select
+                      v-model="colUsageFilters.access"
+                      @change="loadColumnDetail(selectedTableId, selectedColumnId)"
+                      class="rounded-lg border border-[#DCEAE2] bg-[#F6FAF8] px-2.5 py-1.5 dark:border-[#1E332B] dark:bg-[#0B1411]"
+                    >
+                      <option value="all">All Access</option>
+                      <option value="W">WRITE Only</option>
+                      <option value="R">READ Only</option>
+                    </select>
+                    <span class="ml-auto text-[11px] text-[#4B6359] dark:text-[#98B3A7]">
+                      Showing {{ columnDetail.programs.length }} of {{ columnDetail.programs_total }}
+                    </span>
+                  </div>
+
+                  <div class="flex flex-wrap gap-1.5">
+                    <button
+                      v-for="rp in colRolePills"
+                      :key="rp.id"
+                      type="button"
+                      @click="colUsageFilters.role = rp.id; loadColumnDetail(selectedTableId, selectedColumnId)"
+                      class="rounded-full border px-2.5 py-0.5 text-[10.5px] font-semibold transition"
+                      :class="colUsageFilters.role === rp.id
+                        ? 'border-[#0A8F5C] bg-[#ECF7F1] text-[#077349] dark:bg-[#173026] dark:text-[#72CA9B]'
+                        : 'border-[#DCEAE2] text-[#4B6359] hover:border-[#0A8F5C] dark:border-[#1E332B] dark:text-[#98B3A7]'"
+                    >
+                      {{ rp.label }} ({{ rp.count }})
+                    </button>
+                  </div>
+
+                  <div v-if="!columnDetail.programs.length" class="text-xs text-[#4B6359] dark:text-[#98B3A7]">No programs match this filter.</div>
+                  <div v-else class="overflow-x-auto max-h-[520px] overflow-y-auto">
+                    <table class="w-full text-left text-xs">
+                      <thead class="sticky top-0 bg-white border-b border-[#E2EDE7] text-[11px] text-[#4B6359] dark:bg-[#121F1A] dark:border-[#1E332B] dark:text-[#98B3A7]">
+                        <tr>
+                          <th class="py-2 pr-3">Program</th>
+                          <th class="py-2 pr-3">Subtasks</th>
+                          <th class="py-2 pr-3">Roles</th>
+                          <th class="py-2">Access</th>
+                        </tr>
+                      </thead>
+                      <tbody class="divide-y divide-[#EEF4F1] dark:divide-[#1E332B]">
+                        <tr v-for="p in columnDetail.programs" :key="`cp-row-${p.program_id}`" class="align-top">
+                          <td class="py-2 pr-3">
+                            <div class="flex flex-wrap items-center gap-1.5">
+                              <button type="button" @click="openProgram(p.program_id)" class="font-semibold text-[#0A8F5C] hover:underline text-left">
+                                {{ p.program_name }}
+                              </button>
+                              <button
+                                type="button"
+                                @click="openProgram(p.program_id, { tab: 'sql' })"
+                                class="inline-flex items-center gap-0.5 rounded border border-[#C8E9D7] bg-[#ECF7F1] px-1.5 py-0.5 text-[10px] font-semibold text-[#077349] transition hover:bg-[#D4EFE0] dark:border-[#1E332B] dark:bg-[#173026] dark:text-[#72CA9B]"
+                                title="View SQL conversion"
+                              >
+                                <Code2 class="h-2.5 w-2.5" />
+                                SQL
+                              </button>
+                            </div>
+                            <div class="font-mono text-[10px] text-[#4B6359] dark:text-[#98B3A7]">
+                              {{ p.program_file }}<span v-if="p.program_folder"> &bull; {{ p.program_folder }}</span>
+                            </div>
+                          </td>
+                          <td class="py-2 pr-3 text-[11px] text-[#4B6359] dark:text-[#98B3A7]">
+                            <div class="font-semibold text-[#10221B] dark:text-[#EDF5F0]">{{ p.task_count }} task{{ p.task_count === 1 ? '' : 's' }}</div>
+                            <div v-if="p.sample_tasks?.length" class="max-w-[260px] truncate text-[10px]" :title="p.sample_tasks.join(' | ')">
+                              {{ p.sample_tasks.slice(0, 2).join(', ') }}
+                            </div>
+                          </td>
+                          <td class="py-2 pr-3">
+                            <div class="flex flex-wrap gap-1">
+                              <span v-for="uk in p.usage_kinds" :key="`${p.program_id}-${uk}`" :class="colUsageKindBadgeClass(uk)">
+                                {{ colUsageKindLabel(uk) }}
+                              </span>
+                            </div>
+                          </td>
+                          <td class="py-2">
+                            <span
+                              class="rounded px-1.5 py-0.5 text-[10px] font-bold"
+                              :class="p.access_mode === 'W'
+                                ? 'bg-amber-100 text-amber-800 dark:bg-amber-950/50 dark:text-amber-300'
+                                : 'bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-300'"
+                            >
+                              {{ p.access_mode === 'W' ? 'WRITE' : 'READ' }}
+                            </span>
+                          </td>
+                        </tr>
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+
+                <div v-else-if="columnDetailTab === 'indexes'" class="space-y-3">
+                  <div v-if="!columnDetail.indexes.length" class="text-xs text-[#4B6359] dark:text-[#98B3A7]">This column is not referenced by any index.</div>
+                  <div v-else class="overflow-x-auto">
+                    <table class="w-full text-left text-xs">
+                      <thead class="border-b border-[#E2EDE7] text-[11px] text-[#4B6359] dark:border-[#1E332B] dark:text-[#98B3A7]">
+                        <tr>
+                          <th class="py-2 pr-3">Index Name</th>
+                          <th class="py-2 pr-3">Role in Index</th>
+                          <th class="py-2 pr-3">Source</th>
+                          <th class="py-2 pr-3">Flags</th>
+                          <th class="py-2">Key Columns</th>
+                        </tr>
+                      </thead>
+                      <tbody class="divide-y divide-[#EEF4F1] dark:divide-[#1E332B]">
+                        <tr v-for="idx in columnDetail.indexes" :key="`cidx-${idx.id}`" class="align-top">
+                          <td class="py-2 pr-3 font-mono font-semibold text-[#10221B] dark:text-[#EDF5F0]">
+                            <div>{{ idx.name }}</div>
+                            <div v-if="idx.index_type" class="font-sans text-[10px] font-normal text-[#4B6359] dark:text-[#98B3A7]">{{ idx.index_type }}</div>
+                          </td>
+                          <td class="py-2 pr-3 text-[11px]">
+                            <span
+                              class="rounded px-1.5 py-0.5 text-[10px] font-bold"
+                              :class="idx.column_role === 'key'
+                                ? 'bg-[#ECF7F1] text-[#077349] dark:bg-[#173026] dark:text-[#72CA9B]'
+                                : 'bg-blue-50 text-blue-700 dark:bg-blue-950/50 dark:text-blue-300'"
+                            >
+                              {{ idx.column_role === 'key' ? `Key #${idx.key_ordinal} ${idx.key_order}` : 'Included' }}
+                            </span>
+                          </td>
+                          <td class="py-2 pr-3">
+                            <span
+                              class="rounded px-1.5 py-0.5 text-[10px] font-bold"
+                              :class="idx.source === 'both'
+                                ? 'bg-[#ECF7F1] text-[#077349] dark:bg-[#173026] dark:text-[#72CA9B]'
+                                : (idx.source === 'sql_only' ? 'bg-blue-100 text-blue-800 dark:bg-blue-950/60 dark:text-blue-300' : 'bg-amber-100 text-amber-800 dark:bg-amber-950/50 dark:text-amber-300')"
+                            >
+                              {{ idx.source === 'both' ? 'XML + SQL' : (idx.source === 'sql_only' ? 'SQL Only' : 'XML Only') }}
+                            </span>
+                          </td>
+                          <td class="py-2 pr-3">
+                            <div class="flex flex-wrap gap-1">
+                              <span v-if="idx.is_primary" class="rounded bg-[#0A8F5C] px-1.5 py-0.5 text-[10px] font-bold text-white">PK</span>
+                              <span v-if="idx.is_unique && !idx.is_primary" class="rounded bg-purple-100 px-1.5 py-0.5 text-[10px] font-bold text-purple-800 dark:bg-purple-950/50 dark:text-purple-300">UNIQUE</span>
+                              <span v-if="idx.is_clustered" class="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-semibold text-slate-700 dark:bg-slate-800 dark:text-slate-300">CLUSTERED</span>
+                            </div>
+                          </td>
+                          <td class="py-2 font-mono text-[11px] text-[#10221B] dark:text-[#EDF5F0]">
+                            {{ (idx.columns || []).map(c => `${c.name}${c.order === 'DESC' ? ' DESC' : ''}`).join(', ') || '-' }}
+                          </td>
+                        </tr>
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              </div>
+            </template>
+          </div>
+          <div v-else-if="loadingDetail" class="rounded-2xl border border-[#E2EDE7] bg-white p-10 text-center text-xs text-[#4B6359] dark:border-[#1E332B] dark:bg-[#121F1A]">
             Loading table schema and links...
           </div>
           <div v-else-if="!tableDetail" class="rounded-2xl border border-[#E2EDE7] bg-white p-10 text-center text-xs text-[#4B6359] dark:border-[#1E332B] dark:bg-[#121F1A]">
@@ -1076,14 +1614,21 @@
                         <th class="py-2 pr-3">Column</th>
                         <th class="py-2 pr-3">Type (XML / SQL)</th>
                         <th class="py-2 pr-3">Keys</th>
-                        <th class="py-2">Connected Tables</th>
+                        <th class="py-2 pr-3">Connected Tables</th>
+                        <th class="py-2">Programs</th>
                       </tr>
                     </thead>
                     <tbody class="divide-y divide-[#EEF4F1] dark:divide-[#1E332B]">
-                      <tr v-for="col in filteredColumns" :key="col.id" class="align-top">
+                      <tr v-for="col in filteredColumns" :key="col.id" class="align-top hover:bg-[#F8FCFA] dark:hover:bg-[#172821]/60">
                         <td class="py-2 pr-2 font-mono text-[11px] text-[#4B6359] dark:text-[#98B3A7]">{{ col.ordinal }}</td>
                         <td class="py-2 pr-3">
-                          <div class="font-mono font-semibold text-[#10221B] dark:text-[#EDF5F0]">{{ col.name }}</div>
+                          <button
+                            type="button"
+                            @click="selectColumn(tableDetail.table.id, col.id)"
+                            class="text-left font-mono font-semibold text-[#0A8F5C] hover:underline"
+                          >
+                            {{ col.name }}
+                          </button>
                           <div v-if="col.db_column_name && col.db_column_name !== col.name" class="text-[10px] text-[#4B6359] dark:text-[#98B3A7]">
                             DB: {{ col.db_column_name }}
                           </div>
@@ -1099,14 +1644,14 @@
                             <span v-if="col.nullable" class="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] text-slate-600 dark:bg-slate-800 dark:text-slate-300">NULL</span>
                           </div>
                         </td>
-                        <td class="py-2">
+                        <td class="py-2 pr-3">
                           <div v-if="!col.outgoing_links.length && !col.incoming_links.length" class="text-[11px] text-[#94A3B8]">-</div>
                           <div v-else class="flex flex-wrap gap-1">
                             <button
                               v-for="lnk in col.outgoing_links.slice(0, 4)"
                               :key="`out-${lnk.link_id}`"
                               type="button"
-                              @click="selectTable(lnk.table_id)"
+                              @click="jumpToColumnOrTable(lnk.table_id, lnk.column_id)"
                               class="rounded-full border border-[#C8E9D7] bg-[#ECF7F1] px-2 py-0.5 font-mono text-[10px] text-[#077349] hover:bg-[#D4EFE0] dark:border-[#1E332B] dark:bg-[#173026] dark:text-[#72CA9B]"
                               :title="`${lnk.program_count} programs (${lnk.confidence})`"
                             >
@@ -1116,7 +1661,7 @@
                               v-for="lnk in col.incoming_links.slice(0, 4)"
                               :key="`in-${lnk.link_id}`"
                               type="button"
-                              @click="selectTable(lnk.table_id)"
+                              @click="jumpToColumnOrTable(lnk.table_id, lnk.column_id)"
                               class="rounded-full border border-blue-200 bg-blue-50 px-2 py-0.5 font-mono text-[10px] text-blue-700 hover:bg-blue-100 dark:border-blue-900/60 dark:bg-blue-950/40 dark:text-blue-300"
                               :title="`${lnk.program_count} programs (${lnk.confidence})`"
                             >
@@ -1125,12 +1670,27 @@
                             <button
                               v-if="col.outgoing_links.length + col.incoming_links.length > 8"
                               type="button"
-                              @click="detailTab = 'connections'"
+                              @click="selectColumn(tableDetail.table.id, col.id, { tab: 'connections' })"
                               class="text-[10px] font-semibold text-[#0A8F5C] underline px-1"
                             >
                               +{{ col.outgoing_links.length + col.incoming_links.length - 8 }} more
                             </button>
                           </div>
+                        </td>
+                        <td class="py-2 whitespace-nowrap">
+                          <button
+                            v-if="(col.program_usage_count || 0) > 0"
+                            type="button"
+                            @click="selectColumn(tableDetail.table.id, col.id, { tab: 'programs' })"
+                            class="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-semibold transition"
+                            :class="(col.write_program_count || 0) > 0
+                              ? 'bg-amber-100 text-amber-800 hover:bg-amber-200 dark:bg-amber-950/50 dark:text-amber-300'
+                              : 'bg-purple-50 text-purple-700 hover:bg-purple-100 dark:bg-purple-950/40 dark:text-purple-300'"
+                          >
+                            {{ col.program_usage_count }} prog{{ col.program_usage_count === 1 ? '' : 's' }}
+                            <span v-if="(col.write_program_count || 0) > 0" class="text-[9px] font-bold">({{ col.write_program_count }}W)</span>
+                          </button>
+                          <span v-else class="text-[11px] text-[#94A3B8]">-</span>
                         </td>
                       </tr>
                     </tbody>
@@ -1173,9 +1733,13 @@
                       </thead>
                       <tbody class="divide-y divide-[#EEF4F1] dark:divide-[#1E332B]">
                         <tr v-for="l in filteredOutgoing" :key="l.id">
-                          <td class="py-2 pr-2 font-mono font-semibold text-[#10221B] dark:text-[#EDF5F0]">{{ l.from_column }}</td>
+                          <td class="py-2 pr-2 font-mono font-semibold">
+                            <button type="button" @click="jumpToColumnOrTable(l.from_table_id, l.from_column_id)" class="text-[#10221B] hover:text-[#0A8F5C] hover:underline dark:text-[#EDF5F0]">
+                              {{ l.from_column }}
+                            </button>
+                          </td>
                           <td class="py-2 pr-2">
-                            <button type="button" @click="selectTable(l.to_table_id)" class="font-mono text-[#0A8F5C] hover:underline font-semibold">
+                            <button type="button" @click="jumpToColumnOrTable(l.to_table_id, l.to_column_id)" class="font-mono text-[#0A8F5C] hover:underline font-semibold">
                               {{ l.to_table }}.{{ l.to_column }}
                             </button>
                           </td>
@@ -1219,11 +1783,15 @@
                       <tbody class="divide-y divide-[#EEF4F1] dark:divide-[#1E332B]">
                         <tr v-for="l in filteredIncoming" :key="l.id">
                           <td class="py-2 pr-2">
-                            <button type="button" @click="selectTable(l.from_table_id)" class="font-mono text-blue-700 dark:text-blue-300 hover:underline font-semibold">
+                            <button type="button" @click="jumpToColumnOrTable(l.from_table_id, l.from_column_id)" class="font-mono text-blue-700 dark:text-blue-300 hover:underline font-semibold">
                               {{ l.from_table }}.{{ l.from_column }}
                             </button>
                           </td>
-                          <td class="py-2 pr-2 font-mono font-semibold text-[#10221B] dark:text-[#EDF5F0]">{{ l.to_column }}</td>
+                          <td class="py-2 pr-2 font-mono font-semibold">
+                            <button type="button" @click="jumpToColumnOrTable(l.to_table_id, l.to_column_id)" class="text-[#10221B] hover:text-[#0A8F5C] hover:underline dark:text-[#EDF5F0]">
+                              {{ l.to_column }}
+                            </button>
+                          </td>
                           <td class="py-2 pr-2 text-[11px]">
                             <span :class="originBadgeClass(l.link_origin)">{{ originShort(l.link_origin) }}</span>
                             <span v-if="l.via_kinds?.length" class="ml-1 text-[#4B6359] dark:text-[#98B3A7]">{{ l.via_kinds.join(', ') }}</span>
@@ -2822,6 +3390,9 @@ import ProgramSqlPanel from '@/components/studio/ProgramSqlPanel.vue'
 // Gene - Dec 21, 2026: inline child task tree for SQL Converter first column
 import ProgramTaskTree from '@/components/studio/ProgramTaskTree.vue'
 import SchemaGraphCanvas from '@/components/studio/SchemaGraphCanvas.vue'
+// Gene - Dec 22, 2026: Inline child column tree and interactive column impact graph components
+import ColumnGraphCanvas from '@/components/studio/ColumnGraphCanvas.vue'
+import TableColumnTree from '@/components/studio/TableColumnTree.vue'
 import { apiRequest, apiUpload } from '@/services/api'
 import { useAuthStore } from '@/stores/auth'
 import { useUiStore } from '@/stores/ui'
@@ -2914,6 +3485,40 @@ const loadingDetail = ref(false)
 const tableGraph = ref(null)
 const loadingGraph = ref(false)
 const graphMinConfidence = ref('medium')
+
+// Gene - Dec 22, 2026: Expandable table child columns and Column Focus state
+const selectedColumnId = ref(null)
+const columnDetail = ref(null)
+const loadingColumnDetail = ref(false)
+const columnGraph = ref(null)
+const loadingColumnGraph = ref(false)
+const columnDetailTab = ref('map')
+const columnGraphScope = ref('all')
+const columnGraphMinConf = ref('low')
+const columnGraphProgFilter = ref('all')
+const colUsageFilters = reactive({ q: '', role: 'all', access: 'all' })
+const expandedTableId = ref(null)
+const tableColumnsCache = reactive({})
+const loadingTableColsId = ref(null)
+let columnRequestSeq = 0
+const selectedTableInSplitList = computed(() =>
+  tables.value.some((t) => t.id === selectedTableId.value)
+)
+const activeTableSummary = computed(() => tableDetail.value?.table || null)
+const colRolePills = computed(() => {
+  const rc = columnDetail.value?.role_counts || {}
+  return [
+    { id: 'all', label: 'All', count: rc.all || 0 },
+    { id: 'write', label: 'Writes', count: rc.write || 0 },
+    { id: 'update', label: 'Updates', count: rc.update || 0 },
+    { id: 'filter', label: 'Filters', count: rc.filter || 0 },
+    { id: 'link', label: 'Links', count: rc.link || 0 },
+    { id: 'init', label: 'Init', count: rc.init || 0 },
+    { id: 'expr_ref', label: 'Expr Ref', count: rc.expr_ref || 0 },
+    { id: 'direct_sql', label: 'Direct SQL', count: rc.direct_sql || 0 },
+    { id: 'select_only', label: 'Select Only', count: rc.select_only || 0 }
+  ]
+})
 
 // Sub-tab filters
 const colSearch = ref('')
@@ -3093,6 +3698,31 @@ function callKindLabel(k) {
   }[k] || k
 }
 
+// Gene - Dec 22, 2026: Labels and badge colors for per-column program usage roles
+function colUsageKindLabel(k) {
+  return {
+    select: 'Select',
+    range: 'Range',
+    locate: 'Locate',
+    link: 'Link',
+    init: 'Init',
+    update: 'Update',
+    expr_ref: 'Expr',
+    direct_sql: 'Direct SQL'
+  }[k] || k
+}
+
+function colUsageKindBadgeClass(k) {
+  const base = 'rounded px-1.5 py-0.5 text-[9.5px] font-semibold'
+  if (k === 'update') return `${base} bg-amber-100 text-amber-800 dark:bg-amber-950/50 dark:text-amber-300`
+  if (k === 'direct_sql') return `${base} bg-sky-100 text-sky-800 dark:bg-sky-950/50 dark:text-sky-300`
+  if (k === 'link') return `${base} bg-[#ECF7F1] text-[#077349] dark:bg-[#173026] dark:text-[#72CA9B]`
+  if (k === 'range' || k === 'locate') return `${base} bg-blue-50 text-blue-700 dark:bg-blue-950/40 dark:text-blue-300`
+  if (k === 'init') return `${base} bg-indigo-50 text-indigo-700 dark:bg-indigo-950/40 dark:text-indigo-300`
+  if (k === 'expr_ref') return `${base} bg-purple-50 text-purple-700 dark:bg-purple-950/40 dark:text-purple-300`
+  return `${base} bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300`
+}
+
 function debounce(fn, ms = 250) {
   let timer = null
   return () => {
@@ -3105,6 +3735,12 @@ function debounce(fn, ms = 250) {
 // Gene - Dec, 22, 2026: reset scroll and exhausted flag when table search changes
 const debouncedLoadTables = debounce(() => { resetTablePageAndLoad() })
 const debouncedReloadDetail = debounce(() => { if (selectedTableId.value) loadTableDetail(selectedTableId.value) })
+// Gene - Dec 22, 2026: Debounced search reload for Column Focus All Programs tab
+const debouncedReloadColumnDetail = debounce(() => {
+  if (selectedTableId.value && selectedColumnId.value) {
+    loadColumnDetail(selectedTableId.value, selectedColumnId.value)
+  }
+})
 const debouncedLoadLinks = debounce(() => { linkPage.value = 1; loadLinks() })
 // const debouncedLoadPrograms = debounce(() => { programPage.value = 1; loadPrograms() })
 // Gene - Dec, 22, 2026: reset scroll and exhausted flag when program search changes
@@ -3244,14 +3880,14 @@ function handleTableListScroll(event) {
   }
 }
 
-function pushNavHistory(kind, id, name) {
+function pushNavHistory(kind, id, name, extra = {}) {
   if (!kind || !id || !name) return
   const existingIdx = navHistory.value.findIndex((item) => item.kind === kind && item.id === id)
   if (existingIdx !== -1) {
     navHistory.value = navHistory.value.slice(0, existingIdx + 1)
     return
   }
-  const next = [...navHistory.value, { kind, id, name }]
+  const next = [...navHistory.value, { kind, id, name, ...extra }]
   navHistory.value = next.length > 8 ? next.slice(next.length - 8) : next
 }
 
@@ -3310,6 +3946,10 @@ function visitHistoryItem(item) {
     mainTab.value = 'programs'
     drawerOpen.value = false
     selectProgram(item.id, { fromTrail: true, openDrawer: programViewMode.value === 'grid' })
+  } else if (item.kind === 'column') {
+    mainTab.value = 'tables'
+    programDrawerOpen.value = false
+    selectColumn(item.tableId, item.columnId, { fromTrail: true, openDrawer: tableViewMode.value === 'grid' })
   } else {
     mainTab.value = 'tables'
     programDrawerOpen.value = false
@@ -3328,13 +3968,151 @@ async function selectTable(id, opts = {}) {
   selectedTableId.value = id
   colSearch.value = ''
   connSearch.value = ''
+  if (!opts.keepColumn) {
+    selectedColumnId.value = null
+    columnDetail.value = null
+    columnGraph.value = null
+  }
+  expandedTableId.value = id
   if (opts.openDrawer && tableViewMode.value === 'grid') {
     drawerOpen.value = true
   }
   await Promise.all([loadTableDetail(id), loadTableGraph(id)])
   const resolvedName = tableDetail.value?.table?.name
-  if (!opts.fromTrail && resolvedName) {
+  if (!opts.fromTrail && !opts.keepColumn && resolvedName) {
     pushNavHistory('table', id, resolvedName)
+  }
+}
+
+// Gene - Dec 22, 2026: Inline table column tree expansion, caching, and Column Focus navigation
+function handleTableRowClick(tableId) {
+  if (selectedTableId.value === tableId && selectedColumnId.value !== null) {
+    clearColumnFocus()
+    expandedTableId.value = tableId
+    return
+  }
+  selectTable(tableId)
+}
+
+async function toggleTableColumnsExpand(tableId) {
+  if (expandedTableId.value === tableId) {
+    expandedTableId.value = null
+    return
+  }
+  expandedTableId.value = tableId
+  if (!tableColumnsCache[tableId]) {
+    await loadTableColumnsForTree(tableId)
+  }
+}
+
+async function loadTableColumnsForTree(tableId) {
+  loadingTableColsId.value = tableId
+  try {
+    const res = await apiRequest(`/api/v1/schema-map/tables/${tableId}/columns`)
+    tableColumnsCache[tableId] = res.items || []
+  } catch (err) {
+    ui.notify(err.message || 'Failed to load table columns', 'error')
+  } finally {
+    if (loadingTableColsId.value === tableId) {
+      loadingTableColsId.value = null
+    }
+  }
+}
+
+function clearColumnFocus() {
+  selectedColumnId.value = null
+  columnDetail.value = null
+  columnGraph.value = null
+}
+
+function handleSelectColumnEvent(payload) {
+  if (!payload?.tableId || !payload?.columnId) return
+  selectColumn(payload.tableId, payload.columnId, { openDrawer: tableViewMode.value === 'grid' })
+}
+
+function jumpToColumnOrTable(tableId, columnId) {
+  if (!tableId) return
+  if (columnId) {
+    selectColumn(tableId, columnId, { openDrawer: tableViewMode.value === 'grid' })
+  } else {
+    selectTable(tableId, { openDrawer: tableViewMode.value === 'grid' })
+  }
+}
+
+async function selectColumn(tableId, columnId, opts = {}) {
+  if (!tableId || !columnId) return
+  const switchingTable = selectedTableId.value !== tableId
+  const switchingCol = selectedColumnId.value !== columnId || switchingTable
+  selectedTableId.value = tableId
+  selectedColumnId.value = columnId
+  expandedTableId.value = tableId
+  if (switchingCol) {
+    colUsageFilters.q = ''
+    colUsageFilters.role = 'all'
+    colUsageFilters.access = 'all'
+  }
+  if (opts.tab) {
+    columnDetailTab.value = opts.tab
+  } else if (switchingCol && tableViewMode.value !== 'map') {
+    columnDetailTab.value = 'map'
+  }
+  if (opts.openDrawer && tableViewMode.value === 'grid') {
+    drawerOpen.value = true
+  }
+  const tasks = [loadColumnDetail(tableId, columnId), loadColumnGraph(tableId, columnId)]
+  if (switchingTable || tableDetail.value?.table?.id !== tableId) {
+    tasks.push(loadTableDetail(tableId))
+  }
+  await Promise.all(tasks)
+  const tblName = columnDetail.value?.table?.name
+  const colName = columnDetail.value?.column?.name
+  if (!opts.fromTrail && tblName && colName) {
+    pushNavHistory('column', `col:${tableId}:${columnId}`, `${tblName}.${colName}`, { tableId, columnId })
+  }
+}
+
+async function loadColumnDetail(tableId, columnId) {
+  const reqId = ++columnRequestSeq
+  loadingColumnDetail.value = true
+  try {
+    const qs = new URLSearchParams({
+      usage_q: colUsageFilters.q,
+      usage_role: colUsageFilters.role,
+      access: colUsageFilters.access
+    })
+    const res = await apiRequest(`/api/v1/schema-map/tables/${tableId}/columns/${columnId}?${qs.toString()}`)
+    if (reqId === columnRequestSeq) {
+      columnDetail.value = res
+    }
+  } catch (err) {
+    if (reqId === columnRequestSeq) {
+      ui.notify(err.message || 'Failed to load column details', 'error')
+    }
+  } finally {
+    if (reqId === columnRequestSeq) {
+      loadingColumnDetail.value = false
+    }
+  }
+}
+
+async function loadColumnGraph(tableId, columnId) {
+  if (!tableId || !columnId) return
+  loadingColumnGraph.value = true
+  try {
+    const maxTbl = tableViewMode.value === 'map' ? 28 : 16
+    const maxPrg = tableViewMode.value === 'map' ? 20 : 14
+    const qs = new URLSearchParams({
+      scope: columnGraphScope.value,
+      min_confidence: columnGraphMinConf.value,
+      program_filter: columnGraphProgFilter.value,
+      max_tables: String(maxTbl),
+      max_programs: String(maxPrg)
+    })
+    columnGraph.value = await apiRequest(`/api/v1/schema-map/tables/${tableId}/columns/${columnId}/graph?${qs.toString()}`)
+  } catch {
+    columnGraph.value = null
+  } finally {
+    loadingColumnGraph.value = false
   }
 }
 
@@ -3345,7 +4123,11 @@ async function loadTableDetail(id) {
       usage_q: usageFilters.q,
       usage_kind: usageFilters.kind
     })
-    tableDetail.value = await apiRequest(`/api/v1/schema-map/tables/${id}?${qs.toString()}`)
+    const res = await apiRequest(`/api/v1/schema-map/tables/${id}?${qs.toString()}`)
+    tableDetail.value = res
+    if (res?.columns) {
+      tableColumnsCache[id] = res.columns
+    }
   } catch (err) {
     ui.notify(err.message || 'Failed to load table details', 'error')
   } finally {
@@ -3876,6 +4658,14 @@ async function resetAfterSchemaUpdate() {
   selectedTableId.value = null
   tableDetail.value = null
   tableGraph.value = null
+  // Gene - Dec 22, 2026: Clear Column Focus state and cached inline columns on rescan/import
+  selectedColumnId.value = null
+  columnDetail.value = null
+  columnGraph.value = null
+  expandedTableId.value = null
+  for (const k of Object.keys(tableColumnsCache)) {
+    delete tableColumnsCache[k]
+  }
   selectedProgramId.value = null
   programDetail.value = null
   programGraph.value = null
