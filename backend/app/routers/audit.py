@@ -6,7 +6,15 @@ import json
 import time
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import StreamingResponse
-from ..auth import require_permission, require_super_admin
+from ..auth import (
+    allowed_audiences_for_user,
+    can_view_article,
+    has_menu,
+    has_permission,
+    require_permission,
+    require_staff,
+    require_super_admin,
+)
 from ..database import get_db
 from ..models.schemas import AuditPruneRequest
 from ..services.audit_service import log_audit, sanitize_csv_cell
@@ -160,6 +168,181 @@ def list_audit_logs(
         "has_more": has_more,
         "next_cursor": next_cursor,
         "query_ms": query_ms,
+    }
+
+
+# Gene - Dec 22, 2026: Per-record Audit History API with strict per-entity RBAC and privacy scrubbing
+ALLOWED_RECORD_ENTITY_TYPES = frozenset(
+    {
+        "article",
+        "category",
+        "template",
+        "media",
+        "release_note",
+        "schema_scan_folder",
+        "schema_scan",
+        "email_template",
+        "user",
+        "access_level",
+        "settings",
+    }
+)
+
+
+def _authorize_record_history(conn, user: dict, entity_type: str, entity_id: str) -> None:
+    if has_permission(user, "audit.view"):
+        return
+
+    if entity_type == "article":
+        if not (has_menu(user, "articles") or has_menu(user, "workflows")):
+            raise HTTPException(status_code=403, detail="Insufficient permissions to view article history")
+        if entity_id.isdigit():
+            row = conn.execute(
+                "SELECT id, audience, status FROM articles WHERE id = ?",
+                (int(entity_id),),
+            ).fetchone()
+            if row and not can_view_article(user, row):
+                raise HTTPException(status_code=403, detail="Insufficient permissions for this document audience")
+            if not row:
+                latest = conn.execute(
+                    "SELECT details_json FROM audit_logs WHERE entity_type = 'article' AND entity_id = ? ORDER BY id DESC LIMIT 1",
+                    (entity_id,),
+                ).fetchone()
+                if latest:
+                    try:
+                        parsed = json.loads(latest["details_json"] or "{}")
+                    except json.JSONDecodeError:
+                        parsed = {}
+                    aud = parsed.get("audience")
+                    if aud and aud not in allowed_audiences_for_user(user):
+                        raise HTTPException(status_code=403, detail="Insufficient permissions for this document audience")
+        return
+
+    if entity_type == "category":
+        if not has_menu(user, "categories"):
+            raise HTTPException(status_code=403, detail="Missing menu access: categories")
+        return
+
+    if entity_type == "template":
+        if not has_menu(user, "templates"):
+            raise HTTPException(status_code=403, detail="Missing menu access: templates")
+        return
+
+    if entity_type == "media":
+        if not has_menu(user, "media"):
+            raise HTTPException(status_code=403, detail="Missing menu access: media")
+        return
+
+    if entity_type == "release_note":
+        if not has_menu(user, "release_notes"):
+            raise HTTPException(status_code=403, detail="Missing menu access: release_notes")
+        return
+
+    if entity_type in ("schema_scan_folder", "schema_scan"):
+        if not has_menu(user, "schema_map"):
+            raise HTTPException(status_code=403, detail="Missing menu access: schema_map")
+        return
+
+    if entity_type == "email_template":
+        if not has_menu(user, "email_templates"):
+            raise HTTPException(status_code=403, detail="Missing menu access: email_templates")
+        return
+
+    if entity_type == "user":
+        if not (has_permission(user, "users.view") or has_permission(user, "users.manage")):
+            raise HTTPException(status_code=403, detail="Insufficient permissions to view user history")
+        return
+
+    if entity_type == "access_level":
+        if not user.get("is_super_admin"):
+            raise HTTPException(status_code=403, detail="Super Admin access required")
+        return
+
+    if entity_type == "settings":
+        if not has_permission(user, "settings.manage"):
+            raise HTTPException(status_code=403, detail="Missing required permission: settings.manage")
+        return
+
+    raise HTTPException(status_code=403, detail="Insufficient permissions to view record history")
+
+
+@router.get("/audit-logs/record/{entity_type}/{entity_id}")
+def get_record_audit_history(
+    entity_type: str,
+    entity_id: str,
+    before_id: int | None = None,
+    limit: int = Query(default=30, ge=1, le=100),
+    user=Depends(require_staff),
+    conn=Depends(get_db),
+):
+    clean_type = entity_type.strip().lower()
+    if clean_type not in ALLOWED_RECORD_ENTITY_TYPES:
+        raise HTTPException(status_code=400, detail=f"Unsupported record type: {clean_type}")
+    clean_id = entity_id.strip()[:80]
+    if not clean_id:
+        raise HTTPException(status_code=400, detail="Record ID is required")
+
+    _authorize_record_history(conn, user, clean_type, clean_id)
+    can_view_global = has_permission(user, "audit.view")
+
+    is_settings_all = clean_type == "settings" and clean_id in ("_all", "all", "site")
+    if is_settings_all:
+        count_sql = "SELECT COUNT(*) FROM audit_logs WHERE entity_type = 'settings'"
+        count_params: tuple = ()
+        where_sql = "WHERE entity_type = 'settings'"
+        query_params: list = []
+    else:
+        count_sql = "SELECT COUNT(*) FROM audit_logs WHERE entity_type = ? AND entity_id = ?"
+        count_params = (clean_type, clean_id)
+        where_sql = "WHERE entity_type = ? AND entity_id = ?"
+        query_params = [clean_type, clean_id]
+
+    if before_id is not None:
+        where_sql += " AND id < ?"
+        query_params.append(before_id)
+
+    total = int(conn.execute(count_sql, count_params).fetchone()[0])
+    rows = conn.execute(
+        f"""
+        SELECT id, actor_id, actor_email, actor_name, actor_role,
+               action, entity_type, entity_id, target_label, summary,
+               status, ip_address, user_agent, details_json, created_at
+        FROM audit_logs
+        {where_sql}
+        ORDER BY id DESC
+        LIMIT ?
+        """,
+        (*query_params, limit + 1),
+    ).fetchall()
+
+    has_more = len(rows) > limit
+    page_rows = rows[:limit]
+    items = []
+    for r in page_rows:
+        item = dict(r)
+        try:
+            details = json.loads(item.pop("details_json", "{}") or "{}")
+            if not isinstance(details, dict):
+                details = {}
+        except json.JSONDecodeError:
+            details = {}
+        item["details"] = details
+        raw_changes = details.get("changes")
+        item["changes"] = raw_changes if isinstance(raw_changes, list) else []
+        if not can_view_global:
+            item.pop("ip_address", None)
+            item.pop("user_agent", None)
+        items.append(item)
+
+    next_cursor = items[-1]["id"] if (has_more and items) else None
+    return {
+        "entity_type": clean_type,
+        "entity_id": clean_id,
+        "items": items,
+        "total": total,
+        "has_more": has_more,
+        "next_cursor": next_cursor,
+        "can_view_global_audit": can_view_global,
     }
 
 

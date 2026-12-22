@@ -7,9 +7,21 @@
         <h1 class="text-2xl font-extrabold text-[#10221B] dark:text-[#EDF5F0]">Settings, Users &amp; Portable Backup</h1>
         <p class="text-xs text-[#4B6359]">Configure optional Google Gemini AI, manage staff accounts &amp; access levels, or download a complete SQLite + media backup.</p>
       </div>
-      <RouterLink v-if="auth.isSuperAdmin" to="/studio/access" class="myflo-btn-secondary !text-xs">
-        Manage Access Levels &amp; Menus &rarr;
-      </RouterLink>
+      <div class="flex flex-wrap items-center gap-2">
+        <!-- Gene - Dec 22, 2026: Open Settings history drawer covering site, email, and env overrides -->
+        <button
+          v-if="canManageSettings"
+          type="button"
+          @click="openHistory('settings', '_all', 'Site, Email & Environment Settings', 'All settings changes')"
+          class="myflo-btn-secondary !text-xs"
+        >
+          <History class="h-3.5 w-3.5" />
+          Settings History
+        </button>
+        <RouterLink v-if="auth.isSuperAdmin" to="/studio/access" class="myflo-btn-secondary !text-xs">
+          Manage Access Levels &amp; Menus &rarr;
+        </RouterLink>
+      </div>
     </div>
 
     <!-- Gene - Dec, 22, 2026: removed Vercel ephemeral storage notice
@@ -632,6 +644,16 @@
                       {{ lvl.name }}
                     </option>
                   </select>
+                  <!-- Gene - Dec 22, 2026: Open per-record audit history drawer for this staff account -->
+                  <button
+                    v-if="canViewUsers || canManageUsers"
+                    type="button"
+                    @click="openHistory('user', u.id, u.full_name || u.email, u.email)"
+                    class="myflo-btn-secondary !px-2 !py-1 !text-[11px]"
+                    title="View account change history"
+                  >
+                    History
+                  </button>
                   <button
                     v-if="canManageUsers"
                     type="button"
@@ -1051,6 +1073,16 @@
         </form>
       </div>
     </Teleport>
+
+    <!-- Gene - Dec 22, 2026: Per-record audit history drawer for settings and staff users -->
+    <RecordHistoryDrawer
+      :open="historyState.open"
+      :entity-type="historyState.entityType"
+      :entity-id="historyState.entityId"
+      :title="historyState.title"
+      :subtitle="historyState.subtitle"
+      @close="historyState.open = false"
+    />
   </div>
 </template>
 
@@ -1061,8 +1093,10 @@
 // Gene - Dec, 17, 2026: Add Mail/X icons and unmount cleanup for SMTP settings and user email links
 // import { Mail, X } from 'lucide-vue-next'
 // Gene - Dec, 17, 2026: Add Copy, Check, Link2 icons for manual one-time reset link generation
-import { Check, Copy, Link2, Mail, X } from 'lucide-vue-next'
+import { Check, Copy, History, Link2, Mail, X } from 'lucide-vue-next'
 import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
+// Gene - Dec 22, 2026: Reusable per-record audit history drawer
+import RecordHistoryDrawer from '@/components/shared/RecordHistoryDrawer.vue'
 import { apiRequest } from '@/services/api'
 import { useAuthStore } from '@/stores/auth'
 import { useRuntimeStore } from '@/stores/runtime'
@@ -1146,6 +1180,22 @@ const togglingEmail = ref(false)
 const testEmailTo = ref('')
 const sendingTest = ref(false)
 const users = ref([])
+// Gene - Dec 22, 2026: Track active history target for settings or individual staff user
+const historyState = reactive({
+  open: false,
+  entityType: '',
+  entityId: '',
+  title: '',
+  subtitle: ''
+})
+
+function openHistory(entityType, entityId, title, subtitle = '') {
+  historyState.entityType = entityType
+  historyState.entityId = entityId
+  historyState.title = title
+  historyState.subtitle = subtitle
+  historyState.open = true
+}
 const levels = ref([])
 // const newUser = reactive({ full_name: '', email: '', password: '', role: 'editor', access_level_id: null })
 // Gene - Dec, 17, 2026: Track send_invite option and manual reset link modal state

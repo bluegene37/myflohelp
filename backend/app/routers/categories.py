@@ -4,7 +4,7 @@ from ..auth import allowed_audiences_for_user, get_current_user_optional, requir
 from ..database import get_db, utc_now_iso
 from ..markdown_utils import slugify
 from ..models.schemas import CategoryCreateRequest, CategoryUpdateRequest
-from ..services.audit_service import log_audit
+from ..services.audit_service import compute_field_changes, format_changes_summary, log_audit
 
 router = APIRouter(prefix="/api/v1/categories", tags=["categories"])
 
@@ -44,6 +44,21 @@ def create_category(body: CategoryCreateRequest, request: Request, user=Depends(
         (body.parent_id, body.name.strip(), slug, body.icon, body.description, body.sort_order, body.default_audience, now),
     )
     row = conn.execute("SELECT * FROM categories WHERE id = ?", (cur.lastrowid,)).fetchone()
+    # Gene - Dec 22, 2026: Capture initial field snapshot on category create
+    create_changes = compute_field_changes(
+        None,
+        {
+            "name": row["name"],
+            "slug": slug,
+            "icon": body.icon,
+            "description": body.description,
+            "sort_order": body.sort_order,
+            "default_audience": body.default_audience,
+            "parent_id": body.parent_id,
+        },
+        fields=("name", "slug", "icon", "description", "sort_order", "default_audience", "parent_id"),
+        labels={"sort_order": "Sort Order", "default_audience": "Default Audience", "parent_id": "Parent ID"},
+    )
     # Gene - Dec 17, 2026: Record category create/update/delete actions in audit trail
     log_audit(
         conn,
@@ -54,7 +69,7 @@ def create_category(body: CategoryCreateRequest, request: Request, user=Depends(
         summary=f"Created category '{row['name']}'",
         user=user,
         request=request,
-        details={"slug": slug, "default_audience": body.default_audience},
+        details={"slug": slug, "default_audience": body.default_audience, "changes": create_changes},
     )
     return dict(row)
 
@@ -93,16 +108,39 @@ def update_category(
         (name, slug, icon, desc, sort_order, default_aud, parent_id, category_id),
     )
     row = conn.execute("SELECT * FROM categories WHERE id = ?", (category_id,)).fetchone()
+    # Gene - Dec 22, 2026: Capture structured Before/After field diffs on category update
+    field_changes = compute_field_changes(
+        {
+            "name": existing["name"],
+            "slug": existing["slug"],
+            "icon": existing["icon"],
+            "description": existing["description"],
+            "sort_order": existing["sort_order"],
+            "default_audience": existing["default_audience"],
+            "parent_id": existing["parent_id"],
+        },
+        {
+            "name": name,
+            "slug": slug,
+            "icon": icon,
+            "description": desc,
+            "sort_order": sort_order,
+            "default_audience": default_aud,
+            "parent_id": parent_id,
+        },
+        fields=("name", "slug", "icon", "description", "sort_order", "default_audience", "parent_id"),
+        labels={"sort_order": "Sort Order", "default_audience": "Default Audience", "parent_id": "Parent ID"},
+    )
     log_audit(
         conn,
         action="category.update",
         entity_type="category",
         entity_id=category_id,
         target_label=name,
-        summary=f"Updated category '{name}'",
+        summary=format_changes_summary(f"Updated category '{name}'", field_changes),
         user=user,
         request=request,
-        details={"slug": slug, "default_audience": default_aud},
+        details={"slug": slug, "default_audience": default_aud, "changes": field_changes},
     )
     return dict(row)
 

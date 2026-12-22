@@ -11,7 +11,7 @@
         </p>
         -->
         <p class="text-xs text-[#4B6359] dark:text-[#98B3A7]">
-          Inspect staff activity, security events, and per-recipient email delivery outcomes.
+          Global audit trail across all Studio records, staff activity, security events, and email delivery outcomes.
         </p>
       </div>
       <div class="flex flex-wrap items-center gap-2">
@@ -128,6 +128,11 @@
             <option value="template">template</option>
             <option value="email_template">email_template</option>
             <option value="media">media</option>
+            <!-- Gene - Dec 22, 2026: Include newer release note, schema map, and email log entity types -->
+            <option value="release_note">release_note</option>
+            <option value="schema_scan">schema_scan</option>
+            <option value="schema_scan_folder">schema_scan_folder</option>
+            <option value="email_log">email_log</option>
             <option value="import">import</option>
             <option value="settings">settings</option>
             <option value="backup">backup</option>
@@ -161,6 +166,24 @@
               Clear
             </button>
           </div>
+        </div>
+
+        <!-- Gene - Dec 22, 2026: Active record filter chip when deep-linked from a Record History drawer -->
+        <div
+          v-if="auditFilters.entity_id"
+          class="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#A9DFC3] bg-[#ECF7F1] px-3.5 py-2 text-xs text-[#077349] dark:border-[#1E332B] dark:bg-[#173026] dark:text-[#72CA9B]"
+        >
+          <span class="font-semibold">
+            Filtered to record:
+            <code class="font-mono font-bold">{{ auditFilters.entity_type || 'any' }} #{{ auditFilters.entity_id }}</code>
+          </span>
+          <button
+            type="button"
+            @click="clearRecordFilter"
+            class="inline-flex items-center gap-1 rounded-lg border border-[#0A8F5C]/30 bg-white/80 px-2 py-0.5 text-[11px] font-semibold text-[#077349] hover:bg-white dark:bg-[#0F1C17] dark:text-[#72CA9B]"
+          >
+            Clear record filter &times;
+          </button>
         </div>
 
         <div class="overflow-x-auto rounded-2xl border border-[#E2EDE7] bg-white shadow-sm dark:border-[#1E332B] dark:bg-[#121F1A]">
@@ -212,8 +235,14 @@
                       {{ row.entity_type }}{{ row.entity_id ? ` #${row.entity_id}` : '' }}
                     </div>
                   </td>
-                  <td class="px-4 py-2.5 text-[#10221B] dark:text-[#EDF5F0] max-w-[260px] truncate" :title="row.summary">
-                    {{ row.summary }}
+                  <td class="px-4 py-2.5 text-[#10221B] dark:text-[#EDF5F0] max-w-[260px]" :title="row.summary">
+                    <div class="truncate">{{ row.summary }}</div>
+                    <span
+                      v-if="getAuditChanges(row).length > 0"
+                      class="mt-0.5 inline-block rounded-full bg-[#ECF7F1] px-1.5 py-0.2 font-mono text-[10px] font-semibold text-[#077349] dark:bg-[#173026] dark:text-[#72CA9B]"
+                    >
+                      {{ getAuditChanges(row).length }} field{{ getAuditChanges(row).length === 1 ? '' : 's' }}
+                    </span>
                   </td>
                   <td class="px-4 py-2.5 whitespace-nowrap font-mono text-[11px] text-[#4B6359] dark:text-[#98B3A7]">
                     {{ row.ip_address || '-' }}
@@ -230,13 +259,67 @@
                   </td>
                 </tr>
                 <tr v-if="expandedAuditId === row.id" class="bg-[#F6FAF8] dark:bg-[#0B1411]">
-                  <td colspan="7" class="px-5 py-3 space-y-2">
-                    <div class="flex flex-wrap gap-4 text-[11px] text-[#4B6359] dark:text-[#98B3A7]">
-                      <span><strong>UTC:</strong> <code class="font-mono">{{ row.created_at }}</code></span>
-                      <span v-if="row.actor_role"><strong>Role:</strong> {{ row.actor_role }}</span>
-                      <span v-if="row.user_agent" class="truncate max-w-xl"><strong>User Agent:</strong> {{ row.user_agent }}</span>
+                  <td colspan="7" class="px-5 py-3 space-y-2.5">
+                    <div class="flex flex-wrap items-center justify-between gap-2">
+                      <div class="flex flex-wrap gap-4 text-[11px] text-[#4B6359] dark:text-[#98B3A7]">
+                        <span><strong>UTC:</strong> <code class="font-mono">{{ row.created_at }}</code></span>
+                        <span v-if="row.actor_role"><strong>Role:</strong> {{ row.actor_role }}</span>
+                        <span v-if="row.user_agent" class="truncate max-w-xl"><strong>User Agent:</strong> {{ row.user_agent }}</span>
+                      </div>
+                      <!-- Gene - Dec 22, 2026: Pivot to this exact record's timeline in one click -->
+                      <button
+                        v-if="row.entity_type && row.entity_id"
+                        type="button"
+                        @click.stop="filterToRecord(row.entity_type, row.entity_id)"
+                        class="myflo-btn-secondary !px-2.5 !py-1 !text-[11px]"
+                      >
+                        Filter this record
+                      </button>
                     </div>
-                    <pre class="overflow-x-auto rounded-xl border border-[#DCEAE2] bg-white p-3 font-mono text-[11px] text-[#10221B] dark:border-[#1E332B] dark:bg-[#121F1A] dark:text-[#EDF5F0]">{{ JSON.stringify(row.details || {}, null, 2) }}</pre>
+                    <!-- Gene - Dec 22, 2026: Visual Field | Before | After diff table when structured changes exist -->
+                    <div
+                      v-if="getAuditChanges(row).length > 0"
+                      class="overflow-x-auto rounded-xl border border-[#DCEAE2] bg-white dark:border-[#1E332B] dark:bg-[#121F1A]"
+                    >
+                      <table class="w-full text-left text-[11px]">
+                        <thead class="border-b border-[#E2EDE7] bg-[#F6FAF8] text-[10px] uppercase tracking-wider text-[#4B6359] dark:border-[#1E332B] dark:bg-[#0F1C17] dark:text-[#98B3A7]">
+                          <tr>
+                            <th class="px-3 py-1.5 w-36">Field</th>
+                            <th class="px-3 py-1.5">Before</th>
+                            <th class="px-3 py-1.5">After</th>
+                          </tr>
+                        </thead>
+                        <tbody class="divide-y divide-[#E2EDE7] dark:divide-[#1E332B]">
+                          <tr v-for="(chg, idx) in getAuditChanges(row)" :key="`${row.id}-${chg.field}-${idx}`">
+                            <td class="px-3 py-2 align-top font-semibold text-[#10221B] dark:text-[#EDF5F0]">
+                              {{ chg.label || chg.field }}
+                            </td>
+                            <td class="px-3 py-2 align-top">
+                              <span
+                                v-if="chg.from !== undefined && chg.from !== null && String(chg.from) !== ''"
+                                class="inline-block max-w-full break-words rounded bg-red-50 px-1.5 py-0.5 font-mono text-[11px] text-red-800 dark:bg-red-950/50 dark:text-red-200"
+                              >
+                                {{ chg.from }}
+                              </span>
+                              <span v-else class="italic text-[#7A9188]">(empty)</span>
+                            </td>
+                            <td class="px-3 py-2 align-top">
+                              <span
+                                v-if="chg.to !== undefined && chg.to !== null && String(chg.to) !== ''"
+                                class="inline-block max-w-full break-words rounded bg-[#ECF7F1] px-1.5 py-0.5 font-mono text-[11px] text-[#077349] dark:bg-[#173026] dark:text-[#72CA9B]"
+                              >
+                                {{ chg.to }}
+                              </span>
+                              <span v-else class="italic text-[#7A9188]">(empty)</span>
+                            </td>
+                          </tr>
+                        </tbody>
+                      </table>
+                    </div>
+                    <details :open="getAuditChanges(row).length === 0" class="text-[11px] text-[#4B6359] dark:text-[#98B3A7]">
+                      <summary class="cursor-pointer select-none font-semibold hover:text-[#0A8F5C]">Raw JSON details</summary>
+                      <pre class="mt-2 overflow-x-auto rounded-xl border border-[#DCEAE2] bg-white p-3 font-mono text-[11px] text-[#10221B] dark:border-[#1E332B] dark:bg-[#121F1A] dark:text-[#EDF5F0]">{{ JSON.stringify(row.details || {}, null, 2) }}</pre>
+                    </details>
                   </td>
                 </tr>
               </template>
@@ -465,6 +548,7 @@ const expandedAuditId = ref(null)
 const auditFilters = reactive({
   q: '',
   entity_type: '',
+  entity_id: '',
   status: '',
   date_from: '',
   date_to: ''
@@ -593,12 +677,44 @@ function loadMoreEmailLogs() {
   if (emailHasMore.value && emailNextCursor.value) fetchEmailLogs(true)
 }
 
+// Gene - Dec 22, 2026: Extract structured field-level change diffs from audit row details
+function getAuditChanges(row) {
+  return Array.isArray(row?.details?.changes) ? row.details.changes : []
+}
+
+function syncAuditQueryParams() {
+  const nextQuery = {}
+  if (activeTab.value === 'email') {
+    nextQuery.tab = 'email'
+  } else {
+    if (auditFilters.entity_type) nextQuery.entity_type = auditFilters.entity_type
+    if (auditFilters.entity_id) nextQuery.entity_id = auditFilters.entity_id
+  }
+  router.replace({ query: nextQuery }).catch(() => {})
+}
+
+function filterToRecord(entityType, entityId) {
+  auditFilters.entity_type = String(entityType || '')
+  auditFilters.entity_id = String(entityId || '')
+  activeTab.value = 'audit'
+  syncAuditQueryParams()
+  reloadAudit()
+}
+
+function clearRecordFilter() {
+  auditFilters.entity_id = ''
+  syncAuditQueryParams()
+  reloadAudit()
+}
+
 function clearAuditFilters() {
   auditFilters.q = ''
   auditFilters.entity_type = ''
+  auditFilters.entity_id = ''
   auditFilters.status = ''
   auditFilters.date_from = ''
   auditFilters.date_to = ''
+  syncAuditQueryParams()
   reloadAudit()
 }
 
@@ -711,19 +827,30 @@ watch(
 )
 
 watch(
-  () => route.query.tab,
-  (tab) => {
+  () => [route.query.tab, route.query.entity_type, route.query.entity_id],
+  ([tab, qType, qId]) => {
     if (tab === 'email' && canViewEmailLogs.value) {
       activeTab.value = 'email'
       if (emailItems.value.length === 0) fetchEmailLogs(false)
     } else if (tab !== 'email' && canViewAudit.value) {
+      const nextType = typeof qType === 'string' ? qType : ''
+      const nextId = typeof qId === 'string' ? qId : ''
+      const changedRecord = nextType !== auditFilters.entity_type || nextId !== auditFilters.entity_id
       activeTab.value = 'audit'
-      if (auditItems.value.length === 0) fetchAuditLogs(false)
+      if (changedRecord) {
+        auditFilters.entity_type = nextType
+        auditFilters.entity_id = nextId
+        reloadAudit()
+      } else if (auditItems.value.length === 0) {
+        fetchAuditLogs(false)
+      }
     }
   }
 )
 
 onMounted(() => {
+  if (typeof route.query.entity_type === 'string') auditFilters.entity_type = route.query.entity_type
+  if (typeof route.query.entity_id === 'string') auditFilters.entity_id = route.query.entity_id
   if (route.query.tab === 'email' && canViewEmailLogs.value) {
     activeTab.value = 'email'
     fetchEmailLogs(false)

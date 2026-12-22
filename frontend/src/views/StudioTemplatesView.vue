@@ -84,6 +84,8 @@
           <span v-else class="text-[11px] text-[#4B6359]">Insert via / or Snippet menu</span>
 
           <div class="flex items-center gap-2">
+            <!-- Gene - Dec 22, 2026: Open per-record audit history drawer for this template -->
+            <button type="button" @click="historyTemplate = tpl" class="text-[#4B6359] hover:text-[#0A8F5C] font-medium">History</button>
             <button v-if="canManageTemplates" type="button" @click="openEdit(tpl)" class="text-[#4B6359] hover:text-[#0A8F5C] font-medium">Edit</button>
             <button v-if="canManageTemplates" type="button" @click="duplicateTemplate(tpl)" class="text-[#4B6359] hover:text-[#0A8F5C] font-medium">Copy</button>
             <button
@@ -194,6 +196,16 @@
         </form>
       </div>
     </Teleport>
+
+    <!-- Gene - Dec 22, 2026: Per-record audit history drawer for templates -->
+    <RecordHistoryDrawer
+      :open="Boolean(historyTemplate)"
+      entity-type="template"
+      :entity-id="historyTemplate?.id || ''"
+      :title="historyTemplate?.name || ''"
+      :subtitle="historyTemplate?.slug || ''"
+      @close="historyTemplate = null"
+    />
   </div>
 </template>
 
@@ -202,6 +214,8 @@
 import { computed, onMounted, ref } from 'vue'
 import { Plus } from 'lucide-vue-next'
 import ArticleRenderer from '@/components/reader/ArticleRenderer.vue'
+// Gene - Dec 22, 2026: Reusable per-record audit history drawer
+import RecordHistoryDrawer from '@/components/shared/RecordHistoryDrawer.vue'
 import { markdownToPreviewHtml } from '@/components/studio/tiptapExtensions'
 import { apiRequest } from '@/services/api'
 import { useAuthStore } from '@/stores/auth'
@@ -223,6 +237,8 @@ const saving = ref(false)
 const kindFilter = ref('all')
 const q = ref('')
 const editing = ref(null)
+// Gene - Dec 22, 2026: Track template selected for audit history drawer
+const historyTemplate = ref(null)
 
 // Gene - Dec, 16, 2026: Derive template create/delete controls from access level permissions
 // const canDelete = computed(() => ['admin', 'editor'].includes(auth.user?.role))

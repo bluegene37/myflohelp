@@ -19,7 +19,7 @@ from ..database import get_db, utc_now_iso
 # Gene - Dec, 17, 2026: Enforce 8-char password floor and support optional invite link on user create
 from ..models.schemas import MIN_PASSWORD_LENGTH, LoginRequest, UserCreateRequest, UserUpdateRequest
 from ..rate_limit import login_limiter
-from ..services.audit_service import log_audit
+from ..services.audit_service import compute_field_changes, format_changes_summary, log_audit
 from ..services.email_service import (
     EmailDeliveryError,
     get_email_unavailable_reason,
@@ -226,6 +226,19 @@ def create_user(
         (email, body.full_name.strip(), hash_password(raw_pw), level["base_role"], level["id"], now),
     )
     new_user_id = cur.lastrowid
+    # Gene - Dec 22, 2026: Log initial user snapshot excluding password/hash values
+    create_changes = compute_field_changes(
+        None,
+        {
+            "email": email,
+            "full_name": body.full_name.strip(),
+            "role": level["base_role"],
+            "access_level_id": level["id"],
+            "is_active": True,
+        },
+        fields=("email", "full_name", "role", "access_level_id", "is_active"),
+        labels={"full_name": "Full Name", "access_level_id": "Access Level ID", "is_active": "Active"},
+    )
     log_audit(
         conn,
         action="user.create",
@@ -235,7 +248,7 @@ def create_user(
         summary=f"Created staff user {email}",
         user=user,
         request=request,
-        details={"role": level["base_role"], "access_level": level["slug"], "send_invite": bool(body.send_invite)},
+        details={"role": level["base_role"], "access_level": level["slug"], "send_invite": bool(body.send_invite), "changes": create_changes},
     )
     if body.send_invite and invite_cfg is not None:
         conn.commit()
@@ -374,16 +387,40 @@ def update_user(
         changed_fields.append("is_active")
     if body.password:
         changed_fields.append("password")
+    # Gene - Dec 22, 2026: Capture structured user diffs while redacting password values strictly
+    field_changes = compute_field_changes(
+        {
+            "full_name": existing["full_name"],
+            "role": existing["role"],
+            "access_level_id": existing["access_level_id"],
+            "is_active": bool(existing["is_active"]),
+        },
+        {
+            "full_name": full_name,
+            "role": next_role,
+            "access_level_id": next_level_id,
+            "is_active": bool(is_active),
+            "password": bool(body.password),
+        },
+        fields=("full_name", "role", "access_level_id", "is_active", "password"),
+        labels={"full_name": "Full Name", "access_level_id": "Access Level ID", "is_active": "Active", "password": "Password"},
+        redacted_fields={"password"},
+    )
     log_audit(
         conn,
         action="user.update",
         entity_type="user",
         entity_id=user_id,
         target_label=existing["email"],
-        summary=f"Updated staff user {existing['email']}",
+        summary=format_changes_summary(f"Updated staff user {existing['email']}", field_changes),
         user=current_user,
         request=request,
-        details={"changed_fields": changed_fields, "is_active": bool(is_active), "role": next_role},
+        details={
+            "changed_fields": changed_fields,
+            "is_active": bool(is_active),
+            "role": next_role,
+            "changes": field_changes,
+        },
     )
     return _fetch_user_detail(conn, user_id)
 

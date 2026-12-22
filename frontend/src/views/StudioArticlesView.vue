@@ -127,6 +127,8 @@
                 <RouterLink :to="`/docs/${art.slug}`" target="_blank" rel="noopener noreferrer" class="text-[#4B6359] hover:text-[#0A8F5C]">View</RouterLink>
                 <!-- Gene - Dec, 17, 2026: Open document email popup from Studio article list -->
                 <button type="button" @click="emailArticle = art" class="text-[#4B6359] hover:text-[#0A8F5C]">Email</button>
+                <!-- Gene - Dec 22, 2026: Open per-record audit history drawer for this article -->
+                <button type="button" @click="historyArticle = art" class="text-[#4B6359] hover:text-[#0A8F5C]">History</button>
                 <RouterLink v-if="canCreateEdit" :to="`/studio/editor/${art.id}`" class="font-semibold text-[#0A8F5C] hover:underline">Edit</RouterLink>
                 <button v-if="canCreateEdit" type="button" @click="duplicateArticle(art)" class="text-[#4B6359] hover:text-[#0A8F5C]">Copy</button>
                 <button v-if="canDelete" type="button" @click="removeArticle(art)" class="text-red-600 hover:underline">Delete</button>
@@ -148,6 +150,16 @@
       :article="emailArticle"
       @close="emailArticle = null"
     />
+
+    <!-- Gene - Dec 22, 2026: Per-record audit history drawer -->
+    <RecordHistoryDrawer
+      :open="Boolean(historyArticle)"
+      entity-type="article"
+      :entity-id="historyArticle?.id || ''"
+      :title="historyArticle?.title || ''"
+      :subtitle="historyArticle ? `/docs/${historyArticle.slug}` : ''"
+      @close="historyArticle = null"
+    />
   </div>
 </template>
 
@@ -158,6 +170,8 @@ import { computed, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 // Gene - Dec, 17, 2026: Import document email modal for sharing links from All Articles
 import EmailDocumentModal from '@/components/shared/EmailDocumentModal.vue'
+// Gene - Dec 22, 2026: Reusable per-record audit history drawer
+import RecordHistoryDrawer from '@/components/shared/RecordHistoryDrawer.vue'
 import TemplatePickerModal from '@/components/studio/TemplatePickerModal.vue'
 import { apiRequest } from '@/services/api'
 import { useAuthStore } from '@/stores/auth'
@@ -183,6 +197,8 @@ const categoryFilter = ref('')
 const workflowFilter = ref('')
 const showTemplatePicker = ref(false)
 const emailArticle = ref(null)
+// Gene - Dec 22, 2026: Track article selected for audit history drawer
+const historyArticle = ref(null)
 let searchTimer = null
 
 // Gene - Dec, 16, 2026: Check user permissions before showing create, publish, or delete controls

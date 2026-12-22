@@ -131,9 +131,15 @@
         </div>
 
         <div class="flex items-center justify-between gap-2 border-t border-[#E2EDE7] bg-[#F6FAF8]/60 px-3.5 py-2 text-[11px] dark:border-[#1E332B] dark:bg-[#0B1411]">
-          <button type="button" @click="copyMarkdown(item)" class="font-semibold text-[#0A8F5C] hover:underline">
-            Copy MD
-          </button>
+          <div class="flex items-center gap-3">
+            <button type="button" @click="copyMarkdown(item)" class="font-semibold text-[#0A8F5C] hover:underline">
+              Copy MD
+            </button>
+            <!-- Gene - Dec 22, 2026: Open per-record audit history drawer for this media item -->
+            <button type="button" @click="historyMedia = item" class="font-semibold text-[#4B6359] hover:text-[#0A8F5C] dark:text-[#98B3A7]">
+              History
+            </button>
+          </div>
           <button
             v-if="canDelete"
             type="button"
@@ -145,6 +151,16 @@
         </div>
       </div>
     </div>
+
+    <!-- Gene - Dec 22, 2026: Per-record audit history drawer for media items -->
+    <RecordHistoryDrawer
+      :open="Boolean(historyMedia)"
+      entity-type="media"
+      :entity-id="historyMedia?.id || ''"
+      :title="historyMedia?.filename || ''"
+      :subtitle="historyMedia?.alt_text || ''"
+      @close="historyMedia = null"
+    />
   </div>
 </template>
 
@@ -152,6 +168,8 @@
 // Gene - Dec, 16, 2026: Media Library grid controller for uploads, captions, and safe deletion
 import { computed, onMounted, ref } from 'vue'
 import { Upload } from 'lucide-vue-next'
+// Gene - Dec 22, 2026: Reusable per-record audit history drawer
+import RecordHistoryDrawer from '@/components/shared/RecordHistoryDrawer.vue'
 import { apiRequest } from '@/services/api'
 import { useAuthStore } from '@/stores/auth'
 import { useUiStore } from '@/stores/ui'
@@ -169,6 +187,8 @@ const categoryFilter = ref('')
 const uploadCategoryId = ref('')
 const unusedOnly = ref(false)
 const fileRef = ref(null)
+// Gene - Dec 22, 2026: Track media asset selected for audit history drawer
+const historyMedia = ref(null)
 let timer = null
 
 // Gene - Dec, 16, 2026: Drive media upload and delete buttons from access level permissions

@@ -6,7 +6,7 @@ from ..auth import require_staff, require_super_admin
 from ..database import get_db, utc_now_iso
 from ..markdown_utils import slugify
 from ..models.schemas import AccessLevelCreateRequest, AccessLevelUpdateRequest
-from ..services.audit_service import log_audit
+from ..services.audit_service import compute_bool_map_diff, compute_field_changes, format_changes_summary, log_audit
 from ..permissions import (
     AUDIENCE_CATALOG,
     MENU_CATALOG,
@@ -121,6 +121,24 @@ def create_access_level(
         ),
     )
     row = conn.execute("SELECT * FROM access_levels WHERE id = ?", (cur.lastrowid,)).fetchone()
+    # Gene - Dec 22, 2026: Record initial access level snapshot with compact menu/permission summaries
+    create_changes = compute_field_changes(
+        None,
+        {
+            "name": row["name"],
+            "description": body.description.strip(),
+            "base_role": body.base_role,
+            "audiences": auds,
+        },
+        fields=("name", "description", "base_role", "audiences"),
+        labels={"base_role": "Base Role"},
+    )
+    menus_diff = compute_bool_map_diff({}, menus)
+    if menus_diff:
+        create_changes.append({"field": "menus", "label": "Menus", "from": menus_diff[0], "to": menus_diff[1]})
+    perms_diff = compute_bool_map_diff({}, perms)
+    if perms_diff:
+        create_changes.append({"field": "permissions", "label": "Permissions", "from": perms_diff[0], "to": perms_diff[1]})
     # Gene - Dec 17, 2026: Record access level creation in audit trail
     log_audit(
         conn,
@@ -131,7 +149,7 @@ def create_access_level(
         summary=f"Created access level '{row['name']}' ({slug})",
         user=user,
         request=request,
-        details={"slug": slug, "base_role": body.base_role},
+        details={"slug": slug, "base_role": body.base_role, "changes": create_changes},
     )
     return _serialize_level(row, 0)
 
@@ -186,16 +204,39 @@ def update_access_level(
 
     row = conn.execute("SELECT * FROM access_levels WHERE id = ?", (level_id,)).fetchone()
     user_count = conn.execute("SELECT COUNT(*) FROM users WHERE access_level_id = ?", (level_id,)).fetchone()[0]
+    # Gene - Dec 22, 2026: Capture structured field diffs and compact +/- menu/permission diffs
+    field_changes = compute_field_changes(
+        {
+            "name": existing["name"],
+            "description": existing["description"],
+            "base_role": existing["base_role"],
+            "audiences": normalize_audiences(cur_auds, is_super_admin=False),
+        },
+        {
+            "name": name,
+            "description": description,
+            "base_role": base_role,
+            "audiences": auds,
+        },
+        fields=("name", "description", "base_role", "audiences"),
+        labels={"base_role": "Base Role"},
+    )
+    menus_diff = compute_bool_map_diff(normalize_menus(cur_menus, is_super_admin=False), menus)
+    if menus_diff:
+        field_changes.append({"field": "menus", "label": "Menus", "from": menus_diff[0], "to": menus_diff[1]})
+    perms_diff = compute_bool_map_diff(normalize_permissions(cur_perms, is_super_admin=False), perms)
+    if perms_diff:
+        field_changes.append({"field": "permissions", "label": "Permissions", "from": perms_diff[0], "to": perms_diff[1]})
     log_audit(
         conn,
         action="access_level.update",
         entity_type="access_level",
         entity_id=level_id,
         target_label=name,
-        summary=f"Updated access level '{name}' ({existing['slug']})",
+        summary=format_changes_summary(f"Updated access level '{name}' ({existing['slug']})", field_changes),
         user=user,
         request=request,
-        details={"slug": existing["slug"], "base_role": base_role},
+        details={"slug": existing["slug"], "base_role": base_role, "changes": field_changes},
     )
     return _serialize_level(row, int(user_count))
 

@@ -78,6 +78,8 @@
               <td class="p-3 uppercase font-semibold">{{ c.default_audience }}</td>
               <td class="p-3 font-mono font-bold text-[#0A8F5C]">{{ c.published_count }}</td>
               <td class="p-3 text-right space-x-2 whitespace-nowrap">
+                <!-- Gene - Dec 22, 2026: Open per-record audit history drawer for this category -->
+                <button type="button" @click="historyCategory = c" class="text-[#4B6359] hover:text-[#0A8F5C]">History</button>
                 <button v-if="canManageCategories" type="button" @click="startEdit(c)" class="font-semibold text-[#0A8F5C] hover:underline">Edit</button>
                 <button v-if="canDeleteCategories" type="button" @click="removeCat(c)" class="text-red-600 hover:underline">Delete</button>
                 <span v-if="!canManageCategories && !canDeleteCategories" class="text-[11px] text-[#4B6359]">Read only</span>
@@ -87,6 +89,16 @@
         </table>
       </div>
     </div>
+
+    <!-- Gene - Dec 22, 2026: Per-record audit history drawer for categories -->
+    <RecordHistoryDrawer
+      :open="Boolean(historyCategory)"
+      entity-type="category"
+      :entity-id="historyCategory?.id || ''"
+      :title="historyCategory?.name || ''"
+      :subtitle="historyCategory?.slug || ''"
+      @close="historyCategory = null"
+    />
   </div>
 </template>
 
@@ -95,6 +107,8 @@
 // Gene - Dec, 16, 2026: Added edit, icon selection, sort reorder, and admin delete
 // Gene - Dec, 16, 2026: Check granular category manage and delete permissions
 import { computed, onMounted, reactive, ref } from 'vue'
+// Gene - Dec 22, 2026: Reusable per-record audit history drawer
+import RecordHistoryDrawer from '@/components/shared/RecordHistoryDrawer.vue'
 import { apiRequest } from '@/services/api'
 import { useAuthStore } from '@/stores/auth'
 import { useUiStore } from '@/stores/ui'
@@ -107,6 +121,8 @@ const canManageCategories = computed(() => auth.hasPermission('categories.manage
 const canDeleteCategories = computed(() => auth.hasPermission('categories.delete'))
 const categories = ref([])
 const editingId = ref(null)
+// Gene - Dec 22, 2026: Track category selected for audit history drawer
+const historyCategory = ref(null)
 const form = reactive({ name: '', slug: '', description: '', default_audience: 'public', icon: 'BookOpen', sort_order: 100 })
 
 async function load() {

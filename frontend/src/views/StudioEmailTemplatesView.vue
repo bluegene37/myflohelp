@@ -95,6 +95,16 @@
               </p>
             </div>
             <div class="flex flex-wrap items-center gap-2">
+              <!-- Gene - Dec 22, 2026: Open per-record audit history drawer for selected email template -->
+              <button
+                v-if="!creatingNew && selectedTemplate"
+                type="button"
+                @click="showHistory = true"
+                class="myflo-btn-secondary !text-xs"
+              >
+                <History class="h-3.5 w-3.5" />
+                History
+              </button>
               <button
                 v-if="!creatingNew && selectedTemplate?.is_builtin"
                 type="button"
@@ -376,13 +386,25 @@
         </div>
       </div>
     </div>
+
+    <!-- Gene - Dec 22, 2026: Per-record audit history drawer for email templates -->
+    <RecordHistoryDrawer
+      :open="showHistory && Boolean(selectedTemplate)"
+      entity-type="email_template"
+      :entity-id="selectedTemplate?.id || ''"
+      :title="selectedTemplate?.name || ''"
+      :subtitle="selectedTemplate?.template_key || ''"
+      @close="showHistory = false"
+    />
   </div>
 </template>
 
 <script setup>
 // Gene - Dec 17, 2026: Email template manager with variable insertion, sandboxed HTML preview, and test sending
-import { Mail, Plus, RotateCcw, Save } from 'lucide-vue-next'
+import { History, Mail, Plus, RotateCcw, Save } from 'lucide-vue-next'
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
+// Gene - Dec 22, 2026: Reusable per-record audit history drawer
+import RecordHistoryDrawer from '@/components/shared/RecordHistoryDrawer.vue'
 import { apiRequest } from '@/services/api'
 import { useAuthStore } from '@/stores/auth'
 // Gene - Dec, 17, 2026: Check runtime email readiness and Resend sandbox state
@@ -408,6 +430,8 @@ const variablesMap = ref({})
 const selectedId = ref(null)
 const activeField = ref('body_text')
 const testEmailTo = ref('')
+// Gene - Dec 22, 2026: Toggle per-record audit history drawer
+const showHistory = ref(false)
 
 const form = reactive({
   category: 'document_share',

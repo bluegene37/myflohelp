@@ -28,6 +28,155 @@ def sanitize_csv_cell(value: Any) -> str:
     return text
 
 
+# Gene - Dec 22, 2026: Structured field-level change diff helpers for per-record audit history
+def _normalize_compare_value(value: Any) -> Any:
+    if value is None:
+        return ""
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, (list, tuple)):
+        return [str(v).strip() for v in value]
+    if isinstance(value, dict):
+        return json.dumps(value, sort_keys=True, ensure_ascii=False, default=str)
+    if isinstance(value, str):
+        return value
+    return value
+
+
+def _format_audit_value(value: Any, *, max_len: int = 180, long_text: bool = False) -> str:
+    if value is None or value == "":
+        return ""
+    if isinstance(value, bool):
+        return "Yes" if value else "No"
+    if isinstance(value, (list, tuple)):
+        if not value:
+            return ""
+        items = [str(v).strip() for v in value[:15]]
+        joined = ", ".join(items)
+        if len(value) > 15:
+            joined += f" (+{len(value) - 15} more)"
+        redacted = redact_sensitive_text(joined)
+        return redacted if len(redacted) <= max_len else redacted[: max_len - 3] + "..."
+    if isinstance(value, dict):
+        dumped = redact_sensitive_text(json.dumps(value, sort_keys=True, ensure_ascii=False, default=str))
+        return dumped if len(dumped) <= max_len else dumped[: max_len - 3] + "..."
+    raw = str(value)
+    if long_text:
+        collapsed = re.sub(r"\s+", " ", redact_sensitive_text(raw)).strip()
+        if not collapsed:
+            return ""
+        preview = collapsed if len(collapsed) <= max_len else collapsed[: max_len - 3] + "..."
+        return f"{preview} ({len(raw)} chars)"
+    redacted = redact_sensitive_text(raw)
+    return redacted if len(redacted) <= max_len else redacted[: max_len - 3] + "..."
+
+
+def _default_field_label(field_name: str) -> str:
+    return field_name.replace("_", " ").strip().title()
+
+
+def compute_field_changes(
+    before: dict[str, Any] | None,
+    after: dict[str, Any],
+    fields: list[str] | tuple[str, ...] | None = None,
+    *,
+    labels: dict[str, str] | None = None,
+    redacted_fields: set[str] | frozenset[str] = frozenset(),
+    long_text_fields: set[str] | frozenset[str] = frozenset(),
+    max_len: int = 180,
+) -> list[dict[str, str]]:
+    """Return structured Before/After diffs for changed fields without leaking secret values."""
+    keys = list(fields) if fields is not None else list(after.keys())
+    label_map = labels or {}
+    changes: list[dict[str, str]] = []
+
+    for key in keys:
+        label = label_map.get(key) or _default_field_label(key)
+        if key in redacted_fields:
+            if after.get(key):
+                changes.append(
+                    {
+                        "field": key,
+                        "label": label,
+                        "from": "[REDACTED]",
+                        "to": "[UPDATED]",
+                    }
+                )
+            continue
+
+        new_raw = after.get(key)
+        is_long = key in long_text_fields
+        if before is None:
+            formatted_new = _format_audit_value(new_raw, max_len=max_len, long_text=is_long)
+            if formatted_new == "":
+                continue
+            if isinstance(new_raw, list) and not new_raw:
+                continue
+            changes.append(
+                {
+                    "field": key,
+                    "label": label,
+                    "from": "",
+                    "to": formatted_new,
+                }
+            )
+            continue
+
+        old_raw = before.get(key)
+        if _normalize_compare_value(old_raw) == _normalize_compare_value(new_raw):
+            continue
+        changes.append(
+            {
+                "field": key,
+                "label": label,
+                "from": _format_audit_value(old_raw, max_len=max_len, long_text=is_long),
+                "to": _format_audit_value(new_raw, max_len=max_len, long_text=is_long),
+            }
+        )
+
+    return changes
+
+
+def compute_bool_map_diff(
+    before_map: dict[str, Any] | None,
+    after_map: dict[str, Any] | None,
+) -> tuple[str, str] | None:
+    """Return compact human-readable diff summary for boolean flag maps (menus/permissions)."""
+    old_enabled = {str(k) for k, v in (before_map or {}).items() if v}
+    new_enabled = {str(k) for k, v in (after_map or {}).items() if v}
+    added = sorted(new_enabled - old_enabled)
+    removed = sorted(old_enabled - new_enabled)
+    if not added and not removed:
+        return None
+
+    def _cap(items: list[str], prefix: str) -> str:
+        shown = [f"{prefix}{k}" for k in items[:10]]
+        if len(items) > 10:
+            shown.append(f"+{len(items) - 10} more")
+        return ", ".join(shown)
+
+    before_parts = [f"{len(old_enabled)} enabled"]
+    if removed:
+        before_parts.append(_cap(removed, "-"))
+    after_parts = [f"{len(new_enabled)} enabled"]
+    if added:
+        after_parts.append(_cap(added, "+"))
+    return (" | ".join(before_parts), " | ".join(after_parts))
+
+
+def format_changes_summary(base_summary: str, changes: list[dict[str, Any]]) -> str:
+    """Append changed field labels to an audit summary for scannable global logs."""
+    if not changes:
+        return base_summary
+    labels = [str(c.get("label") or c.get("field") or "").strip() for c in changes if c.get("label") or c.get("field")]
+    if not labels:
+        return base_summary
+    shown = ", ".join(labels[:4])
+    if len(labels) > 4:
+        shown += f" +{len(labels) - 4} more"
+    return f"{base_summary} [Changed: {shown}]"
+
+
 def log_audit(
     conn: sqlite3.Connection,
     action: str,
@@ -61,8 +210,9 @@ def log_audit(
 
     if details:
         raw_details = redact_sensitive_text(json.dumps(details, ensure_ascii=False, default=str))
-        if len(raw_details) > 4000:
-            details_json = json.dumps({"truncated": True, "preview": raw_details[:3800]}, ensure_ascii=False)
+        # Gene - Dec 22, 2026: Raise cap so structured field-level change diffs serialize without truncation
+        if len(raw_details) > 8000:
+            details_json = json.dumps({"truncated": True, "preview": raw_details[:7800]}, ensure_ascii=False)
         else:
             details_json = raw_details
     else:

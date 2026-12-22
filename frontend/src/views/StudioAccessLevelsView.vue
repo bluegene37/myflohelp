@@ -123,7 +123,18 @@
               />
             </div>
 
-            <div v-if="!draft.is_super_admin" class="flex flex-wrap items-center gap-2">
+            <div class="flex flex-wrap items-center gap-2">
+              <!-- Gene - Dec 22, 2026: Open per-record audit history drawer for selected access level -->
+              <button
+                v-if="selectedSaved"
+                type="button"
+                @click="showHistory = true"
+                class="myflo-btn-secondary !px-2.5 !py-1.5 !text-xs"
+              >
+                <History class="h-3.5 w-3.5" />
+                History
+              </button>
+              <template v-if="!draft.is_super_admin">
               <button type="button" @click="applyPreset('allow_all')" class="myflo-btn-secondary !px-2.5 !py-1.5 !text-xs">
                 Allow Standard
               </button>
@@ -154,6 +165,7 @@
                 <Save class="h-3.5 w-3.5" />
                 {{ saving ? 'Saving...' : 'Save Changes' }}
               </button>
+              </template>
             </div>
           </div>
 
@@ -402,6 +414,16 @@
         </form>
       </div>
     </Teleport>
+
+    <!-- Gene - Dec 22, 2026: Per-record audit history drawer for access levels -->
+    <RecordHistoryDrawer
+      :open="showHistory && Boolean(selectedSaved)"
+      entity-type="access_level"
+      :entity-id="selectedSaved?.id || ''"
+      :title="selectedSaved?.name || ''"
+      :subtitle="selectedSaved?.slug || ''"
+      @close="showHistory = false"
+    />
   </div>
 </template>
 
@@ -412,6 +434,7 @@ import {
   BarChart3,
   FileText,
   FolderTree,
+  History,
   Images,
   Inbox,
   LayoutTemplate,
@@ -426,6 +449,8 @@ import {
   UploadCloud
 } from 'lucide-vue-next'
 import { apiRequest } from '@/services/api'
+// Gene - Dec 22, 2026: Reusable per-record audit history drawer
+import RecordHistoryDrawer from '@/components/shared/RecordHistoryDrawer.vue'
 import { useAuthStore } from '@/stores/auth'
 import { useUiStore } from '@/stores/ui'
 
@@ -436,6 +461,8 @@ const loading = ref(true)
 const saving = ref(false)
 const creating = ref(false)
 const showCreate = ref(false)
+// Gene - Dec 22, 2026: Toggle per-record audit history drawer
+const showHistory = ref(false)
 
 const catalog = reactive({ menus: [], permissions: [], audiences: [] })
 const levels = ref([])

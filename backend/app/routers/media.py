@@ -14,7 +14,7 @@ from ..auth import (
 from ..config import get_settings
 from ..database import get_db
 from ..models.schemas import MediaUpdateRequest
-from ..services.audit_service import log_audit
+from ..services.audit_service import compute_field_changes, format_changes_summary, log_audit
 
 router = APIRouter(prefix="/api/v1/media", tags=["media"])
 
@@ -183,6 +183,21 @@ def update_media(
         (alt_text, filename, category_id, media_id),
     )
     row = _fetch_media_row(conn, media_id)
+    # Gene - Dec 22, 2026: Capture structured Before/After field diffs on media metadata update
+    field_changes = compute_field_changes(
+        {
+            "filename": existing["filename"],
+            "alt_text": existing["alt_text"],
+            "category_id": existing["category_id"],
+        },
+        {
+            "filename": row["filename"],
+            "alt_text": row["alt_text"],
+            "category_id": row["category_id"],
+        },
+        fields=("filename", "alt_text", "category_id"),
+        labels={"alt_text": "Alt Text", "category_id": "Category ID"},
+    )
     # Gene - Dec 17, 2026: Record media metadata updates and deletions in audit trail
     log_audit(
         conn,
@@ -190,11 +205,11 @@ def update_media(
         entity_type="media",
         entity_id=media_id,
         target_label=row["filename"],
-        summary=f"Updated media asset '{row['filename']}'",
+        summary=format_changes_summary(f"Updated media asset '{row['filename']}'", field_changes),
         user=user,
         request=request,
         # details={"alt_text": row["alt_text"]},
-        details={"alt_text": row["alt_text"], "category_id": row["category_id"]},
+        details={"alt_text": row["alt_text"], "category_id": row["category_id"], "changes": field_changes},
     )
     # return {
     #     "id": row["id"],

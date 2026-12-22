@@ -25,7 +25,7 @@ from ..database import get_db, utc_now_iso
 from ..models.schemas import FeedbackCreateRequest, SettingsUpdateRequest
 from ..rate_limit import feedback_limiter
 # Gene - Dec, 17, 2026: Read and validate SMTP config alongside general settings
-from ..services.audit_service import log_audit
+from ..services.audit_service import compute_field_changes, format_changes_summary, log_audit
 from ..services.email_service import get_smtp_config, is_valid_email, sanitize_email_header_value
 from ..services.gemini_service import get_gemini_config
 # Gene - Dec 21, 2026: Super Admin environment & file location config table service
@@ -396,6 +396,21 @@ def update_app_settings(body: SettingsUpdateRequest, request: Request, user=Depe
     if body.mandrill_track_clicks is not None:
         updates["mandrill_track_clicks"] = "true" if body.mandrill_track_clicks else "false"
 
+    # Gene - Dec 22, 2026: Snapshot current non-secret app_settings values before applying updates
+    _SECRET_SUBSTRS = ("password", "secret", "api_key", "token")
+    non_secret_keys = [
+        k
+        for k, v in updates.items()
+        if v is not None
+        and k not in ENV_ONLY_SECRET_KEYS
+        and not any(tok in k.lower() for tok in _SECRET_SUBSTRS)
+    ]
+    before_settings: dict[str, str] = {}
+    if non_secret_keys:
+        ph = ",".join("?" for _ in non_secret_keys)
+        for srow in conn.execute(f"SELECT key, value FROM app_settings WHERE key IN ({ph})", non_secret_keys).fetchall():
+            before_settings[srow["key"]] = srow["value"] or ""
+
     for k, v in updates.items():
         if v is not None and k not in ENV_ONLY_SECRET_KEYS:
             conn.execute(
@@ -408,15 +423,20 @@ def update_app_settings(body: SettingsUpdateRequest, request: Request, user=Depe
     # Gene - Dec 17, 2026: Log only changed field names (never secret values) to audit trail
     changed_fields = sorted(k for k, v in updates.items() if v is not None)
     if changed_fields:
+        setting_changes = compute_field_changes(
+            {k: before_settings.get(k, "") for k in sorted(non_secret_keys)},
+            {k: str(updates[k]) for k in sorted(non_secret_keys)},
+            fields=sorted(non_secret_keys),
+        )
         log_audit(
             conn,
             action="settings.update",
             entity_type="settings",
             target_label="Site & SMTP Settings",
-            summary=f"Updated settings ({', '.join(changed_fields)})",
+            summary=format_changes_summary(f"Updated settings ({', '.join(changed_fields)})", setting_changes),
             user=user,
             request=request,
-            details={"changed_fields": changed_fields},
+            details={"changed_fields": changed_fields, "changes": setting_changes},
         )
     return get_app_settings(user=user, conn=conn)
 
@@ -442,24 +462,45 @@ def update_env_config_settings(
     conn=Depends(get_db),
 ):
     now = utc_now_iso()
+    # Gene - Dec 22, 2026: Snapshot non-secret env config overrides before saving for field-level audit diff
+    _SECRET_SUBSTRS = ("password", "secret", "api_key", "token")
+    before_env_rows = {r["env_key"]: r for r in list_env_config_rows(conn, get_settings())}
     try:
         updated_keys = apply_env_config_overrides(conn, body.overrides, now)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
 
+    after_env_rows = {r["env_key"]: r for r in list_env_config_rows(conn, get_settings())}
     if updated_keys:
+        env_changes = []
+        for key in updated_keys:
+            if key in ENV_ONLY_SECRET_KEYS or any(tok in key.lower() for tok in _SECRET_SUBSTRS):
+                env_changes.append({"field": key, "label": key, "from": "[REDACTED]", "to": "[UPDATED]"})
+            else:
+                old_row = before_env_rows.get(key) or {}
+                new_row = after_env_rows.get(key) or {}
+                old_val = old_row.get("value", "")
+                new_val = new_row.get("value", "")
+                env_changes.extend(
+                    compute_field_changes(
+                        {key: old_val},
+                        {key: new_val},
+                        fields=(key,),
+                        labels={key: key},
+                    )
+                )
         log_audit(
             conn,
             action="settings.env_config_update",
             entity_type="settings",
             target_label="Environment & File Locations",
-            summary=f"Updated environment overrides ({', '.join(updated_keys)})",
+            summary=format_changes_summary(f"Updated environment overrides ({', '.join(updated_keys)})", env_changes),
             user=user,
             request=request,
-            details={"updated_keys": updated_keys},
+            details={"updated_keys": updated_keys, "changes": env_changes},
         )
     return {
-        "items": list_env_config_rows(conn, get_settings()),
+        "items": list(after_env_rows.values()),
         "updated_keys": updated_keys,
     }
 

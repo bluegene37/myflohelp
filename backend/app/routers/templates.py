@@ -14,7 +14,7 @@ from ..auth import (
 from ..database import get_db, utc_now_iso
 from ..markdown_utils import slugify
 from ..models.schemas import TemplateCreateRequest, TemplateUpdateRequest
-from ..services.audit_service import log_audit
+from ..services.audit_service import compute_field_changes, format_changes_summary, log_audit
 
 router = APIRouter(prefix="/api/v1/templates", tags=["templates"])
 
@@ -129,6 +129,25 @@ def create_template(body: TemplateCreateRequest, request: Request, user=Depends(
         ),
     )
     row = conn.execute("SELECT * FROM article_templates WHERE id = ?", (cur.lastrowid,)).fetchone()
+    # Gene - Dec 22, 2026: Capture initial field snapshot on template create
+    create_changes = compute_field_changes(
+        None,
+        {
+            "name": body.name.strip(),
+            "slug": slug,
+            "description": body.description.strip(),
+            "template_kind": body.template_kind,
+            "doc_type": body.doc_type,
+            "audience": body.audience,
+            "category_slug": body.category_slug.strip(),
+            "icon": body.icon.strip() or "FileText",
+            "tags": body.tags,
+            "content_md": body.content_md,
+        },
+        fields=("name", "slug", "description", "template_kind", "doc_type", "audience", "category_slug", "icon", "tags", "content_md"),
+        labels={"template_kind": "Kind", "doc_type": "Doc Type", "category_slug": "Category", "content_md": "Content"},
+        long_text_fields={"content_md"},
+    )
     # Gene - Dec 17, 2026: Record article/snippet template actions in audit trail
     log_audit(
         conn,
@@ -139,7 +158,7 @@ def create_template(body: TemplateCreateRequest, request: Request, user=Depends(
         summary=f"Created {body.template_kind} template '{row['name']}'",
         user=user,
         request=request,
-        details={"slug": slug, "kind": body.template_kind, "audience": body.audience},
+        details={"slug": slug, "kind": body.template_kind, "audience": body.audience, "changes": create_changes},
     )
     return _serialize_template(row)
 
@@ -191,16 +210,54 @@ def update_template(
         (slug, name, description, kind, doc_type, audience, category_slug, icon, tags_json, content_md, now, template_id),
     )
     row = conn.execute("SELECT * FROM article_templates WHERE id = ?", (template_id,)).fetchone()
+    # Gene - Dec 22, 2026: Capture structured Before/After field diffs on template update
+    try:
+        old_tags = json.loads(existing["tags_json"] or "[]")
+    except json.JSONDecodeError:
+        old_tags = []
+    try:
+        new_tags = json.loads(tags_json or "[]")
+    except json.JSONDecodeError:
+        new_tags = []
+    field_changes = compute_field_changes(
+        {
+            "name": existing["name"],
+            "slug": existing["slug"],
+            "description": existing["description"],
+            "template_kind": existing["template_kind"],
+            "doc_type": existing["doc_type"],
+            "audience": existing["audience"],
+            "category_slug": existing["category_slug"],
+            "icon": existing["icon"],
+            "tags": old_tags,
+            "content_md": existing["content_md"],
+        },
+        {
+            "name": name,
+            "slug": slug,
+            "description": description,
+            "template_kind": kind,
+            "doc_type": doc_type,
+            "audience": audience,
+            "category_slug": category_slug,
+            "icon": icon,
+            "tags": new_tags,
+            "content_md": content_md,
+        },
+        fields=("name", "slug", "description", "template_kind", "doc_type", "audience", "category_slug", "icon", "tags", "content_md"),
+        labels={"template_kind": "Kind", "doc_type": "Doc Type", "category_slug": "Category", "content_md": "Content"},
+        long_text_fields={"content_md"},
+    )
     log_audit(
         conn,
         action="template.update",
         entity_type="template",
         entity_id=template_id,
         target_label=name,
-        summary=f"Updated template '{name}'",
+        summary=format_changes_summary(f"Updated template '{name}'", field_changes),
         user=user,
         request=request,
-        details={"slug": slug, "kind": kind},
+        details={"slug": slug, "kind": kind, "changes": field_changes},
     )
     return _serialize_template(row)
 

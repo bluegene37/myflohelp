@@ -13,7 +13,7 @@ from ..models.schemas import (
     TestEmailRequest,
 )
 from ..rate_limit import email_send_limiter
-from ..services.audit_service import log_audit, log_email_delivery
+from ..services.audit_service import compute_field_changes, format_changes_summary, log_audit, log_email_delivery
 from ..services.email_service import (
     EMAIL_TEMPLATE_VARIABLES,
     HEX_COLOR_RE,
@@ -173,6 +173,45 @@ def create_email_template(
     )
     new_id = cur.lastrowid
     row = conn.execute("SELECT * FROM email_templates WHERE id = ?", (new_id,)).fetchone()
+    # Gene - Dec 22, 2026: Record initial email template snapshot in audit trail
+    create_changes = compute_field_changes(
+        None,
+        {
+            "name": name,
+            "description": body.description.strip(),
+            "subject_template": subject_tpl,
+            "heading_template": body.heading_template.strip(),
+            "body_text": body_text,
+            "cta_label": body.cta_label.strip(),
+            "accent_color": accent,
+            "footer_text": body.footer_text.strip(),
+            "is_active": bool(body.is_active),
+            "is_default": bool(body.is_default),
+        },
+        fields=(
+            "name",
+            "description",
+            "subject_template",
+            "heading_template",
+            "body_text",
+            "cta_label",
+            "accent_color",
+            "footer_text",
+            "is_active",
+            "is_default",
+        ),
+        labels={
+            "subject_template": "Subject",
+            "heading_template": "Heading",
+            "body_text": "Body",
+            "cta_label": "CTA Label",
+            "accent_color": "Accent Color",
+            "footer_text": "Footer",
+            "is_active": "Active",
+            "is_default": "Default",
+        },
+        long_text_fields={"body_text"},
+    )
     log_audit(
         conn,
         action="email_template.create",
@@ -182,7 +221,7 @@ def create_email_template(
         summary=f"Created email template '{name}' ({tpl_key})",
         user=user,
         request=request,
-        details={"template_key": tpl_key, "category": body.category},
+        details={"template_key": tpl_key, "category": body.category, "changes": create_changes},
     )
     return _serialize_email_template(row)
 
@@ -245,16 +284,66 @@ def update_email_template(
         ),
     )
     row = conn.execute("SELECT * FROM email_templates WHERE id = ?", (template_id,)).fetchone()
+    # Gene - Dec 22, 2026: Capture structured Before/After field diffs on email template update
+    field_changes = compute_field_changes(
+        {
+            "name": existing["name"],
+            "description": existing["description"],
+            "subject_template": existing["subject_template"],
+            "heading_template": existing["heading_template"],
+            "body_text": existing["body_text"],
+            "cta_label": existing["cta_label"],
+            "accent_color": existing["accent_color"],
+            "footer_text": existing["footer_text"],
+            "is_active": bool(existing["is_active"]),
+            "is_default": bool(existing["is_default"]),
+        },
+        {
+            "name": name,
+            "description": description,
+            "subject_template": subject_tpl,
+            "heading_template": heading_tpl,
+            "body_text": body_text,
+            "cta_label": cta_label,
+            "accent_color": accent,
+            "footer_text": footer_text,
+            "is_active": bool(is_active),
+            "is_default": bool(is_default),
+        },
+        fields=(
+            "name",
+            "description",
+            "subject_template",
+            "heading_template",
+            "body_text",
+            "cta_label",
+            "accent_color",
+            "footer_text",
+            "is_active",
+            "is_default",
+        ),
+        labels={
+            "subject_template": "Subject",
+            "heading_template": "Heading",
+            "body_text": "Body",
+            "cta_label": "CTA Label",
+            "accent_color": "Accent Color",
+            "footer_text": "Footer",
+            "is_active": "Active",
+            "is_default": "Default",
+        },
+        long_text_fields={"body_text"},
+    )
     log_audit(
         conn,
         action="email_template.update",
         entity_type="email_template",
         entity_id=template_id,
         target_label=name,
-        summary=f"Updated email template '{name}' ({existing['template_key']})",
+        summary=format_changes_summary(f"Updated email template '{name}' ({existing['template_key']})", field_changes),
         user=user,
         request=request,
-        details={"template_key": existing["template_key"], "category": existing["category"]},
+        details={"template_key": existing["template_key"], "category": existing["category"], "changes": field_changes},
     )
     return _serialize_email_template(row)
 

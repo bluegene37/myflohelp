@@ -271,6 +271,14 @@
             >
               Email
             </button>
+            <!-- Gene - Dec 22, 2026: Open per-record audit history drawer for this workflow -->
+            <button
+              type="button"
+              @click="historyTarget = entry.item"
+              class="px-1.5 py-1 font-semibold text-[#4B6359] hover:text-[#0A8F5C] dark:text-[#98B3A7]"
+            >
+              History
+            </button>
             <button
               v-if="canCreateEdit"
               type="button"
@@ -458,6 +466,16 @@
       :article="emailTarget"
       @close="emailTarget = null"
     />
+
+    <!-- Gene - Dec 22, 2026: Per-record audit history drawer for workflows -->
+    <RecordHistoryDrawer
+      :open="Boolean(historyTarget)"
+      entity-type="article"
+      :entity-id="historyTarget?.id || ''"
+      :title="historyTarget?.title || ''"
+      :subtitle="historyTarget ? `/docs/${historyTarget.slug}` : ''"
+      @close="historyTarget = null"
+    />
   </div>
 </template>
 
@@ -465,6 +483,8 @@
 import { BarChart3, GitBranch, LayoutTemplate, Pencil, Workflow } from 'lucide-vue-next'
 import { computed, onMounted, reactive, ref } from 'vue'
 import EmailDocumentModal from '@/components/shared/EmailDocumentModal.vue'
+// Gene - Dec 22, 2026: Reusable per-record audit history drawer
+import RecordHistoryDrawer from '@/components/shared/RecordHistoryDrawer.vue'
 import WorkflowThumbnail from '@/components/shared/WorkflowThumbnail.vue'
 import WorkflowBuilderModal from '@/components/studio/WorkflowBuilderModal.vue'
 import { apiRequest } from '@/services/api'
@@ -498,6 +518,8 @@ const kindFilter = ref('all')
 const showTemplates = ref(false)
 const templateKindFilter = ref('all')
 const emailTarget = ref(null)
+// Gene - Dec 22, 2026: Track workflow selected for audit history drawer
+const historyTarget = ref(null)
 let searchTimer = null
 
 const builderOpen = ref(false)

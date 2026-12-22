@@ -26,6 +26,11 @@
           <History class="h-3.5 w-3.5" />
           Revisions
         </button>
+        <!-- Gene - Dec 22, 2026: Open field-level per-record Audit History drawer -->
+        <button v-if="isEdit" type="button" @click="showAuditHistory = true" class="myflo-btn-secondary !text-xs">
+          <Clock class="h-3.5 w-3.5" />
+          Audit History
+        </button>
 
         <!-- Gene - Dec, 16, 2026: Load template, save as reusable template, toggle metadata inspector, and fallback print PDF -->
         <button type="button" @click="showTemplatePicker = true" class="myflo-btn-secondary !text-xs">
@@ -284,6 +289,16 @@
         </form>
       </div>
     </Teleport>
+
+    <!-- Gene - Dec 22, 2026: Field-level per-record Audit History drawer -->
+    <RecordHistoryDrawer
+      :open="showAuditHistory"
+      entity-type="article"
+      :entity-id="route.params.id || ''"
+      :title="form.title"
+      :subtitle="form.slug ? `/docs/${form.slug}` : ''"
+      @close="showAuditHistory = false"
+    />
   </div>
 </template>
 
@@ -294,12 +309,14 @@ import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 // import { History, LayoutTemplate, PanelRightClose, PanelRightOpen, Sparkles } from 'lucide-vue-next'
 // Gene - Dec, 17, 2026: Import Mail icon and document email modal for editor sharing
-import { History, LayoutTemplate, Mail, PanelRightClose, PanelRightOpen, Sparkles } from 'lucide-vue-next'
+import { Clock, History, LayoutTemplate, Mail, PanelRightClose, PanelRightOpen, Sparkles } from 'lucide-vue-next'
 import { apiRequest } from '@/services/api'
 import { useRuntimeStore } from '@/stores/runtime'
 import { useSearchStore } from '@/stores/search'
 import { useUiStore } from '@/stores/ui'
 import EmailDocumentModal from '@/components/shared/EmailDocumentModal.vue'
+// Gene - Dec 22, 2026: Reusable per-record audit history drawer
+import RecordHistoryDrawer from '@/components/shared/RecordHistoryDrawer.vue'
 import TipTapEditor from '@/components/studio/TipTapEditor.vue'
 import RevisionDiffModal from '@/components/studio/RevisionDiffModal.vue'
 import TemplatePickerModal from '@/components/studio/TemplatePickerModal.vue'
@@ -315,6 +332,8 @@ const isEdit = computed(() => Boolean(route.params.id))
 const categories = ref([])
 const saving = ref(false)
 const showRevisions = ref(false)
+// Gene - Dec 22, 2026: Toggle field-level audit history drawer in editor toolbar
+const showAuditHistory = ref(false)
 const showInspector = ref(true)
 const showTemplatePicker = ref(false)
 const showSaveTemplate = ref(false)
