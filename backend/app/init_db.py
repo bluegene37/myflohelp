@@ -882,26 +882,100 @@ def seed_default_dev_playbook(
         items = []
 
     seeded = 0
+    updated = 0
     existing_count = 0
     for item in items:
         if not isinstance(item, dict):
             continue
         item_version = int(item.get("seed_version") or 1)
-        if not only_missing and item_version <= stored_version:
+        updated_in_version = int(item.get("updated_in_version") or 0)
+        # Gene - Dec, 23, 2026: Allow updated_in_version to refresh untouched built-in rows without resurrecting deleted ones
+        # if not only_missing and item_version <= stored_version:
+        #     continue
+        is_new_for_version = item_version > stored_version
+        is_update_for_version = updated_in_version > stored_version
+        if not only_missing and not is_new_for_version and not is_update_for_version:
             continue
         slug = str(item.get("slug") or "").strip()
         title = str(item.get("title") or "").strip()
         if not slug or not title:
             continue
         found = conn.execute(
-            "SELECT id FROM dev_playbook_items WHERE slug = ?",
+            "SELECT id, is_builtin, updated_by_name FROM dev_playbook_items WHERE slug = ?",
             (slug,),
         ).fetchone()
+        tags = item.get("tags") if isinstance(item.get("tags"), list) else []
+        subtasks = item.get("subtasks") if isinstance(item.get("subtasks"), list) else []
         if found:
-            existing_count += 1
+            if (
+                not only_missing
+                and is_update_for_version
+                and bool(found["is_builtin"])
+                and str(found["updated_by_name"] or "") == "Built-in Seed"
+            ):
+                found_id = int(found["id"])
+                conn.execute(
+                    """
+                    UPDATE dev_playbook_items
+                    SET title = ?, section = ?, subcategory = ?, summary = ?, content_md = ?,
+                        code_snippet = ?, code_language = ?, diagram_kind = ?, diagram_code = ?,
+                        tags_json = ?, is_pinned = ?, sort_order = ?, updated_at = ?
+                    WHERE id = ?
+                    """,
+                    (
+                        title,
+                        str(item.get("section") or "snippets"),
+                        str(item.get("subcategory") or ""),
+                        str(item.get("summary") or ""),
+                        str(item.get("content_md") or ""),
+                        str(item.get("code_snippet") or ""),
+                        str(item.get("code_language") or ""),
+                        str(item.get("diagram_kind") or ""),
+                        str(item.get("diagram_code") or ""),
+                        json.dumps(tags),
+                        1 if item.get("is_pinned") else 0,
+                        int(item.get("sort_order") or 100),
+                        now,
+                        found_id,
+                    ),
+                )
+                if subtasks:
+                    done_row = conn.execute(
+                        "SELECT COUNT(*) FROM dev_playbook_subtasks WHERE item_id = ? AND is_done = 1",
+                        (found_id,),
+                    ).fetchone()
+                    if int(done_row[0] or 0) == 0:
+                        conn.execute("DELETE FROM dev_playbook_subtasks WHERE item_id = ?", (found_id,))
+                        for idx, st in enumerate(subtasks):
+                            if not isinstance(st, dict):
+                                continue
+                            st_title = str(st.get("title") or "").strip()
+                            if not st_title:
+                                continue
+                            conn.execute(
+                                """
+                                INSERT INTO dev_playbook_subtasks (
+                                    item_id, title, details, command_hint, is_done, sort_order, created_at, updated_at
+                                ) VALUES (?, ?, ?, ?, 0, ?, ?, ?)
+                                """,
+                                (
+                                    found_id,
+                                    st_title,
+                                    str(st.get("details") or ""),
+                                    str(st.get("command_hint") or ""),
+                                    (idx + 1) * 10,
+                                    now,
+                                    now,
+                                ),
+                            )
+                updated += 1
+            else:
+                existing_count += 1
             continue
 
-        tags = item.get("tags") if isinstance(item.get("tags"), list) else []
+        if not only_missing and not is_new_for_version:
+            continue
+
         cur = conn.execute(
             """
             INSERT INTO dev_playbook_items (
@@ -935,7 +1009,6 @@ def seed_default_dev_playbook(
             ),
         )
         item_id = int(cur.lastrowid)
-        subtasks = item.get("subtasks") if isinstance(item.get("subtasks"), list) else []
         for idx, st in enumerate(subtasks):
             if not isinstance(st, dict):
                 continue
@@ -968,7 +1041,7 @@ def seed_default_dev_playbook(
         "INSERT OR REPLACE INTO app_settings (key, value, updated_at) VALUES (?, ?, ?)",
         (DEV_PLAYBOOK_SEED_VERSION_KEY, str(seed_version), now),
     )
-    return {"seeded": seeded, "existing": existing_count, "skipped": False}
+    return {"seeded": seeded, "updated": updated, "existing": existing_count, "skipped": False}
 
 
 if __name__ == "__main__":

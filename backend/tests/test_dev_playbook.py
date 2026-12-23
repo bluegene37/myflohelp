@@ -52,9 +52,9 @@ def test_dev_playbook_seed_structure_and_zero_secrets():
     # assert len(items) >= 40
     # assert data["version"] >= 2
     # assert len(items) >= 55
-    # Gene - Dec, 23, 2026: Verify v3 Windows Server 2022 setup pack
-    assert data["version"] >= 3
-    assert len(items) >= 60
+    # Gene - Dec, 23, 2026: Verify v4 TortoiseSVN team standard pack
+    assert data["version"] >= 4
+    assert len(items) >= 62
 
     sections_present = {i["section"] for i in items}
     assert sections_present == VALID_SECTIONS
@@ -92,8 +92,12 @@ def test_dev_playbook_seed_structure_and_zero_secrets():
         "tools-sql-server-and-unipaas-backend",
         "windows-server-2022-web-server-setup-flow",
         "server-2022-pdf-com-and-tls-troubleshooting",
+        "snippet-tortoisesvn-team-workflow",
     ):
         assert required_slug in by_slug
+    assert "TortoiseSVN" in by_slug["staging-update-flow"]["code_snippet"]
+    assert "git checkout" not in by_slug["staging-update-flow"]["code_snippet"]
+    assert "git pull" not in by_slug["staging-update-flow"]["code_snippet"]
 
     # Zero secrets, internal hosts, real customer names, personal emails, or em/en dashes
     banned_patterns = [
@@ -421,3 +425,35 @@ def test_dev_playbook_v1_to_v2_incremental_upgrade(isolated_env):
         second_run = seed_default_dev_playbook(conn, "2026-12-23T00:00:00Z")
     assert second_run["skipped"] is True
     assert second_run["seeded"] == 0
+
+
+def test_dev_playbook_v3_to_v4_updates_untouched_builtins_only(isolated_env):
+    from app.database import db_session
+    from app.init_db import DEV_PLAYBOOK_SEED_VERSION_KEY, initialize_database
+
+    client, _ = isolated_env
+    _login_super_admin(client)
+
+    with db_session() as conn:
+        conn.execute(
+            "INSERT OR REPLACE INTO app_settings (key, value, updated_at) VALUES (?, '3', '2026-12-23T00:00:00Z')",
+            (DEV_PLAYBOOK_SEED_VERSION_KEY,),
+        )
+        # Untouched built-in staging-update-flow with legacy git snippet
+        conn.execute(
+            "UPDATE dev_playbook_items SET code_snippet = 'git pull --no-rebase', updated_by_name = 'Built-in Seed' WHERE slug = 'staging-update-flow'"
+        )
+        # Customized built-in snippet-git-everyday-workflows must stay untouched
+        conn.execute(
+            "UPDATE dev_playbook_items SET title = 'My Custom Git Notes', updated_by_name = 'Dev User' WHERE slug = 'snippet-git-everyday-workflows'"
+        )
+        # Remove v4 new TortoiseSVN snippet
+        conn.execute("DELETE FROM dev_playbook_items WHERE slug = 'snippet-tortoisesvn-team-workflow'")
+
+    initialize_database(seed_welcome=False)
+
+    items_by_slug = {i["slug"]: i for i in client.get("/api/v1/dev-playbook").json()["items"]}
+    assert "snippet-tortoisesvn-team-workflow" in items_by_slug
+    assert "TortoiseSVN" in items_by_slug["staging-update-flow"]["code_snippet"]
+    assert "git pull" not in items_by_slug["staging-update-flow"]["code_snippet"]
+    assert items_by_slug["snippet-git-everyday-workflows"]["title"] == "My Custom Git Notes"
