@@ -49,7 +49,10 @@ def test_dev_playbook_seed_structure_and_zero_secrets():
     raw = SEED_PATH.read_text(encoding="utf-8")
     data = json.loads(raw)
     items = data["items"]
-    assert len(items) >= 40
+    # assert len(items) >= 40
+    # Gene - Dec, 23, 2026: Verify v2 seed pack count, workflows, and new stack guides
+    assert data["version"] >= 2
+    assert len(items) >= 55
 
     sections_present = {i["section"] for i in items}
     assert sections_present == VALID_SECTIONS
@@ -72,10 +75,20 @@ def test_dev_playbook_seed_structure_and_zero_secrets():
             for e in spec["edges"]:
                 assert e["color"] in VALID_EDGE_COLORS
 
-    assert wf_count >= 6
+    # assert wf_count >= 6
+    assert wf_count >= 8
     assert len(by_slug["new-server-and-tenant-setup-flow"]["subtasks"]) >= 8
     assert len(by_slug["staging-update-flow"]["subtasks"]) >= 6
     assert len(by_slug["qa-pre-release-end-to-end-checklist"]["subtasks"]) >= 10
+    for required_slug in (
+        "snippet-jquery-performance-and-delegation",
+        "snippet-bootstrap5-migration-cheatsheet",
+        "unipaas-sql-performance-and-gateway-rules",
+        "unipaas-slow-program-triage-flow",
+        "sql-sargable-and-execution-plan-tuning",
+        "tools-sql-server-and-unipaas-backend",
+    ):
+        assert required_slug in by_slug
 
     # Zero secrets, internal hosts, real customer names, personal emails, or em/en dashes
     banned_patterns = [
@@ -340,3 +353,38 @@ def test_dev_playbook_access_control_crud_subtasks_reseed_and_isolation(isolated
         "dev_playbook.delete",
         "dev_playbook.reseed",
     }.issubset(actions)
+
+
+def test_dev_playbook_v1_to_v2_incremental_upgrade(isolated_env):
+    from app.database import db_session
+    from app.init_db import DEV_PLAYBOOK_SEED_FLAG_KEY, DEV_PLAYBOOK_SEED_VERSION_KEY, initialize_database, seed_default_dev_playbook
+
+    client, _ = isolated_env
+    _login_super_admin(client)
+
+    seed_data = json.loads(SEED_PATH.read_text(encoding="utf-8"))
+    v2_slugs = {i["slug"] for i in seed_data["items"] if int(i.get("seed_version") or 1) == 2}
+    assert len(v2_slugs) == 12
+
+    # Simulate an existing v1 database with one deleted v1 item and no v2 items yet
+    with db_session() as conn:
+        conn.execute("DELETE FROM app_settings WHERE key = ?", (DEV_PLAYBOOK_SEED_VERSION_KEY,))
+        conn.execute(
+            "INSERT OR REPLACE INTO app_settings (key, value, updated_at) VALUES (?, '1', '2026-12-23T00:00:00Z')",
+            (DEV_PLAYBOOK_SEED_FLAG_KEY,),
+        )
+        conn.execute("DELETE FROM dev_playbook_items WHERE slug = 'conversion-routines-guide'")
+        placeholders = ", ".join("?" for _ in v2_slugs)
+        conn.execute(f"DELETE FROM dev_playbook_items WHERE slug IN ({placeholders})", tuple(v2_slugs))
+
+    initialize_database(seed_welcome=False)
+
+    after_upgrade = {i["slug"] for i in client.get("/api/v1/dev-playbook").json()["items"]}
+    assert v2_slugs.issubset(after_upgrade)
+    assert "conversion-routines-guide" not in after_upgrade
+
+    # Calling seed again on an upgraded DB skips cleanly
+    with db_session() as conn:
+        second_run = seed_default_dev_playbook(conn, "2026-12-23T00:00:00Z")
+    assert second_run["skipped"] is True
+    assert second_run["seeded"] == 0

@@ -834,6 +834,8 @@ def initialize_database(seed_welcome: bool = True) -> None:
 # Gene - Dec, 23, 2026: Load and seed built-in Dev Playbook items from JSON asset
 DEV_PLAYBOOK_SEED_FILE = Path(__file__).resolve().parents[1] / "assets" / "dev_playbook_seed.json"
 DEV_PLAYBOOK_SEED_FLAG_KEY = "dev_playbook_seeded_v1"
+# Gene - Dec, 23, 2026: Track seed version so new built-in packs append without restoring deleted items
+DEV_PLAYBOOK_SEED_VERSION_KEY = "dev_playbook_seed_version"
 
 
 def seed_default_dev_playbook(
@@ -842,19 +844,39 @@ def seed_default_dev_playbook(
     admin_id: int | None = None,
     only_missing: bool = False,
 ) -> dict[str, int | bool]:
-    """Insert built-in Dev Playbook gems and sub-tasks once, or restore missing defaults."""
+    """Insert built-in Dev Playbook gems and sub-tasks by seed version, or restore missing defaults."""
     if not DEV_PLAYBOOK_SEED_FILE.is_file():
         return {"seeded": 0, "existing": 0, "skipped": True}
 
+    raw = json.loads(DEV_PLAYBOOK_SEED_FILE.read_text(encoding="utf-8"))
+    seed_version = int(raw.get("version") or 1) if isinstance(raw, dict) else 1
+    stored_version = 0
+
     if not only_missing:
-        flag = conn.execute(
+        # Gene - Dec, 23, 2026: Support incremental v1 -> v2 seed upgrades
+        # flag = conn.execute(
+        #     "SELECT value FROM app_settings WHERE key = ?",
+        #     (DEV_PLAYBOOK_SEED_FLAG_KEY,),
+        # ).fetchone()
+        # if flag and str(flag["value"] or "").strip() == "1":
+        #     return {"seeded": 0, "existing": 0, "skipped": True}
+        ver_row = conn.execute(
             "SELECT value FROM app_settings WHERE key = ?",
-            (DEV_PLAYBOOK_SEED_FLAG_KEY,),
+            (DEV_PLAYBOOK_SEED_VERSION_KEY,),
         ).fetchone()
-        if flag and str(flag["value"] or "").strip() == "1":
+        if ver_row and str(ver_row["value"] or "").strip().isdigit():
+            stored_version = int(str(ver_row["value"]).strip())
+        else:
+            flag = conn.execute(
+                "SELECT value FROM app_settings WHERE key = ?",
+                (DEV_PLAYBOOK_SEED_FLAG_KEY,),
+            ).fetchone()
+            if flag and str(flag["value"] or "").strip() == "1":
+                stored_version = 1
+        if stored_version >= seed_version:
             return {"seeded": 0, "existing": 0, "skipped": True}
 
-    raw = json.loads(DEV_PLAYBOOK_SEED_FILE.read_text(encoding="utf-8"))
+    # raw = json.loads(DEV_PLAYBOOK_SEED_FILE.read_text(encoding="utf-8"))
     items = raw.get("items") if isinstance(raw, dict) else []
     if not isinstance(items, list):
         items = []
@@ -863,6 +885,9 @@ def seed_default_dev_playbook(
     existing_count = 0
     for item in items:
         if not isinstance(item, dict):
+            continue
+        item_version = int(item.get("seed_version") or 1)
+        if not only_missing and item_version <= stored_version:
             continue
         slug = str(item.get("slug") or "").strip()
         title = str(item.get("title") or "").strip()
@@ -938,6 +963,10 @@ def seed_default_dev_playbook(
     conn.execute(
         "INSERT OR REPLACE INTO app_settings (key, value, updated_at) VALUES (?, '1', ?)",
         (DEV_PLAYBOOK_SEED_FLAG_KEY, now),
+    )
+    conn.execute(
+        "INSERT OR REPLACE INTO app_settings (key, value, updated_at) VALUES (?, ?, ?)",
+        (DEV_PLAYBOOK_SEED_VERSION_KEY, str(seed_version), now),
     )
     return {"seeded": seeded, "existing": existing_count, "skipped": False}
 

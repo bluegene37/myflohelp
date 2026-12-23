@@ -1,5 +1,5 @@
 {
-  "version": 1,
+  "version": 2,
   "items": [
     {
       "slug": "ui-button-colors-and-alerts",
@@ -21,7 +21,8 @@
       ],
       "is_pinned": true,
       "sort_order": 10,
-      "subtasks": []
+      "subtasks": [],
+      "seed_version": 1
     },
     {
       "slug": "unipaas-naming-and-security-rules",
@@ -43,7 +44,8 @@
       ],
       "is_pinned": false,
       "sort_order": 20,
-      "subtasks": []
+      "subtasks": [],
+      "seed_version": 1
     },
     {
       "slug": "conversion-routines-guide",
@@ -64,7 +66,8 @@
       ],
       "is_pinned": false,
       "sort_order": 30,
-      "subtasks": []
+      "subtasks": [],
+      "seed_version": 1
     },
     {
       "slug": "user-roles-and-parent-child-jobs",
@@ -86,7 +89,8 @@
       ],
       "is_pinned": false,
       "sort_order": 40,
-      "subtasks": []
+      "subtasks": [],
+      "seed_version": 1
     },
     {
       "slug": "report-tables-and-system-grid-rules",
@@ -108,7 +112,8 @@
       ],
       "is_pinned": false,
       "sort_order": 50,
-      "subtasks": []
+      "subtasks": [],
+      "seed_version": 1
     },
     {
       "slug": "work-priorities-and-doc-prerequisites",
@@ -129,7 +134,8 @@
       ],
       "is_pinned": false,
       "sort_order": 60,
-      "subtasks": []
+      "subtasks": [],
+      "seed_version": 1
     },
     {
       "slug": "new-server-and-tenant-setup-flow",
@@ -202,7 +208,8 @@
           "details": "Log in, navigate key screens, export a PDF, verify outgoing email, check Broker Monitor, and confirm nightly SQL backups run.",
           "command_hint": ""
         }
-      ]
+      ],
+      "seed_version": 1
     },
     {
       "slug": "staging-update-flow",
@@ -265,7 +272,8 @@
           "details": "Test with new feature flags both OFF and ON, then post that staging is ready.",
           "command_hint": ""
         }
-      ]
+      ],
+      "seed_version": 1
     },
     {
       "slug": "staging-temporary-logging-flow",
@@ -323,7 +331,8 @@
           "details": "Verify logging is off before announcing staging is free again.",
           "command_hint": ""
         }
-      ]
+      ],
+      "seed_version": 1
     },
     {
       "slug": "sql-database-migration-flow",
@@ -401,7 +410,8 @@
           "details": "Log in, browse jobs/reports for 2+ minutes, and verify Broker Monitor.",
           "command_hint": ""
         }
-      ]
+      ],
+      "seed_version": 1
     },
     {
       "slug": "broker-monitor-and-engine-restart-flow",
@@ -464,7 +474,8 @@
           "details": "If the requester did not provide an ECF, ask Support to coordinate one first.",
           "command_hint": ""
         }
-      ]
+      ],
+      "seed_version": 1
     },
     {
       "slug": "daily-dev-and-ticket-release-flow",
@@ -522,7 +533,8 @@
           "details": "Use `[myFlo Support Ticket <ID>] <Summary>` and note check-in time or master-data fix.",
           "command_hint": ""
         }
-      ]
+      ],
+      "seed_version": 1
     },
     {
       "slug": "email-template-and-outbox-flow",
@@ -569,7 +581,8 @@
           "details": "Confirm delivery in `dEmails`.",
           "command_hint": "SELECT TOP 10 * FROM dEmails ORDER BY emgAddedDate DESC;"
         }
-      ]
+      ],
+      "seed_version": 1
     },
     {
       "slug": "sql-add-alter-columns-and-defaults",
@@ -591,7 +604,8 @@
       ],
       "is_pinned": true,
       "sort_order": 10,
-      "subtasks": []
+      "subtasks": [],
+      "seed_version": 1
     },
     {
       "slug": "sql-drop-default-constraint-dynamically",
@@ -613,7 +627,8 @@
       ],
       "is_pinned": true,
       "sort_order": 20,
-      "subtasks": []
+      "subtasks": [],
+      "seed_version": 1
     },
     {
       "slug": "sql-schema-discovery-and-column-search",
@@ -635,7 +650,8 @@
       ],
       "is_pinned": false,
       "sort_order": 30,
-      "subtasks": []
+      "subtasks": [],
+      "seed_version": 1
     },
     {
       "slug": "sql-table-size-and-update-diagnostics",
@@ -657,7 +673,8 @@
       ],
       "is_pinned": false,
       "sort_order": 40,
-      "subtasks": []
+      "subtasks": [],
+      "seed_version": 1
     },
     {
       "slug": "sql-safe-dry-run-delete-and-transactions",
@@ -679,7 +696,8 @@
       ],
       "is_pinned": true,
       "sort_order": 50,
-      "subtasks": []
+      "subtasks": [],
+      "seed_version": 1
     },
     {
       "slug": "sql-cross-apply-xml-path-and-dedup",
@@ -701,7 +719,8 @@
       ],
       "is_pinned": false,
       "sort_order": 60,
-      "subtasks": []
+      "subtasks": [],
+      "seed_version": 1
     },
     {
       "slug": "sql-pivot-and-numeric-reporting",
@@ -723,7 +742,8 @@
       ],
       "is_pinned": false,
       "sort_order": 70,
-      "subtasks": []
+      "subtasks": [],
+      "seed_version": 1
     },
     {
       "slug": "sql-geography-distance-and-latlong-fix",
@@ -744,7 +764,8 @@
       ],
       "is_pinned": false,
       "sort_order": 80,
-      "subtasks": []
+      "subtasks": [],
+      "seed_version": 1
     },
     {
       "slug": "sql-db-user-ownership-rename-and-bcp",
@@ -766,7 +787,8 @@
       ],
       "is_pinned": false,
       "sort_order": 90,
-      "subtasks": []
+      "subtasks": [],
+      "seed_version": 1
     },
     {
       "slug": "sql-directories-permissions-and-config-templates",
@@ -788,7 +810,8 @@
       ],
       "is_pinned": false,
       "sort_order": 100,
-      "subtasks": []
+      "subtasks": [],
+      "seed_version": 1
     },
     {
       "slug": "sql-broker-logs-and-job-diagnostics",
@@ -810,7 +833,8 @@
       ],
       "is_pinned": false,
       "sort_order": 110,
-      "subtasks": []
+      "subtasks": [],
+      "seed_version": 1
     },
     {
       "slug": "snippet-datatables-init-and-exports",
@@ -831,7 +855,8 @@
       ],
       "is_pinned": true,
       "sort_order": 10,
-      "subtasks": []
+      "subtasks": [],
+      "seed_version": 1
     },
     {
       "slug": "snippet-bootstrap-modals-and-loaders",
@@ -852,7 +877,8 @@
       ],
       "is_pinned": false,
       "sort_order": 20,
-      "subtasks": []
+      "subtasks": [],
+      "seed_version": 1
     },
     {
       "slug": "snippet-unipaas-ajax-forms-and-queue",
@@ -874,7 +900,8 @@
       ],
       "is_pinned": true,
       "sort_order": 30,
-      "subtasks": []
+      "subtasks": [],
+      "seed_version": 1
     },
     {
       "slug": "snippet-typeahead-and-html-merge-patterns",
@@ -896,7 +923,8 @@
       ],
       "is_pinned": false,
       "sort_order": 40,
-      "subtasks": []
+      "subtasks": [],
+      "seed_version": 1
     },
     {
       "slug": "snippet-unipaas-expressions",
@@ -917,7 +945,8 @@
       ],
       "is_pinned": false,
       "sort_order": 50,
-      "subtasks": []
+      "subtasks": [],
+      "seed_version": 1
     },
     {
       "slug": "snippet-jquery-mobile-mobility",
@@ -938,7 +967,8 @@
       ],
       "is_pinned": false,
       "sort_order": 60,
-      "subtasks": []
+      "subtasks": [],
+      "seed_version": 1
     },
     {
       "slug": "snippet-js-utilities-dates-and-dom",
@@ -960,7 +990,8 @@
       ],
       "is_pinned": false,
       "sort_order": 70,
-      "subtasks": []
+      "subtasks": [],
+      "seed_version": 1
     },
     {
       "slug": "snippet-git-everyday-workflows",
@@ -981,7 +1012,8 @@
       ],
       "is_pinned": false,
       "sort_order": 80,
-      "subtasks": []
+      "subtasks": [],
+      "seed_version": 1
     },
     {
       "slug": "snippet-flutter-staging-and-gradle-scripts",
@@ -1003,7 +1035,8 @@
       ],
       "is_pinned": false,
       "sort_order": 90,
-      "subtasks": []
+      "subtasks": [],
+      "seed_version": 1
     },
     {
       "slug": "snippet-powershell-unipaas-schema-extractor",
@@ -1025,7 +1058,8 @@
       ],
       "is_pinned": false,
       "sort_order": 100,
-      "subtasks": []
+      "subtasks": [],
+      "seed_version": 1
     },
     {
       "slug": "reusable-js-frontend-functions",
@@ -1046,7 +1080,8 @@
       ],
       "is_pinned": true,
       "sort_order": 10,
-      "subtasks": []
+      "subtasks": [],
+      "seed_version": 1
     },
     {
       "slug": "reusable-unipaas-programs-catalog",
@@ -1067,7 +1102,8 @@
       ],
       "is_pinned": false,
       "sort_order": 20,
-      "subtasks": []
+      "subtasks": [],
+      "seed_version": 1
     },
     {
       "slug": "qa-pre-release-end-to-end-checklist",
@@ -1149,7 +1185,8 @@
           "details": "Include any prerequisite setup toggles.",
           "command_hint": ""
         }
-      ]
+      ],
+      "seed_version": 1
     },
     {
       "slug": "qa-datatables-and-frontend-checklist",
@@ -1217,7 +1254,8 @@
           "details": "Use standard quotes and check every caller of a filter parameter.",
           "command_hint": ""
         }
-      ]
+      ],
+      "seed_version": 1
     },
     {
       "slug": "qa-new-table-and-field-checklist",
@@ -1280,7 +1318,8 @@
           "details": "Verify row counts and constraints before touching real data.",
           "command_hint": ""
         }
-      ]
+      ],
+      "seed_version": 1
     },
     {
       "slug": "qa-reports-dashboards-and-offline-checklist",
@@ -1348,7 +1387,8 @@
           "details": "Test icon, header, and report syncs; sync only changed job-related data.",
           "command_hint": ""
         }
-      ]
+      ],
+      "seed_version": 1
     },
     {
       "slug": "qa-bug-repro-and-logbook-rules",
@@ -1370,7 +1410,8 @@
       ],
       "is_pinned": false,
       "sort_order": 50,
-      "subtasks": []
+      "subtasks": [],
+      "seed_version": 1
     },
     {
       "slug": "core-engineering-lessons",
@@ -1391,7 +1432,8 @@
       ],
       "is_pinned": true,
       "sort_order": 10,
-      "subtasks": []
+      "subtasks": [],
+      "seed_version": 1
     },
     {
       "slug": "unipaas-and-web-admin-gotchas",
@@ -1413,7 +1455,8 @@
       ],
       "is_pinned": false,
       "sort_order": 20,
-      "subtasks": []
+      "subtasks": [],
+      "seed_version": 1
     },
     {
       "slug": "team-communication-and-debugging-habits",
@@ -1434,7 +1477,8 @@
       ],
       "is_pinned": false,
       "sort_order": 30,
-      "subtasks": []
+      "subtasks": [],
+      "seed_version": 1
     },
     {
       "slug": "security-and-dev-toolbelt",
@@ -1456,7 +1500,8 @@
       ],
       "is_pinned": true,
       "sort_order": 10,
-      "subtasks": []
+      "subtasks": [],
+      "seed_version": 1
     },
     {
       "slug": "wrapper-tenant-architecture-template",
@@ -1478,7 +1523,8 @@
       ],
       "is_pinned": false,
       "sort_order": 20,
-      "subtasks": []
+      "subtasks": [],
+      "seed_version": 1
     },
     {
       "slug": "dev-workstation-shortcuts-and-utilities",
@@ -1500,6 +1546,371 @@
       ],
       "is_pinned": false,
       "sort_order": 30,
+      "subtasks": [],
+      "seed_version": 1
+    },
+    {
+      "slug": "snippet-jquery-performance-and-delegation",
+      "title": "jQuery 3 Performance, Event Delegation & Cleanup",
+      "section": "snippets",
+      "subcategory": "jQuery",
+      "seed_version": 2,
+      "summary": "Cache selectors, batch DOM updates, delegate events on the closest static parent, namespace handlers, and reset DataTables cleanly.",
+      "content_md": "## Core Rules for jQuery 3\n\n- **Cache repeated selectors:** Look up `$('#panel')` once and reuse `$panel` so the DOM is not scanned on every line.\n- **Batch DOM writes:** Build HTML strings or arrays inside loops and inject once with `.html(...)` instead of calling `.append()` per row.\n- **Scope class lookups:** Use `$('#container').find('.item')` instead of bare `$('.item')` on large pages.\n- **Delegate to the closest static container:** Avoid binding every dynamic button to `$(document)`. Bind to the table wrapper or modal body that always stays in the DOM.\n- **Namespace events for cleanup:** Attach with `.on('click.myWidget', ...)` so you can call `.off('.myWidget')` before re-initializing without wiping unrelated handlers.\n- **DataTables on large sets:** Use `deferRender: true` for client-side arrays so only visible rows create DOM nodes, or `serverSide: true` for tens of thousands of rows. Always destroy existing instances before re-initializing.\n\n## jQuery 1.x/2.x to 3.x Quick Fixes\n\n| Old API | Replacement |\n| :--- | :--- |\n| `.live('click', fn)` | `$('#parent').on('click', '.child', fn)` |\n| `.bind('click', fn)` / `.unbind()` | `.on('click', fn)` / `.off('click')` |\n| `.size()` | `.length` |\n| `.andSelf()` | `.addBack()` |\n| `.load(fn)` / `.error(fn)` | `.on('load', fn)` / `.on('error', fn)` |\n\n> [!TIP]\n> Drop `jquery-migrate` in dev or staging when moving legacy pages to jQuery 3.x so deprecated calls print exact line warnings in the browser console.\n",
+      "code_snippet": "// 1. Cache selectors and batch DOM updates\nvar $list = $('#jobSummaryList');\nvar rowsHtml = [];\nfor (var i = 0; i < items.length; i++) {\n    rowsHtml.push('<li class=\"job-row\" data-id=\"' + items[i].id + '\">' + items[i].title + '</li>');\n}\n$list.html(rowsHtml.join(''));\n\n// 2. Delegate on the closest static container with a namespace\nvar $wrap = $('#tableWrap');\n$wrap.off('.jobsWidget').on('click.jobsWidget', 'button.btn-delete-row', function () {\n    var $tr = $(this).closest('tr');\n    var jobId = $tr.data('job-id');\n    console.log('Delete job:', jobId);\n});\n\n// 3. Re-initialize DataTables safely without duplicate listeners or leaks\nif ($.fn.DataTable.isDataTable('#tblJobs')) {\n    $('#tblJobs').DataTable().clear().destroy();\n}\n$('#tblJobs').DataTable({\n    data: rows,\n    deferRender: true,\n    pageLength: 25,\n    order: [],\n    columns: [\n        { data: 'jobId' },\n        { data: 'customerName' }\n    ],\n    drawCallback: function () {\n        $('.dropdown-toggle', this.api().table().container()).dropdown();\n    }\n});",
+      "code_language": "javascript",
+      "diagram_kind": "",
+      "diagram_code": "",
+      "tags": [
+        "jquery",
+        "performance",
+        "delegation",
+        "datatables",
+        "migration"
+      ],
+      "is_pinned": true,
+      "sort_order": 15,
+      "subtasks": []
+    },
+    {
+      "slug": "snippet-bootstrap5-migration-cheatsheet",
+      "title": "Bootstrap 3/4 to Bootstrap 5 Migration Cheat Sheet",
+      "section": "snippets",
+      "subcategory": "Bootstrap 5",
+      "seed_version": 2,
+      "summary": "Side-by-side table of renamed attributes, logical spacing utilities, dropped BS3/BS4 classes, and VS Code regex replacements.",
+      "content_md": "Bootstrap 5 dropped jQuery, IE10/11 support, and left/right naming in favor of vanilla JS, CSS variables (`--bs-*`), Popper v2, Dart Sass, and RTL-friendly logical properties (`start`/`end`).\n\n## Attribute & Class Changes\n\n| Bootstrap 3 / 4 | Bootstrap 5 |\n| :--- | :--- |\n| `data-toggle`, `data-target`, `data-dismiss` | `data-bs-toggle`, `data-bs-target`, `data-bs-dismiss` |\n| `ml-*` / `mr-*` | `ms-*` / `me-*` |\n| `pl-*` / `pr-*` | `ps-*` / `pe-*` |\n| `text-left` / `text-right` | `text-start` / `text-end` |\n| `float-left` / `float-right` / `pull-right` | `float-start` / `float-end` |\n| `input-prepend` / `input-append` + `.add-on` | `.input-group` + `.input-group-text` |\n| `.panel` / `.panel-heading` / `.panel-body` | `.card` / `.card-header` / `.card-body` |\n| `.jumbotron` | `.p-5 .bg-body-tertiary .rounded-3` |\n| `.media` | Flexbox utilities (`.d-flex .align-items-start`) |\n| `.custom-select` | `.form-select` |\n| `.custom-control` / `.custom-checkbox` | `.form-check` / `.form-check-input` |\n| `.badge-primary` / `.badge-success` | `.badge .text-bg-primary` / `.badge .text-bg-success` |\n| `.close` (`&times;`) | `.btn-close` (empty button with `aria-label=\"Close\"`) |\n| `.sr-only` | `.visually-hidden` |\n| `.card-deck` | `.row .row-cols-1 .row-cols-md-3 .g-4` |\n\n## VS Code Regex Find & Replace Helpers\n\n| Find (Regex ON) | Replace |\n| :--- | :--- |\n| `data-toggle=\"(.+?)\"` | `data-bs-toggle=\"$1\"` |\n| `data-target=\"(.+?)\"` | `data-bs-target=\"$1\"` |\n| `data-dismiss=\"(.+?)\"` | `data-bs-dismiss=\"$1\"` |\n| `\bml-([0-5])\b` | `ms-$1` |\n| `\bmr-([0-5])\b` | `me-$1` |\n| `\bpl-([0-5])\b` | `ps-$1` |\n| `\bpr-([0-5])\b` | `pe-$1` |\n\n> [!NOTE]\n> Review regex matches in diff view before accepting all. Third-party plugins sometimes define custom `data-toggle` hooks unrelated to Bootstrap.\n",
+      "code_snippet": "<!-- Input group replacing BS3 input-prepend/input-append -->\n<div class=\"input-group mb-3\">\n  <span class=\"input-group-text\">Customer</span>\n  <input type=\"text\" class=\"form-control\" name=\"customerName\" placeholder=\"Search customer\">\n  <button class=\"btn btn-outline-secondary\" type=\"button\">Clear</button>\n</div>\n\n<!-- Form select and check -->\n<select class=\"form-select mb-3\" name=\"statusFilter\">\n  <option value=\"\">All</option>\n  <option value=\"open\">Open</option>\n</select>\n\n<div class=\"form-check mb-3\">\n  <input class=\"form-check-input\" type=\"checkbox\" id=\"chkActive\" name=\"isActive\" value=\"1\">\n  <label class=\"form-check-label\" for=\"chkActive\">Active only</label>\n</div>\n\n<!-- Card replacing BS3 panel + BS5 modal trigger -->\n<div class=\"card\">\n  <div class=\"card-header d-flex justify-content-between align-items-center\">\n    <span>Job Summary</span>\n    <span class=\"badge text-bg-success\">Ready</span>\n  </div>\n  <div class=\"card-body\">\n    <button type=\"button\" class=\"btn btn-primary float-end\"\n            data-bs-toggle=\"modal\" data-bs-target=\"#jobModal\"\n            data-bs-jobid=\"1001\">\n      View Details\n    </button>\n  </div>\n</div>\n\n<!-- BS5 modal close button -->\n<button type=\"button\" class=\"btn-close\" data-bs-dismiss=\"modal\" aria-label=\"Close\"></button>",
+      "code_language": "html",
+      "diagram_kind": "",
+      "diagram_code": "",
+      "tags": [
+        "bootstrap5",
+        "migration",
+        "html",
+        "css",
+        "regex"
+      ],
+      "is_pinned": true,
+      "sort_order": 25,
+      "subtasks": []
+    },
+    {
+      "slug": "snippet-bootstrap5-js-modals-validation-and-theme",
+      "title": "Bootstrap 5 Vanilla JS API, Modals, Validation & Dark Mode",
+      "section": "snippets",
+      "subcategory": "Bootstrap 5",
+      "seed_version": 2,
+      "summary": "Initialize BS5 components without jQuery plugins, pass data via show.bs.modal, wire Offcanvas/DataTables BS5, validate forms, and toggle data-bs-theme.",
+      "content_md": "## Key JS & Integration Notes\n\n- **No jQuery plugin methods:** Replace `$('#myModal').modal('show')` with `bootstrap.Modal.getOrCreateInstance(el).show()`. Always prefer `getOrCreateInstance` so repeated calls do not leak duplicate instances.\n- **Pass context cleanly:** Read `data-bs-*` attributes from `event.relatedTarget` inside `show.bs.modal` instead of stuffing inline JS arguments everywhere.\n- **Nested modals:** BS5 expects one active modal backdrop at a time. When opening a child modal over a parent modal, append it to `document.body` and adjust `z-index` on the second modal and backdrop, or replace the body content in place.\n- **Interactive Offcanvas:** Add `data-bs-scroll=\"true\" data-bs-backdrop=\"false\"` so users can scroll and click the main table while a filter drawer stays open.\n- **DataTables + BS5:** Include `dataTables.bootstrap5.min.css` and `dataTables.bootstrap5.min.js` (DataTables still loads jQuery even when Bootstrap 5 does not).\n- **Dark mode (BS5.3+):** Set `data-bs-theme=\"dark\"` on `<html>` globally, or on a single card/dropdown to pin its theme. Override colors using `--bs-*` CSS variables rather than rewriting component rules.\n",
+      "code_snippet": "// 1. Reuse instances cleanly instead of calling new Modal() repeatedly\nvar modalEl = document.getElementById('jobModal');\nvar jobModal = bootstrap.Modal.getOrCreateInstance(modalEl);\n\n// Pass row data into the modal via data-bs-* attributes\nmodalEl.addEventListener('show.bs.modal', function (event) {\n    var trigger = event.relatedTarget;\n    if (!trigger) return;\n    var jobId = trigger.getAttribute('data-bs-jobid') || '';\n    modalEl.querySelector('.modal-title').textContent = 'Job #' + jobId;\n});\n\n// Show a dropdown or toast with vanilla BS5 API\nvar toastEl = document.getElementById('statusToast');\nif (toastEl) {\n    bootstrap.Toast.getOrCreateInstance(toastEl, { delay: 3000 }).show();\n}\n\n// 2. Native BS5 form validation (keep name=\"\" on inputs for uniPaaS POST)\nArray.prototype.slice.call(document.querySelectorAll('.needs-validation')).forEach(function (form) {\n    form.addEventListener('submit', function (event) {\n        if (!form.checkValidity()) {\n            event.preventDefault();\n            event.stopPropagation();\n        }\n        form.classList.add('was-validated');\n    }, false);\n});\n\n// 3. Toggle Bootstrap 5.3+ global color mode\nfunction toggleBsTheme() {\n    var html = document.documentElement;\n    var next = html.getAttribute('data-bs-theme') === 'dark' ? 'light' : 'dark';\n    html.setAttribute('data-bs-theme', next);\n}\n\n// 4. DataTables styled for Bootstrap 5\n// <link rel=\"stylesheet\" href=\".../dataTables.bootstrap5.min.css\">\n// <script src=\".../dataTables.bootstrap5.min.js\"></script>",
+      "code_language": "javascript",
+      "diagram_kind": "",
+      "diagram_code": "",
+      "tags": [
+        "bootstrap5",
+        "javascript",
+        "modals",
+        "validation",
+        "dark-mode",
+        "datatables"
+      ],
+      "is_pinned": false,
+      "sort_order": 28,
+      "subtasks": []
+    },
+    {
+      "slug": "qa-bootstrap5-and-jquery-upgrade-checklist",
+      "title": "jQuery 3 & Bootstrap 5 Page Upgrade Checklist",
+      "section": "testing",
+      "subcategory": "Frontend Upgrade",
+      "seed_version": 2,
+      "summary": "Step-by-step check when upgrading a legacy Bootstrap 3/4 + jQuery page to jQuery 3 and Bootstrap 5.",
+      "content_md": "Run this checklist one screen at a time so styling, modals, form submits, and DataTables pagination do not break silently.",
+      "code_snippet": "",
+      "code_language": "",
+      "diagram_kind": "",
+      "diagram_code": "",
+      "tags": [
+        "qa",
+        "bootstrap5",
+        "jquery",
+        "upgrade",
+        "checklist"
+      ],
+      "is_pinned": false,
+      "sort_order": 25,
+      "subtasks": [
+        {
+          "title": "Test page with jquery-migrate and fix console warnings",
+          "details": "Replace deprecated `.live()`, `.bind()`, `.size()`, `.andSelf()`, and shorthand event aliases.",
+          "command_hint": ""
+        },
+        {
+          "title": "Convert data-toggle, data-target, and data-dismiss to data-bs-*",
+          "details": "Check buttons, tabs, accordions, dropdowns, modals, and tooltips.",
+          "command_hint": ""
+        },
+        {
+          "title": "Replace dropped BS3/BS4 classes with BS5 equivalents",
+          "details": "Update `pull-right`, `ml-*`/`mr-*`, `pl-*`/`pr-*`, `input-prepend`, `.panel`, `.custom-select`, `.badge-*`, and `.close`.",
+          "command_hint": ""
+        },
+        {
+          "title": "Update modal and dropdown JS calls to vanilla BS5 API",
+          "details": "Use `bootstrap.Modal.getOrCreateInstance(el)` and `bootstrap.Dropdown.getOrCreateInstance(el)`.",
+          "command_hint": "bootstrap.Modal.getOrCreateInstance(document.getElementById('myModal')).show()"
+        },
+        {
+          "title": "Switch DataTables to dataTables.bootstrap5 assets",
+          "details": "Confirm pagination icons, search box alignment, and action dropdowns work after sorting and filtering (`draw.dt`).",
+          "command_hint": ""
+        },
+        {
+          "title": "Move dynamic table button handlers to closest-parent delegation",
+          "details": "Replace per-row handlers or `$(document).on` with container-scoped `.on()` plus namespaces.",
+          "command_hint": ""
+        },
+        {
+          "title": "Verify nested modals and body scroll behavior",
+          "details": "Open and close stacked modals and check scrolling stays unlocked on the page behind them.",
+          "command_hint": ""
+        },
+        {
+          "title": "Test .needs-validation forms and verify POSTed name attributes",
+          "details": "Make sure required feedback displays cleanly and uniPaaS still receives every expected field name.",
+          "command_hint": ""
+        },
+        {
+          "title": "Check responsive breakpoints and duplicate listeners",
+          "details": "Verify desktop/tablet/mobile layouts and run `getEventListeners($0)` in DevTools Console on key buttons.",
+          "command_hint": "getEventListeners($0)"
+        }
+      ]
+    },
+    {
+      "slug": "unipaas-sql-performance-and-gateway-rules",
+      "title": "uniPaaS / Magic xpa SQL Server Performance Rules",
+      "section": "standards",
+      "subcategory": "uniPaaS & SQL",
+      "seed_version": 2,
+      "summary": "Key rules bridging Magic's record-loop model with SQL Server's set-based optimizer: data types, Link Join, Direct SQL, locking, and stats.",
+      "content_md": "Magic builds dynamic SQL from your task Range, Locate, and Link definitions. Most severe slowdowns come from mismatched types, deep link chains, or filtering in Magic expressions instead of SQL `WHERE`.\n\n## Rules to Follow\n\n| Area | Rule | Why |\n| :--- | :--- | :--- |\n| Type & Length Match | Match Magic Attribute, Picture, and Stored As (`Alpha`/`VARCHAR` vs `Unicode`/`NVARCHAR`) to the SQL column exactly. | Prevents `CONVERT_IMPLICIT` which disables index seeks and causes full table scans. |\n| Link Join vs Link Query | Use `Link Join` to push joins to SQL Server (keep chains under ~6 tables). Avoid chatty `Link Query` calls inside large batch loops. | Cuts round-trips dramatically while avoiding bloated query optimizer plans. |\n| Direct SQL (`Ctrl+Q`) | Use for complex joins, CTEs, aggregations, and bulk updates/deletes. | Note: Magic does not dynamically rewrite `ORDER BY` on Direct SQL tasks, so sort inside your SQL query or temp table. |\n| Range & Locate | Put filters on indexed leading columns and avoid expression-only task filters for big tables. | Keeps filtering inside SQL `WHERE` instead of pulling thousands of rows over the network. |\n| Transactions & Locking | Keep transaction scope as short as possible (never open across user input prompts). Match `PNNA` locking practices and access tables in consistent order across batches. | Cuts blocking chains and deadlocks. |\n| `Check Existence` | Review database `Check Existence` settings in production. | Avoids extra existence probes behind every task open. |\n| Small Lookup Tasks | Mark small, frequently read reference tasks/tables appropriately (e.g., Resident where safe). | Stops repeated identical queries per record. |\n| Index Statistics | Schedule regular `UPDATE STATISTICS` and index maintenance alongside matching gateway drivers. | Magic's generated queries depend on accurate SQL Server stats for good plans. |\n",
+      "code_snippet": "",
+      "code_language": "",
+      "diagram_kind": "",
+      "diagram_code": "",
+      "tags": [
+        "unipaas",
+        "magic-xpa",
+        "sql",
+        "performance",
+        "link-join",
+        "locking"
+      ],
+      "is_pinned": true,
+      "sort_order": 25,
+      "subtasks": []
+    },
+    {
+      "slug": "unipaas-slow-program-triage-flow",
+      "title": "uniPaaS + SQL Slow Program Triage Flow",
+      "section": "flows",
+      "subcategory": "Performance",
+      "seed_version": 2,
+      "summary": "Step-by-step workflow to isolate a slow Magic screen or batch by capturing generated SQL, reading Logical Reads, and checking links or locks.",
+      "content_md": "Measure first, change one thing at a time, and re-measure Logical Reads before calling a tuning fix done. Lowering Logical Reads (8 KB pages read from memory/disk) is the most reliable indicator that a query got faster.",
+      "code_snippet": "-- Measure baseline IO and elapsed CPU time in SSMS before and after tuning\nSET STATISTICS IO ON;\nSET STATISTICS TIME ON;\n\n-- Paste the captured uniPaaS SQL query here and run with Actual Execution Plan (Ctrl+M)\nSELECT TOP 50 jobID, jobBookedDate, jobStatus\nFROM dJobs\nWHERE jobBookedDate >= '2026-01-01'\n  AND jobBookedDate <  '2027-01-01';\n\nSET STATISTICS IO OFF;\nSET STATISTICS TIME OFF;",
+      "code_language": "sql",
+      "diagram_kind": "workflow",
+      "diagram_code": "{\"v\": 1, \"title\": \"uniPaaS + SQL Slow Program Triage Flow\", \"background\": \"grid\", \"nodes\": [{\"id\": \"p1\", \"shape\": \"pill\", \"label\": \"1. Measure Baseline\", \"subtitle\": \"Time + exact filters\", \"x\": 40, \"y\": 118, \"w\": 168, \"h\": 60, \"color\": \"emerald\"}, {\"id\": \"p2\", \"shape\": \"rect\", \"label\": \"2. Capture SQL\", \"subtitle\": \"Activity Mon / WhoIs\", \"x\": 268, \"y\": 112, \"w\": 180, \"h\": 72, \"color\": \"blue\"}, {\"id\": \"p3\", \"shape\": \"cylinder\", \"label\": \"3. Stats IO & Plan\", \"subtitle\": \"SSMS Ctrl+M + IO ON\", \"x\": 496, \"y\": 108, \"w\": 168, \"h\": 82, \"color\": \"teal\"}, {\"id\": \"p4\", \"shape\": \"diamond\", \"label\": \"4. Scan / Implicit?\", \"subtitle\": \"Check Plan Explorer\", \"x\": 724, \"y\": 96, \"w\": 160, \"h\": 96, \"color\": \"amber\"}, {\"id\": \"p5\", \"shape\": \"rect\", \"label\": \"Fix SARG / Type / Idx\", \"subtitle\": \"Match VARCHAR/NVARCHAR\", \"x\": 714, \"y\": 248, \"w\": 180, \"h\": 72, \"color\": \"violet\"}, {\"id\": \"p6\", \"shape\": \"rect\", \"label\": \"5. Check Magic Links\", \"subtitle\": \"Loops, Direct SQL, PNNA\", \"x\": 952, \"y\": 112, \"w\": 180, \"h\": 72, \"color\": \"slate\"}, {\"id\": \"p7\", \"shape\": \"pill\", \"label\": \"6. Re-Measure Reads\", \"subtitle\": \"Confirm lower IO\", \"x\": 1180, \"y\": 118, \"w\": 168, \"h\": 60, \"color\": \"emerald\"}], \"edges\": [{\"id\": \"e1\", \"from\": \"p1\", \"to\": \"p2\", \"label\": \"\", \"style\": \"solid\", \"arrow\": \"forward\", \"color\": \"emerald\", \"fromPort\": \"right\", \"toPort\": \"left\"}, {\"id\": \"e2\", \"from\": \"p2\", \"to\": \"p3\", \"label\": \"\", \"style\": \"solid\", \"arrow\": \"forward\", \"color\": \"blue\", \"fromPort\": \"right\", \"toPort\": \"left\"}, {\"id\": \"e3\", \"from\": \"p3\", \"to\": \"p4\", \"label\": \"\", \"style\": \"solid\", \"arrow\": \"forward\", \"color\": \"emerald\", \"fromPort\": \"right\", \"toPort\": \"left\"}, {\"id\": \"e4\", \"from\": \"p4\", \"to\": \"p5\", \"label\": \"Yes\", \"style\": \"dashed\", \"arrow\": \"forward\", \"color\": \"violet\", \"fromPort\": \"bottom\", \"toPort\": \"top\"}, {\"id\": \"e5\", \"from\": \"p5\", \"to\": \"p7\", \"label\": \"Re-test\", \"style\": \"solid\", \"arrow\": \"forward\", \"color\": \"violet\", \"fromPort\": \"right\", \"toPort\": \"bottom\"}, {\"id\": \"e6\", \"from\": \"p4\", \"to\": \"p6\", \"label\": \"No\", \"style\": \"solid\", \"arrow\": \"forward\", \"color\": \"slate\", \"fromPort\": \"right\", \"toPort\": \"left\"}, {\"id\": \"e7\", \"from\": \"p6\", \"to\": \"p7\", \"label\": \"Tuned\", \"style\": \"solid\", \"arrow\": \"forward\", \"color\": \"emerald\", \"fromPort\": \"right\", \"toPort\": \"left\"}]}",
+      "tags": [
+        "unipaas",
+        "sql",
+        "performance",
+        "triage",
+        "execution-plan"
+      ],
+      "is_pinned": false,
+      "sort_order": 55,
+      "subtasks": [
+        {
+          "title": "Record baseline time and exact filter parameters",
+          "details": "Note tenant DB size, user role, screen/modal path, and elapsed seconds.",
+          "command_hint": ""
+        },
+        {
+          "title": "Capture the generated SQL query",
+          "details": "Use Magic Activity Monitor, temporary staging ExternalLogFile, or `sp_WhoIsActive` while running the task.",
+          "command_hint": "EXEC sp_WhoIsActive @get_live_execution_plan = 1, @get_additional_info = 1;"
+        },
+        {
+          "title": "Run query in SSMS with IO stats and Actual Execution Plan",
+          "details": "Enable `Ctrl+M` in SSMS or open the `.sqlplan` in Plan Explorer and note Logical Reads.",
+          "command_hint": "SET STATISTICS IO ON; SET STATISTICS TIME ON;"
+        },
+        {
+          "title": "Check plan for CONVERT_IMPLICIT, Scans, Key Lookups, and Sorts",
+          "details": "Flag any function wrapping a column in `WHERE` or `VARCHAR` vs `NVARCHAR` mismatch.",
+          "command_hint": ""
+        },
+        {
+          "title": "Inspect the Magic task for chatty links or client-side filters",
+          "details": "Check for expression-only filters pulling extra rows or `Link Query` running inside large batch loops.",
+          "command_hint": ""
+        },
+        {
+          "title": "Check blocking chains, transaction scope, and PNNA locking",
+          "details": "Verify transactions do not stay open during user prompts and batch jobs touch tables in consistent order.",
+          "command_hint": ""
+        },
+        {
+          "title": "Re-measure Logical Reads and screen time after the change",
+          "details": "Confirm both SQL reads and end-to-end screen response improved.",
+          "command_hint": ""
+        }
+      ]
+    },
+    {
+      "slug": "sql-sargable-and-execution-plan-tuning",
+      "title": "SQL Server SARGability, Covering Indexes & Optional Filters",
+      "section": "sql",
+      "subcategory": "Performance",
+      "seed_version": 2,
+      "summary": "Rewrite non-SARGable WHERE clauses for index seeks, avoid implicit conversions and parameter sniffing, add covering indexes, and check STRING_AGG version support.",
+      "content_md": "A predicate is **SARGable** (Search Argument-Able) when SQL Server can seek straight into an index instead of scanning every row.\n\n## Common Traps\n\n- **Functions on columns in `WHERE`:** `YEAR(col)`, `LEFT(col, 3)`, and `CONVERT(DATE, col)` block index seeks. Rewrite as date/prefix ranges.\n- **Implicit conversion:** Comparing a `VARCHAR` column against an `NVARCHAR` parameter (`N'abc'`) forces SQL Server to convert every row.\n- **Optional filter anti-pattern:** `WHERE (@Param IS NULL OR Col = @Param)` causes stale plans when parameter values vary widely. Use `sp_executesql` dynamic SQL or targeted `IF/ELSE` branches (or `OPTION (RECOMPILE)` when frequency is modest).\n- **Scalar UDFs & cursors:** Prefer set-based queries or Inline Table-Valued Functions (iTVFs) that the optimizer can inline.\n- **SQL Server version check:** Use `STRING_AGG()` on SQL Server 2017+; keep `STUFF(... FOR XML PATH(''))` on SQL Server 2014 databases.\n",
+      "code_snippet": "-- 1. SARGable date range (BAD vs GOOD)\n-- BAD:  WHERE YEAR(jobBookedDate) = 2026\n-- GOOD:\nSELECT jobID, jobBookedDate\nFROM dJobs\nWHERE jobBookedDate >= '2026-01-01'\n  AND jobBookedDate <  '2027-01-01';\n\n-- 2. SARGable prefix search (BAD vs GOOD)\n-- BAD:  WHERE LEFT(cusCode, 3) = 'VIP'\n-- GOOD:\nSELECT cusID, cusCode\nFROM mCustomers\nWHERE cusCode LIKE 'VIP%';\n\n-- 3. Dynamic optional filters avoiding parameter sniffing\nDECLARE @CustomerID INT = NULL;\nDECLARE @Status     REAL = 4.0;\nDECLARE @Sql NVARCHAR(MAX) = N'SELECT jobID, jobStatus FROM dJobs WHERE 1 = 1';\n\nIF @CustomerID IS NOT NULL\n    SET @Sql += N' AND jobCustomerID = @CustomerID';\nIF @Status IS NOT NULL\n    SET @Sql += N' AND jobStatus = @Status';\n\nEXEC sp_executesql\n    @Sql,\n    N'@CustomerID INT, @Status REAL',\n    @CustomerID = @CustomerID,\n    @Status     = @Status;\n\n-- 4. Covering index to eliminate Key Lookups on hot reads\nCREATE NONCLUSTERED INDEX IX_dJobs_BookedDate_Cov\nON dJobs (jobBookedDate, jobStatus)\nINCLUDE (jobCustomerID, jobLocNo, jobWorkType);\n\n-- 5. String aggregation (SQL Server 2017+)\n-- Older SQL 2014 databases should continue using STUFF(... FOR XML PATH('')).\nSELECT\n    jadJobID,\n    STRING_AGG(RTRIM(regFullName), ', ') WITHIN GROUP (ORDER BY regFullName) AS AssignedUsers\nFROM dJobAssigned\nINNER JOIN dRegisteredUsers ON regUserID = jadAssigned\nWHERE jadActive = 1\nGROUP BY jadJobID;",
+      "code_language": "sql",
+      "diagram_kind": "",
+      "diagram_code": "",
+      "tags": [
+        "sql",
+        "sargable",
+        "indexes",
+        "execution-plan",
+        "string-agg",
+        "performance"
+      ],
+      "is_pinned": true,
+      "sort_order": 15,
+      "subtasks": []
+    },
+    {
+      "slug": "sql-temp-tables-locks-and-concurrency",
+      "title": "SQL Temp Tables vs Table Variables, RCSI & Deadlocks",
+      "section": "sql",
+      "subcategory": "Performance & Concurrency",
+      "seed_version": 2,
+      "summary": "When to pick #temp vs @table, why WITH (NOLOCK) bites, enabling RCSI check, NOT EXISTS vs NOT IN, and reading Extended Events deadlock XML.",
+      "content_md": "## `#TempTable` vs `@TableVar`\n\n| Trait | `#TempTable` | `@TableVar` |\n| :--- | :--- | :--- |\n| Statistics | Yes (accurate row estimates and plans) | No (poor estimates on larger sets) |\n| Indexes | Can add clustered and non-clustered indexes | Inline PK/unique only |\n| Transactions | Rolls back cleanly with transaction | Survives transaction rollback |\n| Recompiles | May trigger recompiles as stats change | Generally avoids recompiles |\n| Best for | Larger sets (`> 100` rows), joins, aggregations | Tiny sets (`< 100` rows), small procedural lists |\n\n## Concurrency Tips\n\n- **Avoid `WITH (NOLOCK)` as a reflex:** It can return dirty reads, skip rows, or duplicate rows during page splits. Prefer fixing indexes, shortening transactions, or evaluating **Read Committed Snapshot Isolation (RCSI)** at the database level so readers do not block writers.\n- **Prefer `NOT EXISTS` over `NOT IN`:** If the subquery returns even one `NULL`, `NOT IN` returns zero rows.\n- **Deadlock prevention:** Make batch jobs and stored procedures update shared tables in the same deterministic order.\n",
+      "code_snippet": "-- 1. Check whether RCSI is enabled on databases\nSELECT name, is_read_committed_snapshot_on, snapshot_isolation_state_desc\nFROM sys.databases\nORDER BY name;\n\n-- 2. Safe NOT EXISTS (avoids the NOT IN NULL trap)\nSELECT j.jobID\nFROM dJobs j\nWHERE NOT EXISTS (\n    SELECT 1\n    FROM dJobAssigned a\n    WHERE a.jadJobID = j.jobID AND a.jadActive = 1\n);\n\n-- 3. Active blocking chains (native DMV, zero installs required)\nSELECT\n    r.session_id,\n    r.blocking_session_id,\n    r.status,\n    r.wait_type,\n    r.wait_time / 1000.0 AS wait_seconds,\n    r.total_elapsed_time / 1000.0 AS elapsed_seconds,\n    DB_NAME(r.database_id) AS db_name,\n    SUBSTRING(\n        st.text,\n        (r.statement_start_offset / 2) + 1,\n        ((CASE r.statement_end_offset WHEN -1 THEN DATALENGTH(st.text) ELSE r.statement_end_offset END - r.statement_start_offset) / 2) + 1\n    ) AS running_sql\nFROM sys.dm_exec_requests r\nCROSS APPLY sys.dm_exec_sql_text(r.sql_handle) st\nWHERE r.session_id > 50\nORDER BY r.blocking_session_id DESC, r.total_elapsed_time DESC;\n\n-- 4. Pull recent deadlock XML reports from system_health Extended Events\nSELECT TOP 10\n    target_data.value('(event/@timestamp)[1]', 'datetime2') AS event_time_utc,\n    target_data.query('(event/data/value/deadlock)[1]') AS deadlock_graph\nFROM (\n    SELECT CAST(xet.target_data AS XML) AS xdata\n    FROM sys.dm_xe_session_targets xet\n    INNER JOIN sys.dm_xe_sessions xe ON xe.address = xet.event_session_address\n    WHERE xe.name = 'system_health'\n      AND xet.target_name = 'ring_buffer'\n) raw_data\nCROSS APPLY xdata.nodes('RingBufferTarget/event[@name=\"xml_deadlock_report\"]') AS n(target_data)\nORDER BY event_time_utc DESC;",
+      "code_language": "sql",
+      "diagram_kind": "",
+      "diagram_code": "",
+      "tags": [
+        "sql",
+        "temp-table",
+        "rcsi",
+        "deadlocks",
+        "extended-events",
+        "concurrency"
+      ],
+      "is_pinned": false,
+      "sort_order": 55,
+      "subtasks": []
+    },
+    {
+      "slug": "sql-live-monitoring-whoisactive-and-blitz",
+      "title": "SQL Live Triage: sp_WhoIsActive, sp_Blitz & Native DMVs",
+      "section": "sql",
+      "subcategory": "Diagnostics",
+      "seed_version": 2,
+      "summary": "Quick calls for sp_WhoIsActive, Brent Ozar First Responder Kit, and a zero-install DMV query for top logical-read queries.",
+      "content_md": "Community procedures are free to install in a DBA/admin database (check internal approval before installing on customer servers). When they are not installed, use the native DMV fallback at the bottom.\n\n- **`sp_WhoIsActive`:** Instant view of live queries, waits, tempdb usage, blocking leaders, and live execution plans.\n- **`sp_Blitz`:** Server and database health check for misconfigurations.\n- **`sp_BlitzCache`:** Ranks cached plans by CPU, logical reads, duration, or memory grants and flags implicit conversions.\n- **`sp_BlitzIndex`:** Shows missing, unused, duplicate, and oversized indexes.\n",
+      "code_snippet": "-- 1. sp_WhoIsActive (live blockers + execution plan)\nEXEC sp_WhoIsActive\n    @find_block_leaders = 1,\n    @get_live_execution_plan = 1,\n    @get_additional_info = 1;\n\n-- 2. First Responder Kit (if installed)\nEXEC sp_Blitz @CheckUserDatabaseObjects = 0;\nEXEC sp_BlitzCache @SortOrder = 'reads', @Top = 10;\nEXEC sp_BlitzIndex @DatabaseName = '<DB_NAME>';\n\n-- 3. Zero-install native DMV: top 15 queries by total logical reads\nSELECT TOP 15\n    qs.execution_count,\n    qs.total_logical_reads,\n    qs.total_logical_reads / NULLIF(qs.execution_count, 0) AS avg_logical_reads,\n    qs.total_elapsed_time / 1000.0 AS total_elapsed_ms,\n    qs.last_execution_time,\n    DB_NAME(st.dbid) AS db_name,\n    SUBSTRING(\n        st.text,\n        (qs.statement_start_offset / 2) + 1,\n        ((CASE qs.statement_end_offset WHEN -1 THEN DATALENGTH(st.text) ELSE qs.statement_end_offset END - qs.statement_start_offset) / 2) + 1\n    ) AS query_text\nFROM sys.dm_exec_query_stats qs\nCROSS APPLY sys.dm_exec_sql_text(qs.sql_handle) st\nORDER BY qs.total_logical_reads DESC;",
+      "code_language": "sql",
+      "diagram_kind": "",
+      "diagram_code": "",
+      "tags": [
+        "sql",
+        "whoisactive",
+        "sp-blitz",
+        "dmv",
+        "monitoring",
+        "diagnostics"
+      ],
+      "is_pinned": false,
+      "sort_order": 45,
+      "subtasks": []
+    },
+    {
+      "slug": "tools-frontend-jquery-bootstrap5-devtools",
+      "title": "Frontend Dev Tools: jQuery, Bootstrap 5 & DevTools",
+      "section": "tools",
+      "subcategory": "Frontend Tools",
+      "seed_version": 2,
+      "summary": "Practical free browser tools, migration utilities, cheat sheets, and responsive preview apps for jQuery and Bootstrap 5 work.",
+      "content_md": "| Tool | Purpose |\n| :--- | :--- |\n| Chrome / Edge DevTools | Elements, Network payloads, Performance long-task flame graph, Event Listener Breakpoints, Snippets |\n| `jquery-migrate` plugin | Logs exact deprecation warnings when moving legacy pages onto jQuery 3.x |\n| `coliff/bootstrap-5-migrate-tool` | CLI script that automates BS4 to BS5 class and `data-bs-*` replacements in HTML templates |\n| Bootstrap 5 CheatSheet (`themes.guide` / `themeselection`) | Fast visual lookup for BS5 utility and layout classes |\n| Bootstrap Icons + SVGOMG | Official BS5 icon set plus SVG optimizer to shrink navbar/logo assets |\n| Responsively App | Free desktop app showing mobile, tablet, and desktop breakpoints side by side |\n| WebAIM Contrast Checker / Lighthouse | Checks WCAG contrast after theme variable overrides and audits page weight |\n",
+      "code_snippet": "// Run inside Chrome / Edge DevTools Console after selecting an element ($0)\n\n// 1. Inspect native and jQuery event listeners attached to selected node\ngetEventListeners($0);\n$._data($0, 'events'); // jQuery internal event map\n\n// 2. Check DOM node count (watch bloat on large DataTables pages)\ndocument.querySelectorAll('*').length;\n\n// 3. Quick timing around a heavy UI function\nconsole.time('render');\n// call function here\nconsole.timeEnd('render');\n\n// 4. Find duplicate element IDs on the current page\n(function () {\n    var seen = {}, dupes = [];\n    document.querySelectorAll('[id]').forEach(function (el) {\n        if (seen[el.id]) dupes.push(el.id);\n        seen[el.id] = true;\n    });\n    console.log('Duplicate IDs:', dupes);\n})();",
+      "code_language": "javascript",
+      "diagram_kind": "",
+      "diagram_code": "",
+      "tags": [
+        "tools",
+        "jquery",
+        "bootstrap5",
+        "devtools",
+        "frontend"
+      ],
+      "is_pinned": false,
+      "sort_order": 15,
+      "subtasks": []
+    },
+    {
+      "slug": "tools-sql-server-and-unipaas-backend",
+      "title": "Backend Dev Tools: SQL Server & uniPaaS / Magic xpa",
+      "section": "tools",
+      "subcategory": "Backend Tools",
+      "seed_version": 2,
+      "summary": "Curated free SQL Server add-ins, execution plan analyzers, PowerShell DBA modules, and Magic uniPaaS/xpa inspection tools.",
+      "content_md": "## SQL Server Tools\n\n| Tool | Cost / Notes | Purpose |\n| :--- | :--- | :--- |\n| SSMS + Query Store | Free (Microsoft) | Main IDE, `Ctrl+M` Actual Execution Plan, Live Query Statistics, regression tracking |\n| Plan Explorer (SentryOne / SolarWinds) | Free | Cleaner execution plan graphs, highlights estimated vs actual row misses |\n| Redgate SQL Search | Free SSMS add-in | Instant text search across tables, columns, procs, views, and dependencies |\n| Poor Man's T-SQL Formatter | Free SSMS / VS Code | Standardizes messy SQL indentation and keyword casing |\n| `sp_WhoIsActive` (Adam Machanic) | Free script | Real-time running queries, waits, tempdb, and blocking chains |\n| First Responder Kit (`sp_Blitz*`) | Free scripts | Server health check, top cached queries, and index diagnostics |\n| SQL Server Extended Events | Built-in | Lightweight replacement for SQL Profiler (`system_health` captures deadlocks) |\n| VS Code `mssql` & SQL Database Projects | Free | Cross-platform query editor and source-controlled declarative schemas |\n| `dbatools` PowerShell module | Free OSS | Scripted backups, restores, DB migrations, and login checks |\n\n## uniPaaS / Magic xpa Tools\n\n| Tool | Purpose |\n| :--- | :--- |\n| Magic Optimizer | Static analysis for unindexed links, unused programs/columns, and missing range expressions |\n| uniPaaS Activity Monitor | Live trace of SQL statements generated by a running Magic task |\n| Broker Monitor | Live engine health, elapsed request times, and failed-request spikes |\n| myFLO Help Center Database Map | Built-in table, column impact, Range/Locate link, and converted T-SQL explorer |\n",
+      "code_snippet": "",
+      "code_language": "",
+      "diagram_kind": "",
+      "diagram_code": "",
+      "tags": [
+        "tools",
+        "sql",
+        "ssms",
+        "unipaas",
+        "magic-optimizer",
+        "plan-explorer"
+      ],
+      "is_pinned": true,
+      "sort_order": 12,
+      "subtasks": []
+    },
+    {
+      "slug": "lessons-modernizing-legacy-web-and-sql",
+      "title": "Pragmatic Tips for Upgrading Legacy jQuery, Bootstrap & SQL",
+      "section": "lessons",
+      "subcategory": "Modernization",
+      "seed_version": 2,
+      "summary": "Keep upgrades small, measure before and after, fix indexes before reaching for NOLOCK, and check SQL version compatibility.",
+      "content_md": "- **Upgrade one screen or modal at a time.** Run `jquery-migrate` in staging first so console warnings guide each edit before switching assets globally.\n- **Shrink inline JS incrementally.** When editing an old page, move inline `onclick` and global `$(document).on` handlers to closest-container delegation and `data-bs-*` attributes on the section you already touched.\n- **Fix the root cause instead of adding `WITH (NOLOCK)`.** Dirty reads and duplicate rows hide real problems; inspect execution plans for `CONVERT_IMPLICIT` mismatches, missing indexes, and long-running transactions first.\n- **Always capture a before/after number.** Record `SET STATISTICS IO, TIME ON` Logical Reads for SQL tweaks and Chrome DevTools Performance timings for heavy DataTables screens.\n- **Check the target SQL Server version.** Confirm whether a customer database is on SQL Server 2014 before introducing 2017+ syntax like `STRING_AGG()` or `TRIM()`.\n",
+      "code_snippet": "",
+      "code_language": "",
+      "diagram_kind": "",
+      "diagram_code": "",
+      "tags": [
+        "lessons",
+        "jquery",
+        "bootstrap5",
+        "sql",
+        "modernization"
+      ],
+      "is_pinned": false,
+      "sort_order": 40,
       "subtasks": []
     }
   ]
