@@ -53,8 +53,11 @@ def test_dev_playbook_seed_structure_and_zero_secrets():
     # assert data["version"] >= 2
     # assert len(items) >= 55
     # Gene - Dec, 23, 2026: Verify v4 TortoiseSVN team standard pack
-    assert data["version"] >= 4
-    assert len(items) >= 62
+    # assert data["version"] >= 4
+    # assert len(items) >= 62
+    # Gene - Dec 23, 2026: Verify v5 server discovery pack
+    assert data["version"] >= 5
+    assert len(items) >= 73
 
     sections_present = {i["section"] for i in items}
     assert sections_present == VALID_SECTIONS
@@ -78,7 +81,9 @@ def test_dev_playbook_seed_structure_and_zero_secrets():
                 assert e["color"] in VALID_EDGE_COLORS
 
     # assert wf_count >= 8
-    assert wf_count >= 9
+    # assert wf_count >= 9
+    # Gene - Dec 23, 2026: v5 adds 3 workflow runbooks (PDF, Gmail/O365, CI/CD)
+    assert wf_count >= 12
     assert len(by_slug["new-server-and-tenant-setup-flow"]["subtasks"]) >= 8
     assert len(by_slug["windows-server-2022-web-server-setup-flow"]["subtasks"]) >= 12
     assert len(by_slug["staging-update-flow"]["subtasks"]) >= 6
@@ -93,6 +98,18 @@ def test_dev_playbook_seed_structure_and_zero_secrets():
         "windows-server-2022-web-server-setup-flow",
         "server-2022-pdf-com-and-tls-troubleshooting",
         "snippet-tortoisesvn-team-workflow",
+        # Gene - Dec 23, 2026: v5 server-discovered Dev Playbook entries
+        "htmltopdf-python-selenium-setup-and-cli",
+        "gmail-and-o365-python-email-setup-flow",
+        "myflohelp-cicd-deploy-and-rollback-flow",
+        "chips-merge-tags-and-frontend-standards",
+        "unipaas-sql-types-and-conversion-routine-5",
+        "myflo-api-dotnet8-isolation-and-pr-rules",
+        "flutter-offline-v2-architecture-and-flavors",
+        "chips-adminscripts-utility-catalog",
+        "sql-job-lifecycle-audit-tables-query",
+        "windows-server-setup-gui-and-python-launcher-fixes",
+        "myflo-ftp-automation-runbook",
     ):
         assert required_slug in by_slug
     assert "TortoiseSVN" in by_slug["staging-update-flow"]["code_snippet"]
@@ -148,6 +165,16 @@ def test_dev_playbook_seed_structure_and_zero_secrets():
         r"myflostaging\.myflo\.com\.au",
         r"\bKomal\b",
         r"\bMichael\b",
+        # Gene - Dec 23, 2026: Guard additional server hostnames, org IDs, and local profile paths
+        r"web20",
+        r"web23",
+        r"web24",
+        r"mail3\.enets",
+        r"myserv-api\.rentokil",
+        r"myflo-e7c42",
+        r"1sy6uyKFBtGm4uO1cvLNxPC3ASQL0v4WKZrXxdQDOfrs",
+        r"myFLODev",
+        r"Users\\+developer1",
         r"\u2014",
         r"\u2013",
     ]
@@ -457,3 +484,36 @@ def test_dev_playbook_v3_to_v4_updates_untouched_builtins_only(isolated_env):
     assert "TortoiseSVN" in items_by_slug["staging-update-flow"]["code_snippet"]
     assert "git pull" not in items_by_slug["staging-update-flow"]["code_snippet"]
     assert items_by_slug["snippet-git-everyday-workflows"]["title"] == "My Custom Git Notes"
+
+
+# Gene - Dec 23, 2026: Verify v4 -> v5 upgrade appends new items without resurrecting deleted v4 items
+def test_dev_playbook_v4_to_v5_incremental_upgrade(isolated_env):
+    from app.database import db_session
+    from app.init_db import DEV_PLAYBOOK_SEED_VERSION_KEY, initialize_database, seed_default_dev_playbook
+
+    client, _ = isolated_env
+    _login_super_admin(client)
+
+    seed_data = json.loads(SEED_PATH.read_text(encoding="utf-8"))
+    v5_slugs = {i["slug"] for i in seed_data["items"] if int(i.get("seed_version") or 1) == 5}
+    assert len(v5_slugs) == 11
+
+    with db_session() as conn:
+        conn.execute(
+            "INSERT OR REPLACE INTO app_settings (key, value, updated_at) VALUES (?, '4', '2026-12-23T00:00:00Z')",
+            (DEV_PLAYBOOK_SEED_VERSION_KEY,),
+        )
+        conn.execute("DELETE FROM dev_playbook_items WHERE slug = 'snippet-tortoisesvn-team-workflow'")
+        placeholders = ", ".join("?" for _ in v5_slugs)
+        conn.execute(f"DELETE FROM dev_playbook_items WHERE slug IN ({placeholders})", tuple(v5_slugs))
+
+    initialize_database(seed_welcome=False)
+
+    after_v5 = {i["slug"] for i in client.get("/api/v1/dev-playbook").json()["items"]}
+    assert v5_slugs.issubset(after_v5)
+    assert "snippet-tortoisesvn-team-workflow" not in after_v5
+
+    with db_session() as conn:
+        second_run = seed_default_dev_playbook(conn, "2026-12-23T00:00:00Z")
+    assert second_run["skipped"] is True
+    assert second_run["seeded"] == 0

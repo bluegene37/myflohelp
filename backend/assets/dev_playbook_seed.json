@@ -1,5 +1,5 @@
 {
-  "version": 4,
+  "version": 5,
   "items": [
     {
       "slug": "ui-button-colors-and-alerts",
@@ -2060,6 +2060,385 @@
       ],
       "is_pinned": true,
       "sort_order": 75,
+      "subtasks": []
+    },
+    {
+      "slug": "htmltopdf-python-selenium-setup-and-cli",
+      "title": "HTML-to-PDF Python Service Setup, Repair & CLI Reference",
+      "section": "flows",
+      "subcategory": "PDF & Printing",
+      "seed_version": 5,
+      "summary": "1-click Windows Server setup and repair for the Selenium Chrome/Edge HTML-to-PDF service, shared temp permissions, air-gapped drivers, dual logs, and Print Studio CLI args.",
+      "content_md": "Use this runbook to install or repair the Python HTML-to-PDF converter under `AdminScripts\\htmltopdfpy\\`.\n\n## 1-Click Setup Scripts\n\n- `setup_windows_server.bat --enable`: checks Python 3.12, repairs `py.exe` and `C:\\Windows\\py.ini`, sets shared temp permissions, installs `selenium` and `webdriver-manager`, and runs `htmltopdf.py --check`.\n- `install_new_server.ps1`: downloads Python 3.12.8 for All Users if missing, grants `C:\\Temp` permissions, installs `requirements.txt`, and runs the self-test.\n\n## Browsers & Air-Gapped Drivers\n\n- Uses Google Chrome first and falls back to Microsoft Edge (Chromium), which ships on Windows Server 2016, 2019, 2022, and 2025.\n- On servers without outbound internet access, place matching `chromedriver.exe` or `msedgedriver.exe` inside `AdminScripts\\htmltopdfpy\\drivers\\`. That folder is checked before `PATH`, local caches, and `webdriver-manager`.\n\n## Shared Temp Permissions & Dual Logs\n\nGrant Full Control using language-independent Windows SIDs (`*S-1-1-0` Everyone, `*S-1-5-32-545` Users, `*S-1-5-11` Authenticated Users, `*S-1-5-32-568` IIS_IUSRS) on:\n\n- `C:\\Temp`\n- `C:\\Temp\\python_html2pdf_error_logs`\n- `C:\\Temp\\selenium_cache`\n- `C:\\Temp\\wdm_cache`\n- `C:\\Windows\\Temp\\python_html2pdf_error_logs`\n\nDaily logs write to both `C:\\Windows\\Temp\\python_html2pdf_error_logs\\YYYY-MM-DD.log` and `C:\\Temp\\python_html2pdf_error_logs\\YYYY-MM-DD.log` so any logged-in user or service can read them.\n\n## CLI Arguments\n\n| Script | Arguments |\n| :--- | :--- |\n| `htmltopdf.py` | `--check` for diagnostics, or `<htmlsource> <pdflocation> <headerJobID> <headerTitle> <pLandScape> <pDisplayHeaderFooter> [headerImagePath] [tempfolderlocation]` |\n| `htmltopdf_studio.py` | Same 8 args plus optional 9th arg `[metaJsonPath]` supporting `paperSize` (`A4`/`Letter`), `orientation`, `margins`, `marginUnit`, `displayHeaderFooter`, letterhead header/footer images and CSS, page numbers, BPAY footer, `jsDelayMs`, and `emulateMedia` |\n\n> [!WARNING]\n> Restart `uniPaaS 1.9 Broker` in `services.msc` after changing Machine `PATH` or `PY_PYTHON=3.12` so running engines pick up the updated environment.\n",
+      "code_snippet": "# 1. 1-click batch setup & repair (run as Administrator)\nC:\\Data\\Websites\\<AppName>\\AdminScripts\\htmltopdfpy\\setup_windows_server.bat --enable\n\n# 2. PowerShell 1-click setup (downloads Python 3.12.8 if missing)\npowershell -ExecutionPolicy Bypass -File \"C:\\Data\\Websites\\<AppName>\\AdminScripts\\htmltopdfpy\\install_new_server.ps1\"\n\n# 3. Grant shared multi-user NTFS permissions via Windows SIDs\nicacls \"C:\\Temp\" /grant \"*S-1-1-0:(OI)(CI)F\" \"*S-1-5-32-545:(OI)(CI)F\" \"*S-1-5-11:(OI)(CI)F\" \"*S-1-5-32-568:(OI)(CI)F\" /T /Q\nicacls \"C:\\Windows\\Temp\\python_html2pdf_error_logs\" /grant \"*S-1-1-0:(OI)(CI)F\" \"*S-1-5-32-545:(OI)(CI)F\" \"*S-1-5-11:(OI)(CI)F\" \"*S-1-5-32-568:(OI)(CI)F\" /T /Q\n\n# 4. Health check & self-test\npython C:/Data/Websites/<AppName>/AdminScripts/htmltopdfpy/htmltopdf.py --check\n\n# 5. Standard 8-arg conversion test (htmltopdf.py)\npython C:/Data/Websites/<AppName>/AdminScripts/htmltopdfpy/htmltopdf.py \"https://example.com\" \"C:/Temp/test123.pdf\" \"123456\" \"TEST TITLE\" \"False\" \"True\" \"\" \"C:/Temp\"\n\n# 6. Studio 9-arg conversion test with letterhead metadata JSON\npython C:/Data/Websites/<AppName>/AdminScripts/htmltopdfpy/htmltopdf_studio.py \"C:/Temp/doc.html\" \"C:/Temp/doc.pdf\" \"123456\" \"INVOICE\" \"False\" \"True\" \"\" \"C:/Temp\" \"C:/Temp/meta.json\"",
+      "code_language": "powershell",
+      "diagram_kind": "workflow",
+      "diagram_code": "{\"v\": 1, \"title\": \"HTML-to-PDF Python Setup & Repair Flow\", \"background\": \"grid\", \"nodes\": [{\"id\": \"h1\", \"shape\": \"pill\", \"label\": \"1. Run 1-Click Setup\", \"subtitle\": \"Admin CMD or PS\", \"x\": 40, \"y\": 120, \"w\": 168, \"h\": 60, \"color\": \"emerald\"}, {\"id\": \"h2\", \"shape\": \"rect\", \"label\": \"2. Fix Py 3.12 & py.ini\", \"subtitle\": \"Machine PATH + launcher\", \"x\": 268, \"y\": 114, \"w\": 176, \"h\": 72, \"color\": \"blue\"}, {\"id\": \"h3\", \"shape\": \"rect\", \"label\": \"3. Grant Temp SID Perms\", \"subtitle\": \"C:\\\\Temp + Windows\\\\Temp\", \"x\": 496, \"y\": 114, \"w\": 176, \"h\": 72, \"color\": \"teal\"}, {\"id\": \"h4\", \"shape\": \"rect\", \"label\": \"4. Selenium / Drivers\", \"subtitle\": \"Chrome, Edge, or offline\", \"x\": 724, \"y\": 114, \"w\": 176, \"h\": 72, \"color\": \"violet\"}, {\"id\": \"h5\", \"shape\": \"diamond\", \"label\": \"5. --check Passes?\", \"subtitle\": \"Creates test PDF\", \"x\": 952, \"y\": 104, \"w\": 156, \"h\": 92, \"color\": \"amber\"}, {\"id\": \"h6\", \"shape\": \"pill\", \"label\": \"6. Restart Broker\", \"subtitle\": \"Pick up PATH & PY_PYTHON\", \"x\": 1168, \"y\": 120, \"w\": 168, \"h\": 60, \"color\": \"emerald\"}], \"edges\": [{\"id\": \"e1\", \"from\": \"h1\", \"to\": \"h2\", \"label\": \"\", \"style\": \"solid\", \"arrow\": \"forward\", \"color\": \"emerald\", \"fromPort\": \"right\", \"toPort\": \"left\"}, {\"id\": \"e2\", \"from\": \"h2\", \"to\": \"h3\", \"label\": \"\", \"style\": \"solid\", \"arrow\": \"forward\", \"color\": \"blue\", \"fromPort\": \"right\", \"toPort\": \"left\"}, {\"id\": \"e3\", \"from\": \"h3\", \"to\": \"h4\", \"label\": \"\", \"style\": \"solid\", \"arrow\": \"forward\", \"color\": \"blue\", \"fromPort\": \"right\", \"toPort\": \"left\"}, {\"id\": \"e4\", \"from\": \"h4\", \"to\": \"h5\", \"label\": \"\", \"style\": \"solid\", \"arrow\": \"forward\", \"color\": \"violet\", \"fromPort\": \"right\", \"toPort\": \"left\"}, {\"id\": \"e5\", \"from\": \"h5\", \"to\": \"h6\", \"label\": \"Pass\", \"style\": \"solid\", \"arrow\": \"forward\", \"color\": \"emerald\", \"fromPort\": \"right\", \"toPort\": \"left\"}, {\"id\": \"e6\", \"from\": \"h5\", \"to\": \"h4\", \"label\": \"Add driver\", \"style\": \"dashed\", \"arrow\": \"forward\", \"color\": \"rose\", \"fromPort\": \"top\", \"toPort\": \"top\"}]}",
+      "tags": [
+        "pdf",
+        "python",
+        "selenium",
+        "htmltopdf",
+        "chrome",
+        "edge",
+        "windows-server"
+      ],
+      "is_pinned": true,
+      "sort_order": 25,
+      "subtasks": [
+        {
+          "title": "Open Command Prompt or PowerShell as Administrator",
+          "details": "Elevation is required for Machine PATH, py.ini, and NTFS permissions.",
+          "command_hint": ""
+        },
+        {
+          "title": "Run setup_windows_server.bat --enable (or install_new_server.ps1)",
+          "details": "Installs or repairs Python 3.12 and dependencies from AdminScripts\\htmltopdfpy\\.",
+          "command_hint": "setup_windows_server.bat --enable"
+        },
+        {
+          "title": "Verify PY_PYTHON=3.12 and C:\\Windows\\py.ini",
+          "details": "Confirm `py --version` and `python --version` both report Python 3.12.x.",
+          "command_hint": "py --version && python --version"
+        },
+        {
+          "title": "Verify shared NTFS permissions on C:\\Temp and Windows\\Temp logs",
+          "details": "Confirm Everyone, Users, Authenticated Users, and IIS_IUSRS have Full Control.",
+          "command_hint": "icacls \"C:\\Temp\\python_html2pdf_error_logs\""
+        },
+        {
+          "title": "Check Chrome/Edge or drop offline driver into drivers\\",
+          "details": "Air-gapped servers need matching chromedriver.exe or msedgedriver.exe in AdminScripts\\htmltopdfpy\\drivers\\.",
+          "command_hint": ""
+        },
+        {
+          "title": "Run htmltopdf.py --check self-test",
+          "details": "Confirm RESULT: [PASS] and test_diagnostic.pdf exceeds 1 KB.",
+          "command_hint": "python C:/Data/Websites/<AppName>/AdminScripts/htmltopdfpy/htmltopdf.py --check"
+        },
+        {
+          "title": "Confirm dual daily log files are written",
+          "details": "Check today's YYYY-MM-DD.log under both C:\\Temp and C:\\Windows\\Temp.",
+          "command_hint": ""
+        },
+        {
+          "title": "Restart uniPaaS 1.9 Broker service",
+          "details": "Pick up any updated Machine PATH or PY_PYTHON variables.",
+          "command_hint": "services.msc"
+        }
+      ]
+    },
+    {
+      "slug": "gmail-and-o365-python-email-setup-flow",
+      "title": "Gmail & O365 Python Email Setup & Token Flow",
+      "section": "flows",
+      "subcategory": "Email & Integrations",
+      "seed_version": 5,
+      "summary": "Server setup for Gmail and O365 Python mail scripts: ODBC Driver 17, conflict-free pip packages, shared log folders, configfile.json, and OAuth token generation.",
+      "content_md": "Server mail scripts live under `AdminScripts\\myfloScripts\\python\\`:\n\n- `emailGmailPython\\`: `gmailEmailAll.py`, `createTokens.py`, `configfile.json`, `setup_windows_server.bat`, `install_new_server.ps1`, `credentials\\`, `tokens\\`.\n- `emailO365Python\\`: `readingEmails.py`, `sendingEmails.py`, `o365_token.txt`.\n\n## Prerequisites & Packages\n\n- Python 3.12 installed for All Users and VC++ 2015-2022 x64 Redistributable.\n- **Microsoft ODBC Driver 17 for SQL Server (x64)**.\n- Install the Gmail packages below without legacy `webdriver-manager` pins that can downgrade `selenium`.\n- Create and grant shared NTFS permissions to `C:\\Temp\\gmail_email_all_log` and `C:\\Temp\\gmail_create_token_log`.\n\n## `configfile.json` & OAuth Rules\n\n- `iniPath`: `//<FILESERVER>/files/INI/<AppName>.ini`\n- `port`: `\"1433\"`\n- `DonotaddTrustedconnection`: `false`\n- `drivername`: `\"ODBC Driver 17 for SQL Server\"`\n- Save the downloaded Google OAuth client JSON in `credentials\\` named after the email system group code (`<emcGroupCode>`). Keep real credentials and tokens out of SVN and Git.\n- Confirm outbound HTTPS port `443` reaches `oauth2.googleapis.com` and `gmail.googleapis.com`.\n- Restart `uniPaaS 1.9 Broker` if Machine `PATH` or `PY_PYTHON=3.12` changed during setup.\n",
+      "code_snippet": "# 1. 1-click setup or read-only diagnostic check\nC:\\Data\\Websites\\<AppName>\\AdminScripts\\myfloScripts\\python\\emailGmailPython\\setup_windows_server.bat\nsetup_windows_server.bat --check\npowershell -ExecutionPolicy Bypass -File \"C:\\Data\\Websites\\<AppName>\\AdminScripts\\myfloScripts\\python\\emailGmailPython\\install_new_server.ps1\" -CheckOnly\n\n# 2. Conflict-free Gmail pip install (does not downgrade selenium)\npython -m pip install \"google-api-python-client>=2.166.0\" \"google-auth>=2.34.0\" \"google-auth-httplib2>=0.2.0\" \"google-auth-oauthlib>=1.2.1\" \"pyodbc>=5.1.0\" \"aiofiles>=24.1.0\" \"python-dateutil>=2.9.0.post0\"\n\n# 3. Verify ODBC SQL Server driver\npython -c \"import pyodbc; print(pyodbc.drivers())\"\n\n# 4. Generate OAuth token and run a test send\npy createTokens.py <sysSystemID> <emcGroupCode>\npy gmailEmailAll.py <sysSystemID> yes",
+      "code_language": "powershell",
+      "diagram_kind": "workflow",
+      "diagram_code": "{\"v\": 1, \"title\": \"Gmail & O365 Python Email Setup Flow\", \"background\": \"grid\", \"nodes\": [{\"id\": \"g1\", \"shape\": \"pill\", \"label\": \"1. Py 3.12 & VC++ x64\", \"subtitle\": \"All Users install\", \"x\": 40, \"y\": 120, \"w\": 168, \"h\": 60, \"color\": \"emerald\"}, {\"id\": \"g2\", \"shape\": \"cylinder\", \"label\": \"2. ODBC Driver 17\", \"subtitle\": \"x64 SQL Server driver\", \"x\": 268, \"y\": 110, \"w\": 168, \"h\": 80, \"color\": \"blue\"}, {\"id\": \"g3\", \"shape\": \"rect\", \"label\": \"3. Shared Log Dirs\", \"subtitle\": \"C:\\\\Temp\\\\gmail_*_log\", \"x\": 496, \"y\": 114, \"w\": 176, \"h\": 72, \"color\": \"teal\"}, {\"id\": \"g4\", \"shape\": \"rect\", \"label\": \"4. Conflict-Free Pip\", \"subtitle\": \"Keep selenium intact\", \"x\": 724, \"y\": 114, \"w\": 176, \"h\": 72, \"color\": \"violet\"}, {\"id\": \"g5\", \"shape\": \"doc\", \"label\": \"5. Config & Creds\", \"subtitle\": \"iniPath + group JSON\", \"x\": 952, \"y\": 112, \"w\": 176, \"h\": 76, \"color\": \"amber\"}, {\"id\": \"g6\", \"shape\": \"pill\", \"label\": \"6. Token & Test Send\", \"subtitle\": \"createTokens + yes\", \"x\": 1180, \"y\": 120, \"w\": 168, \"h\": 60, \"color\": \"emerald\"}], \"edges\": [{\"id\": \"e1\", \"from\": \"g1\", \"to\": \"g2\", \"label\": \"\", \"style\": \"solid\", \"arrow\": \"forward\", \"color\": \"emerald\", \"fromPort\": \"right\", \"toPort\": \"left\"}, {\"id\": \"e2\", \"from\": \"g2\", \"to\": \"g3\", \"label\": \"\", \"style\": \"solid\", \"arrow\": \"forward\", \"color\": \"blue\", \"fromPort\": \"right\", \"toPort\": \"left\"}, {\"id\": \"e3\", \"from\": \"g3\", \"to\": \"g4\", \"label\": \"\", \"style\": \"solid\", \"arrow\": \"forward\", \"color\": \"blue\", \"fromPort\": \"right\", \"toPort\": \"left\"}, {\"id\": \"e4\", \"from\": \"g4\", \"to\": \"g5\", \"label\": \"\", \"style\": \"solid\", \"arrow\": \"forward\", \"color\": \"violet\", \"fromPort\": \"right\", \"toPort\": \"left\"}, {\"id\": \"e5\", \"from\": \"g5\", \"to\": \"g6\", \"label\": \"\", \"style\": \"solid\", \"arrow\": \"forward\", \"color\": \"emerald\", \"fromPort\": \"right\", \"toPort\": \"left\"}]}",
+      "tags": [
+        "gmail",
+        "o365",
+        "email",
+        "python",
+        "odbc",
+        "oauth"
+      ],
+      "is_pinned": false,
+      "sort_order": 75,
+      "subtasks": [
+        {
+          "title": "Confirm Python 3.12 and VC++ 2015-2022 x64 are installed",
+          "details": "Required before installing ODBC Driver 17 and Python packages.",
+          "command_hint": "python --version"
+        },
+        {
+          "title": "Install Microsoft ODBC Driver 17 for SQL Server (x64)",
+          "details": "Confirm `ODBC Driver 17 for SQL Server` appears in pyodbc.drivers().",
+          "command_hint": "python -c \"import pyodbc; print(pyodbc.drivers())\""
+        },
+        {
+          "title": "Create and grant shared access on Gmail log folders",
+          "details": "Create `C:\\Temp\\gmail_email_all_log` and `C:\\Temp\\gmail_create_token_log` with IIS_IUSRS and Users Full Control.",
+          "command_hint": ""
+        },
+        {
+          "title": "Install conflict-free Gmail pip packages",
+          "details": "Use minimum bounds without pinning an older webdriver-manager version.",
+          "command_hint": "setup_windows_server.bat --check"
+        },
+        {
+          "title": "Update configfile.json iniPath and stage OAuth credentials",
+          "details": "Point iniPath to the tenant Magic INI and place credentials JSON under credentials\\ named by group code.",
+          "command_hint": ""
+        },
+        {
+          "title": "Generate token and run test send",
+          "details": "Verify token JSON writes under tokens\\ and email send completes without errors.",
+          "command_hint": "py createTokens.py <sysSystemID> <emcGroupCode>"
+        },
+        {
+          "title": "Check outbound port 443 and restart uniPaaS 1.9 Broker",
+          "details": "Verify reachability to oauth2.googleapis.com:443 and gmail.googleapis.com:443.",
+          "command_hint": "Test-NetConnection oauth2.googleapis.com -Port 443"
+        }
+      ]
+    },
+    {
+      "slug": "myflohelp-cicd-deploy-and-rollback-flow",
+      "title": "MyFloHelp CI/CD Pipeline, Hot Backup & Rollback Flow",
+      "section": "flows",
+      "subcategory": "Help Center Ops",
+      "seed_version": 5,
+      "summary": "Automated GitHub Actions test, Rust scanner build, self-hosted Windows deploy, hot SQLite backup, health probe, and rollback procedure for MyFloHelp.",
+      "content_md": "Pushing or merging to `main` triggers the automated pipeline to test, build, back up, and deploy MyFloHelp to `<WEB_HOST>`.\n\n## Pipeline Stages\n\n1. **Auto Release Version:** bumps `version.json` and `frontend/package.json` on `main`.\n2. **CI (`ubuntu-latest`):** runs `pytest -v`, validates `deploy/*.ps1` PowerShell AST syntax, builds the Vue 3 SPA (`npm ci && npm run build`), and packages the release bundle.\n3. **Scanner Build (`windows-latest`):** runs `cargo test --locked && cargo build --release --locked` to produce `unipaas-scanner.exe`.\n4. **CD (`[self-hosted, windows, <WEB_HOST>]`):** runs on `main` pushes or manual `workflow_dispatch` (never on pull requests). Target server needs no Node.js or Git.\n\n## What Deploy Preserves & Stores\n\n- Preserves `.env`, `data\\`, `backups\\`, and `.venv\\`.\n- Reinstalls `.venv` packages only when `backend\\requirements.txt` SHA-256 changes.\n- Runs idempotent `python -m app.init_db`, starts `MyFloHelpCenter` (auto-detects NSSM, Windows Service, or Scheduled Task), and checks `http://127.0.0.1:<port>/api/health` plus SPA `/`. Restores the rollback snapshot automatically if startup or health checks fail.\n- Manual dispatch inputs: `skip_deploy`, `force_pip_install`, `skip_backup`.\n\n| Artifact | Location under `<INSTALL_DIR>` |\n| :--- | :--- |\n| Last deploy metadata | `data\\logs\\last-deploy.json` |\n| App logs | `data\\logs\\app.log` |\n| Pre-deploy hot backups (14-day retention) | `backups\\myflo-help-backup-*.zip` |\n| Code rollback snapshots (last 3 kept) | `_releases\\rollback-*` |\n",
+      "code_snippet": "# Run on <WEB_HOST> as Administrator\nSet-Location <INSTALL_DIR>\n\n# List available rollback snapshots\npowershell -ExecutionPolicy Bypass -File deploy\\rollback-<host>.ps1 -ListOnly\n\n# Roll back to the latest snapshot\npowershell -ExecutionPolicy Bypass -File deploy\\rollback-<host>.ps1\n\n# Roll back to a specific snapshot\npowershell -ExecutionPolicy Bypass -File deploy\\rollback-<host>.ps1 -SnapshotName rollback-YYYYMMDD-HHMMSS\n\n# Create a manual hot SQLite + media backup\npowershell -ExecutionPolicy Bypass -File deploy\\backup.ps1\n\n# Run idempotent schema & seed initialization manually\nPush-Location backend; ..\\.venv\\Scripts\\python.exe -m app.init_db; Pop-Location",
+      "code_language": "powershell",
+      "diagram_kind": "workflow",
+      "diagram_code": "{\"v\": 1, \"title\": \"MyFloHelp CI/CD Deploy & Rollback Flow\", \"background\": \"grid\", \"nodes\": [{\"id\": \"c1\", \"shape\": \"pill\", \"label\": \"1. Push to main\", \"subtitle\": \"Merged change\", \"x\": 40, \"y\": 120, \"w\": 152, \"h\": 60, \"color\": \"emerald\"}, {\"id\": \"c2\", \"shape\": \"rect\", \"label\": \"2. Bump & CI Build\", \"subtitle\": \"pytest, Vue, Rust bin\", \"x\": 244, \"y\": 114, \"w\": 176, \"h\": 72, \"color\": \"blue\"}, {\"id\": \"c3\", \"shape\": \"cylinder\", \"label\": \"3. Backup & Snapshot\", \"subtitle\": \"Hot zip + last 3 kept\", \"x\": 472, \"y\": 110, \"w\": 168, \"h\": 80, \"color\": \"slate\"}, {\"id\": \"c4\", \"shape\": \"rect\", \"label\": \"4. Stop & Sync Code\", \"subtitle\": \"Keep .env, data, .venv\", \"x\": 692, \"y\": 114, \"w\": 176, \"h\": 72, \"color\": \"teal\"}, {\"id\": \"c5\", \"shape\": \"rect\", \"label\": \"5. init_db & Start\", \"subtitle\": \"MyFloHelpCenter svc\", \"x\": 920, \"y\": 114, \"w\": 172, \"h\": 72, \"color\": \"violet\"}, {\"id\": \"c6\", \"shape\": \"diamond\", \"label\": \"6. /api/health OK?\", \"subtitle\": \"Local + SPA probe\", \"x\": 1144, \"y\": 104, \"w\": 156, \"h\": 92, \"color\": \"amber\"}, {\"id\": \"c7\", \"shape\": \"pill\", \"label\": \"Live\", \"subtitle\": \"Log last-deploy.json\", \"x\": 1144, \"y\": 10, \"w\": 156, \"h\": 56, \"color\": \"emerald\"}, {\"id\": \"c8\", \"shape\": \"note\", \"label\": \"Auto Rollback\", \"subtitle\": \"Restore snapshot & start\", \"x\": 1134, \"y\": 246, \"w\": 176, \"h\": 72, \"color\": \"rose\"}], \"edges\": [{\"id\": \"e1\", \"from\": \"c1\", \"to\": \"c2\", \"label\": \"\", \"style\": \"solid\", \"arrow\": \"forward\", \"color\": \"emerald\", \"fromPort\": \"right\", \"toPort\": \"left\"}, {\"id\": \"e2\", \"from\": \"c2\", \"to\": \"c3\", \"label\": \"\", \"style\": \"solid\", \"arrow\": \"forward\", \"color\": \"blue\", \"fromPort\": \"right\", \"toPort\": \"left\"}, {\"id\": \"e3\", \"from\": \"c3\", \"to\": \"c4\", \"label\": \"\", \"style\": \"solid\", \"arrow\": \"forward\", \"color\": \"slate\", \"fromPort\": \"right\", \"toPort\": \"left\"}, {\"id\": \"e4\", \"from\": \"c4\", \"to\": \"c5\", \"label\": \"\", \"style\": \"solid\", \"arrow\": \"forward\", \"color\": \"blue\", \"fromPort\": \"right\", \"toPort\": \"left\"}, {\"id\": \"e5\", \"from\": \"c5\", \"to\": \"c6\", \"label\": \"\", \"style\": \"solid\", \"arrow\": \"forward\", \"color\": \"violet\", \"fromPort\": \"right\", \"toPort\": \"left\"}, {\"id\": \"e6\", \"from\": \"c6\", \"to\": \"c7\", \"label\": \"Pass\", \"style\": \"solid\", \"arrow\": \"forward\", \"color\": \"emerald\", \"fromPort\": \"top\", \"toPort\": \"bottom\"}, {\"id\": \"e7\", \"from\": \"c6\", \"to\": \"c8\", \"label\": \"Fail\", \"style\": \"dashed\", \"arrow\": \"forward\", \"color\": \"rose\", \"fromPort\": \"bottom\", \"toPort\": \"top\"}]}",
+      "tags": [
+        "cicd",
+        "github-actions",
+        "deploy",
+        "rollback",
+        "backup",
+        "myflohelp"
+      ],
+      "is_pinned": false,
+      "sort_order": 85,
+      "subtasks": [
+        {
+          "title": "Run local pytest and frontend npm run build",
+          "details": "Catch Python, seed, and Vite build errors before pushing.",
+          "command_hint": "pytest backend/tests -v && npm run build"
+        },
+        {
+          "title": "Watch Auto Release Version, CI, and Rust scanner jobs",
+          "details": "Verify version.json bumped and unipaas-scanner.exe compiled cleanly.",
+          "command_hint": ""
+        },
+        {
+          "title": "Confirm pre-deploy hot backup created in backups\\",
+          "details": "Check a fresh myflo-help-backup-*.zip exists (14-day retention).",
+          "command_hint": ""
+        },
+        {
+          "title": "Verify init_db and /api/health return 200",
+          "details": "Confirm SPA root loads and new features or seeds appear.",
+          "command_hint": ""
+        },
+        {
+          "title": "Check data\\logs\\last-deploy.json",
+          "details": "Record the deployed commit SHA and version number.",
+          "command_hint": ""
+        },
+        {
+          "title": "Keep rollback command ready after risky schema changes",
+          "details": "List snapshots with `-ListOnly` before rolling back if issues appear.",
+          "command_hint": "powershell -ExecutionPolicy Bypass -File deploy\\rollback-<host>.ps1 -ListOnly"
+        }
+      ]
+    },
+    {
+      "slug": "chips-merge-tags-and-frontend-standards",
+      "title": "Chips Merge Tags, Local Libraries & UI Standards",
+      "section": "standards",
+      "subcategory": "Chips HTML & UI",
+      "seed_version": 5,
+      "summary": "Rules for immutable Magic xpa merge tags, commenting legacy code safely, compact 2-row filter bars, modal buttons, Select2 lifecycle, local Chips JS versions, and localhost testing.",
+      "content_md": "## Immutable Magic xpa Merge Tags\n\nNever split across lines, reformat, or comment out any merge tag:\n\n- Variable tags: `<!$MG_*>`\n- Conditionals: `<!$MGIF_*>`, `<!$MGELSE>`, `<!$MGENDIF>`\n- Loops & includes: `<!$MGREPEAT>`, `<!$MGENDREPEAT>`, `<!$MGINCLUDE>`, `<!$MGENDINCLUDE>`\n\nReplace or remove merge tags directly when needed, never wrap them in HTML comments. When replacing legacy HTML or JS without merge tags, comment out the old block with a date-prefixed comment instead of deleting it, and avoid double-commenting already commented blocks.\n\n## Bootstrap 5 UI Rules in Chips\n\n- **Compact 2-row `#SearchOptions` bar:** use `<div class=\"d-flex flex-wrap align-items-center gap-2\">` across 2 horizontal rows instead of stacking 4+ vertical rows (Row 1: Department + search inputs; Row 2: Date + Status + Quote Status).\n- **Modals:** use `<h3>` (`<h3 class=\"modal-title\">`) for modal headings and `class=\"btn btn-outline-secondary\"` for close/cancel buttons.\n- **Legacy class swaps:** convert Glyphicons (`<i class=\"icon-*\">`) to Font Awesome (`fa fa-*`) and `.navbar.navbar-inverse` to `.navbar.navbar-expand-lg.navbar-dark.bg-dark`.\n\n## Local `scripts/` Library Versions\n\n| Library / Module | Local File(s) |\n| :--- | :--- |\n| jQuery / Migrate / UI | `jquery-3.7.1.min.js`, `jquery-migrate-3.5.2.min.js`, `jquery-ui-1.14.1.min.js` |\n| Bootstrap 5 & Autocomplete | `bootstrap.bundle.min.js`, `bootstrap5-autocomplete.min.js` |\n| DataTables 2.x | `dataTables.2.3.8.min.js`, `dataTables.bootstrap5.2.3.8.min.js` |\n| Vue / Charts / Canvas | `vue-3.5.17.global.prod.min.js`, `apexcharts.min.js`, `fabric-latest.min.js` |\n| Mobility & Shared Helpers | `jquery.mobile-1.4.5.min.js`, `global.js`, `globalLite.js`, `mob-global.js`, `myFlo_API_2.0.js` |\n| Studio & Payment Subfolders | `scripts\\dashboard-studio\\`, `scripts\\print-studio\\`, `scripts\\Stripe\\` |\n\n## Localhost Live Server Testing\n\nOpen Chips pages through the live IIS ISAPI requester so merge tags evaluate properly (do not open raw `.html` files directly):\n\n- Home / Dashboard: `http://localhost/uniScripts/mgrqispi.dll?APPNAME=MyFlo&PRGNAME=master&ARGUMENTS=-AHOME`\n- Job Details: `http://localhost/uniScripts/mgrqispi.dll?APPNAME=MyFlo&PRGNAME=master&ARGUMENTS=-ALITEJOBDETAIL&jobid=<ID>`\n- Mobile Web: `http://localhost/uniScripts/mgrqispi.dll?APPNAME=MyFlo&PRGNAME=WebHomeMob&ARGUMENTS=-ATRUE`\n",
+      "code_snippet": "// Safe dynamic Select2 initialization inside a Bootstrap 5 modal\nfunction initModalSelect2(selector, modalSelector) {\n    function bind() {\n        var $el = $(selector);\n        if (!$el.length) return;\n        if ($el.data('select2')) {\n            $el.select2('destroy');\n        }\n        $el.select2({\n            dropdownParent: $(modalSelector),\n            minimumResultsForSearch: 0,\n            width: '100%'\n        });\n    }\n    if ($.fn.select2) {\n        bind();\n    } else {\n        $.getScript('/scripts/select2.min.js', bind);\n    }\n}\n\n/* Match Bootstrap 5 38px input height for Select2:\n.select2-container--default .select2-selection--single {\n    height: 38px !important;\n    line-height: 28px !important;\n}\n*/\n\n/* Compact 2-row #SearchOptions pattern (HTML):\n<div id=\"SearchOptions\" class=\"d-flex flex-column gap-2\">\n    <div class=\"d-flex flex-wrap align-items-center gap-2\"><!-- Row 1: Dept + Search --></div>\n    <div class=\"d-flex flex-wrap align-items-center gap-2\"><!-- Row 2: Date + Status + Quote --></div>\n</div>\n*/",
+      "code_language": "javascript",
+      "diagram_kind": "",
+      "diagram_code": "",
+      "tags": [
+        "chips",
+        "merge-tags",
+        "bootstrap5",
+        "select2",
+        "standards",
+        "localhost"
+      ],
+      "is_pinned": true,
+      "sort_order": 15,
+      "subtasks": []
+    },
+    {
+      "slug": "unipaas-sql-types-and-conversion-routine-5",
+      "title": "uniPaaS SQL Storage Types, Verified Column Spellings & Conversion Routine (5)",
+      "section": "standards",
+      "subcategory": "uniPaaS & Data",
+      "seed_version": 5,
+      "summary": "Schema ownership in uniPaaS Data Repository, Run Conversion Routine (5) step pattern, exact Magic-to-MSSQL column storage types, and verified physical column spellings.",
+      "content_md": "## Schema Ownership Rules\n\n- **New SQL tables:** define new tables inside the **uniPaaS Data Repository** under database `MyFlo` so uniPaaS creates them automatically across tenants. Avoid standalone manual `CREATE TABLE` scripts or EF Core migrations for tenant rollouts.\n- **Alters & extra indexes:** add new columns, column alters, and SQL-only indexes (such as filtered unique indexes) using `Call Run DSQL` inside `Run Conversion Routine (5)` appended as the next sequential step (`NOT abortFlag AND step = N`, incrementing `step = step + 1`, with an author/date Remark and optional `Call Add Whats New` or `Verify`).\n- **Documentation naming:** refer to uniPaaS programs by their Studio program name only. Omit XML file names and raw internal field IDs.\n\n## uniPaaS-to-MSSQL Storage Conventions\n\n| Logical Field | uniPaaS Definition | SQL Server Type & Default |\n| :--- | :--- | :--- |\n| Identity PK | Numeric `8`, Signed Integer Size `4` | `INT IDENTITY` |\n| Date | String Date | `CHAR(8)` `YYYYMMDD` (default `'00000000'` or `'19010101'`) |\n| Time | String Time | `CHAR(6)` `HHMMSS` (default `'000000'`) |\n| Logical | Integer Logical Size `1` | `BIT` / `TINYINT` |\n| Long HTML / JSON / Text | Unicode BLOB | `NVARCHAR(MAX)` |\n\n## Verified Physical Column Spellings (Do Not Rename)\n\nKeep exact column spellings across uniPaaS, .NET API DTOs, and Flutter Hive payloads, including historical typos:\n\n- `mLetterHead.lthDeparmentId`, `mLetterHead.ltmFooter`\n- `dWebPages.wpbWide`, `dWebPages.wpbResponsive`\n- `dWebNavigationPermissions.UserID`, `NodeID`, `Enabled`\n- `dMobileElements.mbeMobileElement`\n- `dPollQuestions.plqCompulsary`, `dPollQuestions.plqResutJobResultCode`\n- `pqlMyfloMatrixQueGroup`, `dJobReportQueLines.jqlactivityID`\n",
+      "code_snippet": "-- Idempotent Call Run DSQL pattern for Run Conversion Routine (5)\n-- Example: add columns matching uniPaaS storage types\nIF COL_LENGTH('dbo.dExampleTable', 'extUpdatedDate') IS NULL\n    ALTER TABLE dbo.dExampleTable\n        ADD extUpdatedDate CHAR(8) NOT NULL CONSTRAINT DF_dExampleTable_extUpdatedDate DEFAULT ('19010101');\n\nIF COL_LENGTH('dbo.dExampleTable', 'extUpdatedTime') IS NULL\n    ALTER TABLE dbo.dExampleTable\n        ADD extUpdatedTime CHAR(6) NOT NULL CONSTRAINT DF_dExampleTable_extUpdatedTime DEFAULT ('000000');\n\nIF COL_LENGTH('dbo.dExampleTable', 'extPayloadJson') IS NULL\n    ALTER TABLE dbo.dExampleTable\n        ADD extPayloadJson NVARCHAR(MAX) NULL;\n\n-- Filtered unique index guard\nIF NOT EXISTS (\n    SELECT 1 FROM sys.indexes\n    WHERE name = 'UX_dExampleTable_ActiveCode'\n      AND object_id = OBJECT_ID('dbo.dExampleTable')\n)\n    CREATE UNIQUE NONCLUSTERED INDEX UX_dExampleTable_ActiveCode\n    ON dbo.dExampleTable (extCode)\n    WHERE extActive = 1;",
+      "code_language": "sql",
+      "diagram_kind": "",
+      "diagram_code": "",
+      "tags": [
+        "unipaas",
+        "sql",
+        "schema",
+        "conversions",
+        "column-names",
+        "data-types"
+      ],
+      "is_pinned": false,
+      "sort_order": 28,
+      "subtasks": []
+    },
+    {
+      "slug": "myflo-api-dotnet8-isolation-and-pr-rules",
+      "title": "MyFloAPI (.NET 8) V2 Contract, Offline Isolation & PR Rules",
+      "section": "standards",
+      "subcategory": ".NET 8 API",
+      "seed_version": 5,
+      "summary": "ASP.NET Core .NET 8 V2 route and X-System-ID contract, strict Offline folder isolation, CDC job offline toggle, and staging PR handoff checklist.",
+      "content_md": "## Stack & V2 Contract\n\n- ASP.NET Core `.NET 8`, EF Core SQL Server, SignalR, Redis (`localhost:6379`), CDC background sync (`CDCService` / `CDCWorker`), WebSockets, and Stripe payment pages.\n- V2 controllers live under `V2Controller\\`, expose `api/v2/[controller]`, inherit `V2ControllerBase`, and require the `X-System-ID` header.\n- Preserve the existing folder name `V2Controller\\JobContollers\\`.\n\n## Offline Parity Isolation Rule\n\nLeave existing live `MyFloAPI` controllers, services, repositories, and models untouched so other clients keep working unchanged. When offline mobile needs a new field, filter, or behavior, copy the needed logic into isolated `Offline\\` folders:\n\n- `V2Controller\\Offline\\`\n- `V2Services\\Offline\\`\n- `V2Repositories\\Offline\\`\n- `V2Models\\Offline\\`\n\nExpose new routes at `api/v2/offline/[controller]`, inherit `V2ControllerBase`, require `X-System-ID`, and register services via a single call to `OfflineServiceCollectionExtensions.AddOfflineServices()` in `Startup.cs`.\n\n## Schema Gate & Offline Job Switch\n\n- Do not run EF Core migrations or direct SQL DDL. Apply MSSQL schema changes in uniPaaS first.\n- Job offline toggle updates `dJobs.jobOfflineStatus` via `PATCH /api/jobs/offline` or `/online`, firing CDC for ahead-of-time job bundle generation.\n\n## Branching & PR Checklist\n\n- Branch off `staging`; do not commit directly to `staging` or `main`.\n- PR description to `staging` should state: what was added (routes, files, DI call), what existing class it was copied from, why it was added (noting zero existing endpoints changed), `X-System-ID` and build/test status, and MSSQL schema impact (`None` if unchanged).\n",
+      "code_snippet": "using Microsoft.AspNetCore.Mvc;\n\nnamespace MyfloAPI.V2Controller.Offline\n{\n    [ApiController]\n    [Route(\"api/v2/offline/[controller]\")]\n    public class OfflineJobsController : V2ControllerBase\n    {\n        private readonly IOfflineJobsService _service;\n\n        public OfflineJobsController(IOfflineJobsService service)\n        {\n            _service = service;\n        }\n\n        [HttpGet(\"{jobId:int}\")]\n        public async Task<IActionResult> GetBundle(int jobId)\n        {\n            var systemId = Request.Headers[\"X-System-ID\"].FirstOrDefault();\n            if (string.IsNullOrWhiteSpace(systemId))\n                return BadRequest(\"Missing X-System-ID header.\");\n\n            var result = await _service.GetBundleAsync(systemId, jobId);\n            return Ok(result);\n        }\n    }\n}\n\n// Startup.cs (single registration line):\n// services.AddOfflineServices();",
+      "code_language": "csharp",
+      "diagram_kind": "",
+      "diagram_code": "",
+      "tags": [
+        "dotnet",
+        "csharp",
+        "api",
+        "v2",
+        "offline",
+        "cdc",
+        "redis",
+        "pr"
+      ],
+      "is_pinned": false,
+      "sort_order": 45,
+      "subtasks": []
+    },
+    {
+      "slug": "flutter-offline-v2-architecture-and-flavors",
+      "title": "MyFlo Offline (Flutter V2) Architecture, Flavors & Windows JDK Guard",
+      "section": "standards",
+      "subcategory": "Flutter Offline",
+      "seed_version": 5,
+      "summary": "V2 Clean Architecture + GetX MVVM + Hive CE + QService outbox rules, native Android productFlavors via tool/build.dart, and protecting global JAVA_HOME for uniPaaS.",
+      "content_md": "## Windows `JAVA_HOME` Guard\n\nGlobal Machine/User `JAVA_HOME` points to `C:\\Magic\\Java\\jdk1.6.0_21`, which Magic uniPaaS 1.9 requires. Never overwrite global `JAVA_HOME` for Flutter or Android builds. Point Flutter at a full JDK 21 (including `jlink.exe`) with `flutter config --jdk-dir`, or override `$env:JAVA_HOME` inside a single PowerShell session only.\n\n## V2 Offline-First Layers (`lib/v2/`)\n\n- Put all new mobile work in `lib/v2/`. Treat V1 (`lib/screens/`, `lib/logic/`, `lib/api/`) as compatibility code.\n- **Presentation:** binds DTOs and `.obs` only; no raw Hive box strings, JSON parsing, or `Dio` calls.\n- **Domain:** use cases compose repositories and return DTOs.\n- **Data:** repositories wrap typed Hive `TableModel` lists and remote datasources.\n- **Hive & Outbox:** register new tables in `hive_tables.dart` and use `getTypedListFor<T>()` / `putTypedListFor<T>()`. Write local Hive first, then enqueue mutations through `QService.request(...)` with accurate `rollbackTables`.\n- Leave permanent `MasterFileController` and `JobController` registered (do not `Get.delete` them).\n\n## Native Android Flavors (`tool/build.dart`)\n\n- Five side-by-side flavors: `<brand>Prod`, `myfloStaging`, `myservProd`, `myservStaging`, `myservTraining` (production brand flavor maps to `com.myflo.offlineapp`).\n- Uses `--flavor` and `--dart-define-from-file=config/flavors/<flavor>.json` with zero Git file mutations and no `flutter clean` when switching brands or environments.\n- CLI positional order is always `<flavor> <action>`.\n\n## Windows Setup Notes\n\n- Create a git-ignored `.env` at repo root (can be empty) because `pubspec.yaml` declares it as an asset.\n- Enable `git config --global core.longpaths true` for long plugin paths.\n- Run `dart run tool/build.dart regen-assets` after updating logos or flavor icon/splash YAML.\n- After `flutter pub get` on Windows, discard CRLF-only diffs on `ios/Runner/GeneratedPluginRegistrant.h/.m`.\n",
+      "code_snippet": "# Point Flutter to JDK 21 without changing global JAVA_HOME\nflutter config --jdk-dir \"<path-to-full-jdk-21>\"\ngit config --global core.longpaths true\n\n# Inspect flavors and preview commands\ndart run tool/build.dart list\ndart run tool/build.dart info myfloStaging\ndart run tool/build.dart myfloStaging run --dry-run\n\n# Run or build Android flavors (positional: <flavor> <action>)\ndart run tool/build.dart myfloStaging run\ndart run tool/build.dart myfloStaging apk-debug\ndart run tool/build.dart <brand>Prod apk --version=2.0.2+1200 --obfuscate\ndart run tool/build.dart myservProd aab --version=1.0.78+1080 --obfuscate --crashlytics-upload\n\n# Regenerate flavor icons/splashes\ndart run tool/build.dart regen-assets --dry-run\ndart run tool/build.dart regen-assets\n\n# Undo Windows CRLF-only churn after flutter pub get\ngit checkout -- ios/Runner/GeneratedPluginRegistrant.h ios/Runner/GeneratedPluginRegistrant.m",
+      "code_language": "bash",
+      "diagram_kind": "",
+      "diagram_code": "",
+      "tags": [
+        "flutter",
+        "dart",
+        "offline",
+        "hive",
+        "flavors",
+        "android",
+        "java-home"
+      ],
+      "is_pinned": false,
+      "sort_order": 55,
+      "subtasks": []
+    },
+    {
+      "slug": "chips-adminscripts-utility-catalog",
+      "title": "Chips AdminScripts & Server Helper Utilities Catalog",
+      "section": "reusable",
+      "subcategory": "Server CLI Tools",
+      "seed_version": 5,
+      "summary": "Inventory of CLI executables, COM DLLs, and scripts under AdminScripts and C:\\ that uniPaaS shells out to for PDF, Excel, email, encryption, barcodes, and quick local restarts.",
+      "content_md": "## PDF & Documents\n\n| Tool | Path | Notes |\n| :--- | :--- | :--- |\n| Selenium HTML-to-PDF | `AdminScripts\\htmltopdfpy\\htmltopdf.py`, `htmltopdf_studio.py` | Headless Chrome/Edge PDF; supports `--check` |\n| wkhtmltopdf | `AdminScripts\\wkhtmltopdf\\bin\\wkhtmltopdf.exe` | Legacy folder `wkhtmltopdfV0_12_4` also kept |\n| pdftk / PrepIPSPDF | `AdminScripts\\pdftk.exe`, `AdminScripts\\PrepIPSPDF.exe` | PDF merge/prep utilities |\n| DocToDocX | `AdminScripts\\DocToDocX.ps1` | Converts legacy Word `.doc` files via Word COM |\n\n## Excel & Data\n\n| Tool | Path | Notes |\n| :--- | :--- | :--- |\n| DBtoXL | `AdminScripts\\DBtoXL\\DBtoXL.exe` | Database export via EPPlus |\n| MyFloExcelForms | `AdminScripts\\MyFloExcelForm\\MyFloExcelForms.exe` | Excel form generation (EPPlus) |\n| MyFloExceltoCsv | `AdminScripts\\MyFloExceltoCsv\\MyFloExceltoCsv.exe` | Fast Excel-to-CSV converter (ExcelDataReader) |\n\n## Email & Cleanup\n\n| Tool | Path | Notes |\n| :--- | :--- | :--- |\n| MyFloEmail | `AdminScripts\\MyFloEmail\\MyFloEmail.exe` | .NET 8 Microsoft Graph mail utility |\n| Gmail / O365 Python | `AdminScripts\\myfloScripts\\python\\emailGmailPython\\`, `emailO365Python\\` | Python mail sync and token tools |\n| Email Cleaners | `AdminScripts\\myfloScripts\\python\\emailCleaner\\`, `go\\emailCleaner\\`, `rust\\email_cleaner\\` | Attachment and empty-folder cleanup scripts |\n| EWS COM / Easymail | `C:\\EWS\\EWSIntegration.dll`, `Easymail Objects` | Exchange Web Services and legacy COM mail |\n\n## API, Cloud, Parsing & Crypto\n\n| Tool | Path | Notes |\n| :--- | :--- | :--- |\n| MyFloCentral | `AdminScripts\\MyFloCentral\\MyFloCentral.exe` | .NET 8 runtime helper |\n| MyFloAPICMD | `AdminScripts\\myFLOAPICMD\\MyFloAPICMD.exe` | CLI API runner (Stripe.net + BouncyCastle) |\n| MyFloEncryption | `AdminScripts\\MyFloEncryption\\MyFloEncryption.exe` | Encryption CLI helper |\n| UrlParser / JSON | `AdminScripts\\urlParser\\UrlParser.exe`, `C:\\myFLOJsonParser\\myFLOJSONParser.dll` | URL parsing and COM JSON parser |\n| XML / HTTP / Cloud | `StripInvalidXML.exe`, `HTTPCall.exe`, `curl.exe`, `azcopy.exe` | Utility CLI binaries in `AdminScripts\\` |\n\n## Media, Barcodes & Archives\n\n- `AdminScripts\\exiftool\\exiftool.exe`, `AdminScripts\\ZBar\\zbarimg.exe`, `AdminScripts\\barcode-scanner-webassembly\\`, `AdminScripts\\7za.exe`, `AdminScripts\\FBZip.exe`.\n\n## COM Bitness Rule\n\n- `myFLOJSONParser.dll`: register with **32-bit** `Framework\\v4.0.30319\\RegAsm.exe`.\n- `EWSIntegration.dll`: register with **64-bit** `Framework64\\v2.0.50727\\regasm`.\n",
+      "code_snippet": "# Local dev only: force-kill hung uniPaaS processes\ntaskkill /f /im uni*\n\n# Re-register 32-bit myFLOJSONParser.dll for uniPaaS\nC:\\Windows\\Microsoft.NET\\Framework64\\v4.0.30319\\RegAsm.exe C:\\myFLOJsonParser\\myFLOJSONParser.dll /unregister\nC:\\Windows\\Microsoft.NET\\Framework\\v4.0.30319\\RegAsm.exe C:\\myFLOJsonParser\\myFLOJSONParser.dll /codebase /tlb myFLOJSONParser\n\n# Register 64-bit EWSIntegration.dll\nC:\\Windows\\Microsoft.NET\\Framework64\\v2.0.50727\\regasm C:\\EWS\\EWSIntegration.dll /codebase /tlb EWSIntegration\n\n# Quick CLI availability checks\ncurl --help\nC:\\Data\\Websites\\<AppName>\\AdminScripts\\wkhtmltopdf\\bin\\wkhtmltopdf.exe --version\npython C:\\Data\\Websites\\<AppName>\\AdminScripts\\htmltopdfpy\\htmltopdf.py --check",
+      "code_language": "powershell",
+      "diagram_kind": "",
+      "diagram_code": "",
+      "tags": [
+        "adminscripts",
+        "cli",
+        "com",
+        "regasm",
+        "excel",
+        "pdf",
+        "email",
+        "reusable"
+      ],
+      "is_pinned": true,
+      "sort_order": 30,
+      "subtasks": []
+    },
+    {
+      "slug": "sql-job-lifecycle-audit-tables-query",
+      "title": "SQL Full Job Lifecycle Activity Audit Query Set",
+      "section": "sql",
+      "subcategory": "Troubleshooting",
+      "seed_version": 5,
+      "summary": "Parameterized date-range SELECT query set spanning 29 core job, work request, history, start/stop, timesheet, notes, media, email/print, system, and checklist tables.",
+      "content_md": "Run this read-only query set when checking data merges, verifying whether a job action populated child and history tables, or comparing records across a date window.\n\nReplace `<YYYY-MM-DD>` before running, and add a `jobID` filter on large production databases so queries return quickly.\n",
+      "code_snippet": "DECLARE @fromdate DATETIME = '<YYYY-MM-DD>';\nDECLARE @todate   DATETIME = '<YYYY-MM-DD>';\n\nSELECT * FROM dWorkRequest WHERE wkrDateCreated > @fromdate;\nSELECT * FROM hWorkRequest WHERE hwkrDateCreated > @fromdate;\nSELECT * FROM dJobs WHERE jobCreatedDate > @fromdate;\nSELECT * FROM hJobs WHERE hjobCreatedDate > @fromdate;\n\nSELECT * FROM dJobActivityDetails WHERE jvdCreatedDate BETWEEN @fromdate AND @todate;\nSELECT * FROM dJobTaskDetails WHERE jtdCreatedDate BETWEEN @fromdate AND @todate;\nSELECT * FROM mJobStartStopLog WHERE jssServerActStartDate > @fromdate;\nSELECT * FROM hJobStartStopHistory WHERE hjsHistoryCreatedDate > @fromdate;\nSELECT * FROM dJobTimeSheet WHERE jtsCreatedDate BETWEEN @fromdate AND @todate;\nSELECT * FROM dJobActivitySolution WHERE jasCreatedDate BETWEEN @fromdate AND @todate;\n\nSELECT * FROM dJobNotes WHERE jbnDate BETWEEN @fromdate AND @todate;\nSELECT * FROM hJobNotes WHERE hjbnHistoryCreatedDate > @fromdate;\nSELECT * FROM dLetterPrintLog WHERE llgSentDate > @fromdate;\nSELECT * FROM dEmailOrPrintHeaderLog WHERE eopCreatedDate > @fromdate;\nSELECT * FROM dCustExtraCostApproved WHERE cxaCreatedDate > @fromdate;\nSELECT * FROM dJobRescheduleDetails WHERE jrdCreatedDate > @fromdate;\nSELECT * FROM djobReschRequest WHERE jrtConfirmedDate > @fromdate;\nSELECT * FROM dJobEquipAllocated WHERE jeaDatePassed > @fromdate;\nSELECT * FROM mJobImage WHERE jimUploadedDate BETWEEN @fromdate AND @todate;\nSELECT * FROM mJobDocuments WHERE jdcUploadedDate BETWEEN @fromdate AND @todate;\nSELECT * FROM mJobAcceptedDetails WHERE jadDate > @fromdate;\nSELECT * FROM dJobBookedDetails WHERE jbdCreatedDate > @fromdate;\nSELECT * FROM hJobWorkTypeBookedDateLog WHERE jwbCreatedDate > @fromdate;\nSELECT * FROM mJobSystems WHERE jssCreatedDate BETWEEN @fromdate AND @todate;\nSELECT * FROM dPollJobAlerts WHERE pjlActionedDate BETWEEN @fromdate AND @todate;\nSELECT * FROM dJobAssigned WHERE jadDateModified BETWEEN @fromdate AND @todate;\nSELECT * FROM dJobAssignedLog WHERE jalDateModified > @fromdate;\nSELECT * FROM mJobConfirmSWMS WHERE jasDate > @fromdate;\nSELECT * FROM dJobChecklist WHERE jchCreatedDate BETWEEN @fromdate AND @todate;",
+      "code_language": "sql",
+      "diagram_kind": "",
+      "diagram_code": "",
+      "tags": [
+        "sql",
+        "audit",
+        "jobs",
+        "history",
+        "merge",
+        "troubleshooting"
+      ],
+      "is_pinned": false,
+      "sort_order": 115,
+      "subtasks": []
+    },
+    {
+      "slug": "windows-server-setup-gui-and-python-launcher-fixes",
+      "title": "Windows Server Setup Automation, LSA Service Right & Python Launcher Fixes",
+      "section": "tools",
+      "subcategory": "Server Automation",
+      "seed_version": 5,
+      "summary": "Windows Server 2022 automation fixes: PowerShell 5.1 for IIS, SeServiceLogonRight, LongPathsEnabled, fixing phantom Python 3.14 py.ini bugs, side-by-side VC++, and local PDF template testing.",
+      "content_md": "Fixes collected from automated Windows Server 2022 setup and repair scripts:\n\n- **Run IIS scripts in PowerShell 5.1:** launch with `powershell.exe` instead of PowerShell 7 (`pwsh`) so `ServerManager` and `Microsoft.Web.Administration` load without edition conflicts.\n- **Service Log On Right:** grant `SeServiceLogonRight` (\"Log on as a service\") to `<WEB_SERVICE_ACCOUNT>` before assigning it to `uniPaaS 1.9 Broker`.\n- **Long paths:** set `LongPathsEnabled = 1` (DWORD) under `HKLM:\\SYSTEM\\CurrentControlSet\\Control\\FileSystem` to lift the 260-character Windows path limit.\n- **Python Launcher (`py.exe`) self-heal:** put `C:\\Program Files\\Python312` and `\\Scripts\\` first in Machine `PATH`, set Machine `PY_PYTHON=3.12`, write `C:\\Windows\\py.ini`, and remove broken phantom `PythonCore\\3.14*` registry entries under `HKLM` and `HKCU`.\n- **Side-by-side C++ & Ghostscript:** VC++ 2013 x86 (needed by `wkhtmltopdf`) installs side by side with VC++ 2015-2022 x64 (needed by ODBC Driver 17 and Python wheels). Ghostscript installs silently with `/S`.\n- **Local visual PDF testing:** render `wkhtmltopdf` and headless Chrome `htmltopdf.py` outputs to PNG pages using PyMuPDF (`pip install pymupdf`, `import fitz`) to compare layouts side by side before deploying template edits.\n",
+      "code_snippet": "# Run in elevated Windows PowerShell 5.1 (powershell.exe)\n\n# 1. Enable Windows long paths (> 260 chars)\nSet-ItemProperty -LiteralPath 'HKLM:\\SYSTEM\\CurrentControlSet\\Control\\FileSystem' -Name 'LongPathsEnabled' -Value 1 -Type DWord\n\n# 2. Put Python 3.12 first in Machine PATH\n$pyDir = 'C:\\Program Files\\Python312'\n$entries = ([Environment]::GetEnvironmentVariable('Path', 'Machine') -split ';') | Where-Object { $_ -and $_ -notmatch 'Python312' }\n[Environment]::SetEnvironmentVariable('Path', (@($pyDir, \"$pyDir\\Scripts\") + $entries) -join ';', 'Machine')\n\n# 3. Force py.exe launcher to 3.12 and remove phantom 3.14 keys\n[Environment]::SetEnvironmentVariable('PY_PYTHON', '3.12', 'Machine')\n[Environment]::SetEnvironmentVariable('PY_PYTHON', '3.12', 'Process')\nRemove-Item 'HKLM:\\SOFTWARE\\Python\\PythonCore\\3.14*' -Recurse -Force -ErrorAction SilentlyContinue\nRemove-Item 'HKCU:\\SOFTWARE\\Python\\PythonCore\\3.14*' -Recurse -Force -ErrorAction SilentlyContinue\nSet-Content -Path 'C:\\Windows\\py.ini' -Value \"[defaults]`r`npython=3.12\" -Force\n\n# 4. Verify active launcher and interpreter\npy --version\npython --version",
+      "code_language": "powershell",
+      "diagram_kind": "",
+      "diagram_code": "",
+      "tags": [
+        "windows-server-2022",
+        "powershell",
+        "python",
+        "py-ini",
+        "long-paths",
+        "iis",
+        "pdf"
+      ],
+      "is_pinned": false,
+      "sort_order": 28,
+      "subtasks": []
+    },
+    {
+      "slug": "myflo-ftp-automation-runbook",
+      "title": "myFLO FTP / FTPS Automation Script Reference",
+      "section": "tools",
+      "subcategory": "Automation Scripts",
+      "seed_version": 5,
+      "summary": "Zero-dependency Python FTP/FTPS uploader with .env secret split, two-phase scan-then-connect queue for slow network shares, .bak size verification, dry-run mode, and Task Scheduler logs.",
+      "content_md": "Script path: `AdminScripts\\myfloScripts\\python\\ftp\\myFLO_FTP_automation.py`. Uses Python 3.7+ standard library modules only (no `pip install` needed).\n\n## Config Split & Priority\n\nPriority order: **CLI flags > `.env` > `config.ini`**.\n\n- `.env` (gitignored secrets): `FTP_ADDRESS`, `FTP_USERNAME`, `FTP_PASSWORD`.\n- `config.ini` (non-sensitive settings): `FTP_DIRECTORY`, `FTP_PORT` (`21` plain FTP, `990` implicit FTPS), `FTP_DAYS_AGO`, `FTP_USE_TLS`, `FTP_TIMEOUT`, `FTP_RETRY_COUNT`, `FTP_RETRY_DELAY`, `FTP_DRY_RUN`, `LOG_DIR`, `LOG_KEEP_DAYS`.\n\n## Two-Phase Queue & Large File Checks\n\n- **Phase 1 (scan only):** walks local or UNC folders and queues matching files by creation date without opening FTP, preventing idle timeouts on slow file shares.\n- **Phase 2 (bulk upload):** opens one FTP/FTPS connection and uploads the queue, checking `ftp.size(filename)` so large `.bak` files upload when missing, skip when remote size matches local, and re-upload when sizes differ.\n\n## Logs & Exit Codes\n\n- Writes daily logs to `<LOG_DIR>\\FTP_logs\\YYYY-MM-DD\\ftp_upload_YYYY-MM-DD.log` and deletes folders older than `LOG_KEEP_DAYS`.\n- Exits `0` when all matched files upload (or dry-run completes), and `1` on any failure so Task Scheduler can alert.\n",
+      "code_snippet": "# First run creates .env and config.ini templates\npy myFLO_FTP_automation.py\n\n# Common date runs\npy myFLO_FTP_automation.py yesterday\npy myFLO_FTP_automation.py today\npy myFLO_FTP_automation.py 3\npy myFLO_FTP_automation.py 2026-03-13\n\n# Dry-run and encrypted FTPS\npy myFLO_FTP_automation.py --dry-run\npy myFLO_FTP_automation.py -n yesterday\npy myFLO_FTP_automation.py --tls\n\n# Override settings from CLI\npy myFLO_FTP_automation.py yesterday `\n    --directory \"C:\\temp\\ftpTest\" `\n    --address \"ftp.example.com\" `\n    --username \"<FTP_USER>\" `\n    --password \"<FTP_PASS>\" `\n    --port \"21\"\n\n# Task Scheduler wrapper run_ftp.bat:\n# @echo off\n# py \"C:\\path\\to\\ftp\\myFLO_FTP_automation.py\"",
+      "code_language": "powershell",
+      "diagram_kind": "",
+      "diagram_code": "",
+      "tags": [
+        "ftp",
+        "ftps",
+        "python",
+        "automation",
+        "backup",
+        "task-scheduler"
+      ],
+      "is_pinned": false,
+      "sort_order": 35,
       "subtasks": []
     }
   ]

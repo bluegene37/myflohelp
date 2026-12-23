@@ -603,6 +603,8 @@
                   <option value="html">HTML</option>
                   <option value="unipaas">uniPaaS</option>
                   <option value="powershell">PowerShell</option>
+                  <!-- Gene - Dec 23, 2026: Add Python option to match seed snippets -->
+                  <option value="python">Python</option>
                   <option value="bash">Bash</option>
                   <option value="git">Git</option>
                   <option value="csharp">C#</option>
