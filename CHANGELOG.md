@@ -2,6 +2,11 @@
 
 Internal developer and admin release history for myFLO Help Center.
 
+## v1.2.28 (2026-12-23) `f0ec485`
+**Update Dev Playbook team workflows to TortoiseSVN and mark Git as personal**
+
+- [infra] Update Dev Playbook team workflows to TortoiseSVN and mark Git as personal
+
 ## v1.2.27 (2026-12-23) `6a3f302`
 **Expand Dev Playbook with jQuery 3, Bootstrap 5, uniPaaS, and SQL Server tips and tools**
 
