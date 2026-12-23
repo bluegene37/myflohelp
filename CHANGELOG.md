@@ -2,6 +2,11 @@
 
 Internal developer and admin release history for myFLO Help Center.
 
+## v1.2.26 (2026-12-23) `cb54d47`
+**Add developer-only Dev Playbook menu with scrubbed sheet gems, sub-tasks, and flow diagrams**
+
+- [feature] Add developer-only Dev Playbook menu with scrubbed sheet gems, sub-tasks, and flow diagrams
+
 ## v1.2.25 (2026-12-22) `d41b209`
 **Remove AI features and Markdown copy/export actions**
 
