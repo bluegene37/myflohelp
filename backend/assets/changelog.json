@@ -2,6 +2,22 @@
   "schema_version": 1,
   "releases": [
     {
+      "version": "1.2.26",
+      "title": "Add developer-only Dev Playbook menu with scrubbed sheet gems, sub-tasks, and flow diagrams",
+      "release_date": "2026-12-23",
+      "commit_sha": "cb54d47",
+      "entry_type": "release",
+      "summary": "",
+      "deploy_notes": "",
+      "changes": [
+        {
+          "tag": "feature",
+          "text": "Add developer-only Dev Playbook menu with scrubbed sheet gems, sub-tasks, and flow diagrams"
+        }
+      ],
+      "build_number": 39
+    },
+    {
       "version": "1.2.25",
       "title": "Remove AI features and Markdown copy/export actions",
       "release_date": "2026-12-22",

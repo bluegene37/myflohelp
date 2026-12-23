@@ -1,5 +1,5 @@
 {
-  "version": 2,
+  "version": 3,
   "items": [
     {
       "slug": "ui-button-colors-and-alerts",
@@ -1911,6 +1911,126 @@
       ],
       "is_pinned": false,
       "sort_order": 40,
+      "subtasks": []
+    },
+    {
+      "slug": "windows-server-2022-web-server-setup-flow",
+      "title": "Windows Server 2022 + IIS + uniPaaS 1.9 Web Server Setup",
+      "section": "flows",
+      "subcategory": "Server Setup",
+      "seed_version": 3,
+      "summary": "Complete build runbook for a new Windows Server 2022 web host: IIS roles, uniPaaS 1.9 server, service account, magic.ini, dual IIS bindings, ISAPI script map, mgrb.ini, add-ons, Python PDF, and .NET 8.",
+      "content_md": "## 1. Stage Installer Files\n\nCopy the myFLO on-site installer zip from `\\\\<FILESERVER>\\Installs\\myFlo-Install-Files` to a temp drive on the new web server. Install WinRAR (or your standard archive tool) using defaults, then extract the bundle.\n\n## 2. IIS & Windows Roles\n\nRun the elevated PowerShell command in the snippet below to install all required features:\n\n| Feature Group | Features |\n| :--- | :--- |\n| Common HTTP | `Web-Static-Content`, `Web-Default-Doc`, `Web-Dir-Browsing`, `Web-Http-Errors` |\n| App Dev | `Web-Asp-Net`, `Web-Net-Ext`, `Web-CGI`, `Web-ISAPI-Ext`, `Web-ISAPI-Filter` |\n| Health & Security | `Web-Http-Logging`, `Web-Request-Monitor`, `Web-Filtering`, `Web-IP-Security` |\n| Perf & Mgmt | `Web-Stat-Compression`, `Web-Mgmt-Console`, `RSAT-Web-Server` |\n| Core & SNMP | `NET-Framework-Core` (.NET 3.5.1), `SNMP-Service` |\n\n`.NET 4.7+` is already installed on Server 2022. Skip the IIS URL Rewrite installer if URL Rewrite is already present.\n\n## 3. uniPaaS 1.9 Server (`uniPaaS_019g.exe`)\n\n- Choose **Option 3: uniPaaS Server**, then **Custom**.\n- Destination Location: `C:\\Magic\\Uni019`.\n- **Select:** `Internet Requester > ISAPI (Microsoft)`, `Database Gateways > Microsoft SQL Server`, `Web Services Framework`.\n- **Must De-Select:** `FlexLM License Server`.\n- Check **Install the Broker as a Windows service** (`1` broker) and check **Install the 64-Bit Requester**.\n- Leave Program Folder and License File at defaults (the license file is updated later during configuration).\n\n## 4. Service Account & `magic.ini`\n\n- Open Services (`services.msc`) -> `uniPaaS 1.9 Broker` -> Properties -> Log On -> set `<WEB_SERVICE_ACCOUNT>` (reboot if prompted).\n- Open `magic.ini` under `[MAGIC_ENV]` and set `Century = 1930`.\n\n## 5. IIS Website & Dual Bindings\n\n- Stop `Default Web Site` in IIS Manager so port `80` stays free.\n- Right-click **Sites -> Add Web Site**: enter Site Name, Physical Path, and **Connect as** `<WEB_SERVICE_ACCOUNT>`.\n- Add **two** HTTP bindings (IP: All Unassigned, Port: `80`):\n  - Primary web host: `<tenant>.example.com`\n  - Mobile web host: `m.<tenant>.example.com`\n\n## 6. IIS ISAPI Script Map & `mgrb.ini`\n\n- At the **Server node** in IIS Manager -> **Handler Mappings -> Add Script Map**:\n  - Request Path: `mgrqispi.dll`\n  - Executable: `C:\\Magic\\Uni019\\Scripts\\MGrqispi.dll` (or `C:\\Magic\\Uni19\\Scripts\\MGrqispi.dll` if installed in `Uni19`)\n  - Name: `uniPaaS 1.9 Requester`\n  - Click **Yes** when prompted to allow the ISAPI Extension.\n- Open `C:\\Magic\\Uni019\\mgrb.ini`, comment out default entries (`online`, `myfloapp1`, `myfloapp2`), confirm min/max engine counts with your lead, and add your tenant entry.\n\n## 7. Required Add-ons & Runtime Stack\n\nInstall and register: `Easymail Objects`, `EWS` (`C:\\EWS\\registerews.bat` as Admin, needs .NET 4.5 + WMF/PowerShell v5), `TeeChart8Activex` (look up `tee` details in KeePass/password vault), verify `curl --help`, `myFLOJSONParser` (`registermyFLOJsonParser.bat`), `wkhtmltopdf` (VS 2013 C++ Redistributable), Python 3.12 (`Disable path length limit` + `pip install pyhtml2pdf` + Chrome/ChromeDriver + Ghostscript), and `.NET 8 Windows x64 Runtime` for myFLO Central. See the companion **Web Server Add-ons: HTML-to-PDF, COM Components & Server 2022 TLS Fix** entry for full details.\n\n> [!WARNING]\n> **Windows Server 2022 SQL SSL error:** If the browser shows `[DBNETLIB][ConnectionOpen (SECDoClientHandshake()).]SSL Security error. Failed to open, data source: dCompanies`, ask infra/sysadmin to check TLS 1.0/1.1 protocols and supported ciphers on Server 2022 (or upgrade the SQL client driver).\n",
+      "code_snippet": "# 1. Install IIS, .NET 3.5.1, RSAT, and SNMP roles (elevated PowerShell)\nImport-Module ServerManager\nAdd-WindowsFeature Web-Static-Content,Web-Default-Doc,Web-Dir-Browsing,Web-Http-Errors,Web-Asp-Net,Web-Net-Ext,Web-CGI,Web-ISAPI-Ext,Web-ISAPI-Filter,Web-Http-Logging,Web-Request-Monitor,Web-Filtering,Web-IP-Security,Web-Stat-Compression,Web-Mgmt-Console,NET-Framework-Core,RSAT-Web-Server,SNMP-Service\n\n# 2. magic.ini setting under [MAGIC_ENV]\n# Century = 1930\n\n# 3. Sample C:\\Magic\\Uni019\\mgrb.ini entry (confirm engine counts with your lead)\n# <AppName> = uniRTE.exe /INI=\\\\<FILESERVER>\\files\\INI\\MagicWebmyFLO.ini @\\\\<FILESERVER>\\files\\INI\\myFlo<AppName>.ini /StartApplication=%MYFLOWEB%,C:\\Magic\\Uni019,,,<MinEngines>,<MaxEngines>\n\n# 4. Register add-ons (run from elevated Command Prompt)\n# C:\\EWS\\registerews.bat\n# \\\\<FILESERVER>\\files\\APPS\\JsonParser\\myFLOJSONParser\\registermyFLOJsonParser.bat\n# curl --help\n\n# 5. Python 3.12 HTML-to-PDF package\n# pip install pyhtml2pdf",
+      "code_language": "powershell",
+      "diagram_kind": "workflow",
+      "diagram_code": "{\"v\": 1, \"title\": \"Windows Server 2022 + IIS + uniPaaS 1.9 Setup\", \"background\": \"grid\", \"nodes\": [{\"id\": \"w1\", \"shape\": \"pill\", \"label\": \"1. Stage Installers\", \"subtitle\": \"Copy zip & extract\", \"x\": 40, \"y\": 56, \"w\": 172, \"h\": 60, \"color\": \"emerald\"}, {\"id\": \"w2\", \"shape\": \"rect\", \"label\": \"2. IIS Roles (PS)\", \"subtitle\": \"Web + .NET 3.5 + SNMP\", \"x\": 272, \"y\": 50, \"w\": 180, \"h\": 72, \"color\": \"blue\"}, {\"id\": \"w3\", \"shape\": \"rect\", \"label\": \"3. uniPaaS 1.9 Server\", \"subtitle\": \"No FlexLM, 64-bit req\", \"x\": 504, \"y\": 50, \"w\": 180, \"h\": 72, \"color\": \"teal\"}, {\"id\": \"w4\", \"shape\": \"doc\", \"label\": \"4. Service + magic.ini\", \"subtitle\": \"Log On + Century=1930\", \"x\": 736, \"y\": 48, \"w\": 176, \"h\": 76, \"color\": \"violet\"}, {\"id\": \"w5\", \"shape\": \"rect\", \"label\": \"5. IIS Site & Bindings\", \"subtitle\": \"Web + m. host on :80\", \"x\": 968, \"y\": 50, \"w\": 180, \"h\": 72, \"color\": \"amber\"}, {\"id\": \"w6\", \"shape\": \"rect\", \"label\": \"6. ISAPI Script Map\", \"subtitle\": \"mgrqispi.dll allowed\", \"x\": 968, \"y\": 204, \"w\": 180, \"h\": 72, \"color\": \"blue\"}, {\"id\": \"w7\", \"shape\": \"doc\", \"label\": \"7. Configure mgrb.ini\", \"subtitle\": \"Engines & INI flags\", \"x\": 736, \"y\": 202, \"w\": 176, \"h\": 76, \"color\": \"teal\"}, {\"id\": \"w8\", \"shape\": \"rect\", \"label\": \"8. COM, EWS & Charts\", \"subtitle\": \"Easymail, TeeChart\", \"x\": 504, \"y\": 204, \"w\": 180, \"h\": 72, \"color\": \"slate\"}, {\"id\": \"w9\", \"shape\": \"rect\", \"label\": \"9. PDF, Python & .NET 8\", \"subtitle\": \"pyhtml2pdf + GS\", \"x\": 272, \"y\": 204, \"w\": 180, \"h\": 72, \"color\": \"violet\"}, {\"id\": \"w10\", \"shape\": \"pill\", \"label\": \"10. Test & TLS Check\", \"subtitle\": \"Site + DBNETLIB OK\", \"x\": 40, \"y\": 210, \"w\": 172, \"h\": 60, \"color\": \"emerald\"}], \"edges\": [{\"id\": \"e1\", \"from\": \"w1\", \"to\": \"w2\", \"label\": \"\", \"style\": \"solid\", \"arrow\": \"forward\", \"color\": \"emerald\", \"fromPort\": \"right\", \"toPort\": \"left\"}, {\"id\": \"e2\", \"from\": \"w2\", \"to\": \"w3\", \"label\": \"\", \"style\": \"solid\", \"arrow\": \"forward\", \"color\": \"blue\", \"fromPort\": \"right\", \"toPort\": \"left\"}, {\"id\": \"e3\", \"from\": \"w3\", \"to\": \"w4\", \"label\": \"\", \"style\": \"solid\", \"arrow\": \"forward\", \"color\": \"emerald\", \"fromPort\": \"right\", \"toPort\": \"left\"}, {\"id\": \"e4\", \"from\": \"w4\", \"to\": \"w5\", \"label\": \"\", \"style\": \"solid\", \"arrow\": \"forward\", \"color\": \"violet\", \"fromPort\": \"right\", \"toPort\": \"left\"}, {\"id\": \"e5\", \"from\": \"w5\", \"to\": \"w6\", \"label\": \"\", \"style\": \"solid\", \"arrow\": \"forward\", \"color\": \"amber\", \"fromPort\": \"bottom\", \"toPort\": \"top\"}, {\"id\": \"e6\", \"from\": \"w6\", \"to\": \"w7\", \"label\": \"\", \"style\": \"solid\", \"arrow\": \"forward\", \"color\": \"blue\", \"fromPort\": \"left\", \"toPort\": \"right\"}, {\"id\": \"e7\", \"from\": \"w7\", \"to\": \"w8\", \"label\": \"\", \"style\": \"solid\", \"arrow\": \"forward\", \"color\": \"emerald\", \"fromPort\": \"left\", \"toPort\": \"right\"}, {\"id\": \"e8\", \"from\": \"w8\", \"to\": \"w9\", \"label\": \"\", \"style\": \"solid\", \"arrow\": \"forward\", \"color\": \"slate\", \"fromPort\": \"left\", \"toPort\": \"right\"}, {\"id\": \"e9\", \"from\": \"w9\", \"to\": \"w10\", \"label\": \"\", \"style\": \"solid\", \"arrow\": \"forward\", \"color\": \"violet\", \"fromPort\": \"left\", \"toPort\": \"right\"}]}",
+      "tags": [
+        "windows-server-2022",
+        "iis",
+        "unipaas",
+        "mgrb",
+        "server-setup",
+        "isapi"
+      ],
+      "is_pinned": true,
+      "sort_order": 5,
+      "subtasks": [
+        {
+          "title": "Stage and extract installer bundle",
+          "details": "Copy the installer zip from `\\<FILESERVER>\\Installs\\myFlo-Install-Files` to a temp drive, install WinRAR defaults if needed, and unzip.",
+          "command_hint": ""
+        },
+        {
+          "title": "Install IIS, .NET 3.5.1, RSAT, and SNMP roles",
+          "details": "Run elevated PowerShell `Add-WindowsFeature` or select features manually in Server Manager. Skip URL Rewrite if already installed.",
+          "command_hint": "Import-Module ServerManager; Add-WindowsFeature Web-Static-Content,Web-Default-Doc,Web-Dir-Browsing,Web-Http-Errors,Web-Asp-Net,Web-Net-Ext,Web-CGI,Web-ISAPI-Ext,Web-ISAPI-Filter,Web-Http-Logging,Web-Request-Monitor,Web-Filtering,Web-IP-Security,Web-Stat-Compression,Web-Mgmt-Console,NET-Framework-Core,RSAT-Web-Server,SNMP-Service"
+        },
+        {
+          "title": "Run uniPaaS_019g.exe custom server install",
+          "details": "Pick Option 3 (`uniPaaS Server`) -> `Custom` -> `C:\\Magic\\Uni019`. Select ISAPI (Microsoft), MSSQL Gateway, Web Services Framework. De-select `FlexLM License Server`.",
+          "command_hint": ""
+        },
+        {
+          "title": "Enable Broker service and 64-bit requester",
+          "details": "Check `Install the Broker as a Windows service` (`1` broker) and `Install the 64-Bit Requester`. Leave Program Folder and License File at defaults.",
+          "command_hint": ""
+        },
+        {
+          "title": "Set uniPaaS 1.9 Broker service account",
+          "details": "Open `services.msc`, set Log On user to `<WEB_SERVICE_ACCOUNT>`, and reboot if prompted.",
+          "command_hint": "services.msc"
+        },
+        {
+          "title": "Update Century setting in magic.ini",
+          "details": "Edit `magic.ini` under `[MAGIC_ENV]` and set `Century = 1930`.",
+          "command_hint": "Century = 1930"
+        },
+        {
+          "title": "Stop Default Web Site and create IIS site with dual bindings",
+          "details": "Connect as `<WEB_SERVICE_ACCOUNT>`. Add HTTP port 80 bindings for both `<tenant>.example.com` and `m.<tenant>.example.com`.",
+          "command_hint": ""
+        },
+        {
+          "title": "Add server-level ISAPI script map for mgrqispi.dll",
+          "details": "IIS Server node -> Handler Mappings -> Add Script Map: `mgrqispi.dll` -> `C:\\Magic\\Uni019\\Scripts\\MGrqispi.dll` (or `Uni19`), name `uniPaaS 1.9 Requester`, allow ISAPI extension = Yes.",
+          "command_hint": "C:\\Magic\\Uni019\\Scripts\\MGrqispi.dll"
+        },
+        {
+          "title": "Configure C:\\Magic\\Uni019\\mgrb.ini",
+          "details": "Comment out `online`, `myfloapp1`, `myfloapp2`, confirm engine min/max counts with your lead, and add the system entry.",
+          "command_hint": "<AppName> = uniRTE.exe /INI=\\\\<FILESERVER>\\files\\INI\\MagicWebmyFLO.ini @\\\\<FILESERVER>\\files\\INI\\myFlo<AppName>.ini /StartApplication=%MYFLOWEB%,C:\\Magic\\Uni019,,,<MinEngines>,<MaxEngines>"
+        },
+        {
+          "title": "Restart uniPaaS service and IIS site, then smoke-test",
+          "details": "If you hit `[DBNETLIB][ConnectionOpen (SECDoClientHandshake()).]SSL Security error`, check Server 2022 TLS 1.0/1.1 & ciphers with infra/sysadmin.",
+          "command_hint": ""
+        },
+        {
+          "title": "Install Easymail Objects and register EWS",
+          "details": "Run Easymail installer. Ensure .NET 4.5 + WMF/PowerShell v5, copy `EWS` to `C:\\EWS`, and run `registerews.bat` as Administrator.",
+          "command_hint": "C:\\EWS\\registerews.bat"
+        },
+        {
+          "title": "Install TeeChart8Activex, check curl, and register myFLOJSONParser",
+          "details": "Look up `tee` notes in KeePass/password vault for TeeChart8Activex. Confirm `curl --help` works. Copy and run `registermyFLOJsonParser.bat`.",
+          "command_hint": "curl --help"
+        },
+        {
+          "title": "Install wkhtmltopdf VC++ 2013 and Python 3.12 pyhtml2pdf stack",
+          "details": "Replace conflicting newer VC++ Redistributable with VS 2013 C++ if needed for `wkhtmltopdf`. Install Python 3.12 as Admin (`Disable path length limit`), run `pip install pyhtml2pdf`, install Chrome/ChromeDriver + Ghostscript, and test `C:\\temp\\test.py`.",
+          "command_hint": "pip install pyhtml2pdf"
+        },
+        {
+          "title": "Install .NET 8 x64 Runtime for myFLO Central",
+          "details": "Run `dotnet-runtime-8.0.x-win-x64.exe` and verify web, PDF, and email flows pass.",
+          "command_hint": ""
+        }
+      ]
+    },
+    {
+      "slug": "server-2022-pdf-com-and-tls-troubleshooting",
+      "title": "Web Server Add-ons: HTML-to-PDF, COM Components & Server 2022 TLS Fix",
+      "section": "tools",
+      "subcategory": "Server Components",
+      "seed_version": 3,
+      "summary": "Quick reference for Easymail, EWS, TeeChart8, myFLOJSONParser, wkhtmltopdf, Python 3.12 pyhtml2pdf verification, .NET 8 runtime, and fixing Server 2022 DBNETLIB SSL handshake errors.",
+      "content_md": "## Required Web Server Components\n\n| Component | Setup / Check | Notes |\n| :--- | :--- | :--- |\n| `Easymail Objects` | Run installer from staged bundle | Email COM component |\n| `EWS` | Copy folder to `C:\\EWS`, run `C:\\EWS\\registerews.bat` as Admin | Requires `.NET 4.5` and WMF (PowerShell) v5 |\n| `TeeChart8Activex` | Run installer with defaults | Look up `tee` notes in KeePass / password vault |\n| `curl.exe` | Run `curl --help` in Command Prompt | Ships in the HTML repository; confirm it is on PATH |\n| `myFLOJSONParser` | Copy `\\\\<FILESERVER>\\files\\APPS\\JsonParser\\myFLOJSONParser` and run `registermyFLOJsonParser.bat` | COM JSON parser used by uniPaaS |\n| `wkhtmltopdf` | Install Visual Studio 2013 C++ Redistributable | Uninstall conflicting newer VC++ Redistributable first if `wkhtmltopdf` fails to start |\n| Python 3.12 + `pyhtml2pdf` | Run Python installer as Admin, click **Disable path length limit**, run `pip install pyhtml2pdf`, install Chrome/ChromeDriver + Ghostscript | Do not create a venv on the web server (venv is for local testing only) |\n| `.NET 8 x64 Runtime` | Install `dotnet-runtime-8.0.x-win-x64.exe` | Required for myFLO Central |\n\n## Windows Server 2022 DBNETLIB SSL Error\n\n> [!WARNING]\n> **Symptom:**\n> `[DBNETLIB][ConnectionOpen (SECDoClientHandshake()).]SSL Security error. Failed to open, data source: dCompanies`\n>\n> **Fix:** Ask infra/sysadmin to check TLS 1.0 and TLS 1.1 enablement and supported cipher suites on Windows Server 2022 when connecting older SQL/DBNETLIB clients, or upgrade the SQL client driver where supported.\n",
+      "code_snippet": "# Save as C:\\temp\\test.py and run: python C:\\temp\\test.py\n# Confirm c:/temp/sample.pdf is created and opens (some console warnings are normal)\nimport os\nimport sys\nimport base64\nfrom os.path import exists\nfrom pyhtml2pdf import converter\n\nconverter.convert('https://pypi.org', 'c:/temp/sample.pdf')\n\n# Local-only venv note (not needed on the web server):\n# python -m venv C:\\path\\to\\myenv\n\n# Quick checks in Command Prompt / PowerShell:\n# curl --help\n# pip install pyhtml2pdf\n# C:\\EWS\\registerews.bat",
+      "code_language": "python",
+      "diagram_kind": "",
+      "diagram_code": "",
+      "tags": [
+        "windows-server-2022",
+        "pyhtml2pdf",
+        "wkhtmltopdf",
+        "ews",
+        "teechart",
+        "tls",
+        "dotnet8"
+      ],
+      "is_pinned": false,
+      "sort_order": 25,
       "subtasks": []
     }
   ]

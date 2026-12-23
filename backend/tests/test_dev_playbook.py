@@ -50,9 +50,11 @@ def test_dev_playbook_seed_structure_and_zero_secrets():
     data = json.loads(raw)
     items = data["items"]
     # assert len(items) >= 40
-    # Gene - Dec, 23, 2026: Verify v2 seed pack count, workflows, and new stack guides
-    assert data["version"] >= 2
-    assert len(items) >= 55
+    # assert data["version"] >= 2
+    # assert len(items) >= 55
+    # Gene - Dec, 23, 2026: Verify v3 Windows Server 2022 setup pack
+    assert data["version"] >= 3
+    assert len(items) >= 60
 
     sections_present = {i["section"] for i in items}
     assert sections_present == VALID_SECTIONS
@@ -75,9 +77,10 @@ def test_dev_playbook_seed_structure_and_zero_secrets():
             for e in spec["edges"]:
                 assert e["color"] in VALID_EDGE_COLORS
 
-    # assert wf_count >= 6
-    assert wf_count >= 8
+    # assert wf_count >= 8
+    assert wf_count >= 9
     assert len(by_slug["new-server-and-tenant-setup-flow"]["subtasks"]) >= 8
+    assert len(by_slug["windows-server-2022-web-server-setup-flow"]["subtasks"]) >= 12
     assert len(by_slug["staging-update-flow"]["subtasks"]) >= 6
     assert len(by_slug["qa-pre-release-end-to-end-checklist"]["subtasks"]) >= 10
     for required_slug in (
@@ -87,6 +90,8 @@ def test_dev_playbook_seed_structure_and_zero_secrets():
         "unipaas-slow-program-triage-flow",
         "sql-sargable-and-execution-plan-tuning",
         "tools-sql-server-and-unipaas-backend",
+        "windows-server-2022-web-server-setup-flow",
+        "server-2022-pdf-com-and-tls-troubleshooting",
     ):
         assert required_slug in by_slug
 
@@ -130,6 +135,15 @@ def test_dev_playbook_seed_structure_and_zero_secrets():
         r"AllState",
         r"TagTeam",
         r"CureAll",
+        # Gene - Dec, 23, 2026: Ensure scrubbed Server 2022 docx names/accounts/URLs never leak
+        r"myfloweb1",
+        r"MYFLOWEB17",
+        r"MYFLOWEB22",
+        r"\bRojan\b",
+        r"demo\.myflo\.com\.au",
+        r"myflostaging\.myflo\.com\.au",
+        r"\bKomal\b",
+        r"\bMichael\b",
         r"\u2014",
         r"\u2013",
     ]
@@ -364,9 +378,11 @@ def test_dev_playbook_v1_to_v2_incremental_upgrade(isolated_env):
 
     seed_data = json.loads(SEED_PATH.read_text(encoding="utf-8"))
     v2_slugs = {i["slug"] for i in seed_data["items"] if int(i.get("seed_version") or 1) == 2}
+    v3_slugs = {i["slug"] for i in seed_data["items"] if int(i.get("seed_version") or 1) == 3}
     assert len(v2_slugs) == 12
+    assert len(v3_slugs) == 2
 
-    # Simulate an existing v1 database with one deleted v1 item and no v2 items yet
+    # Simulate an existing v1 database with one deleted v1 item and no v2/v3 items yet
     with db_session() as conn:
         conn.execute("DELETE FROM app_settings WHERE key = ?", (DEV_PLAYBOOK_SEED_VERSION_KEY,))
         conn.execute(
@@ -374,14 +390,31 @@ def test_dev_playbook_v1_to_v2_incremental_upgrade(isolated_env):
             (DEV_PLAYBOOK_SEED_FLAG_KEY,),
         )
         conn.execute("DELETE FROM dev_playbook_items WHERE slug = 'conversion-routines-guide'")
-        placeholders = ", ".join("?" for _ in v2_slugs)
-        conn.execute(f"DELETE FROM dev_playbook_items WHERE slug IN ({placeholders})", tuple(v2_slugs))
+        later_slugs = v2_slugs | v3_slugs
+        placeholders = ", ".join("?" for _ in later_slugs)
+        conn.execute(f"DELETE FROM dev_playbook_items WHERE slug IN ({placeholders})", tuple(later_slugs))
 
     initialize_database(seed_welcome=False)
 
     after_upgrade = {i["slug"] for i in client.get("/api/v1/dev-playbook").json()["items"]}
     assert v2_slugs.issubset(after_upgrade)
+    assert v3_slugs.issubset(after_upgrade)
     assert "conversion-routines-guide" not in after_upgrade
+
+    # Also verify v2 -> v3 incremental upgrade preserves deleted v2 items
+    with db_session() as conn:
+        conn.execute(
+            "INSERT OR REPLACE INTO app_settings (key, value, updated_at) VALUES (?, '2', '2026-12-23T00:00:00Z')",
+            (DEV_PLAYBOOK_SEED_VERSION_KEY,),
+        )
+        conn.execute("DELETE FROM dev_playbook_items WHERE slug = 'snippet-jquery-performance-and-delegation'")
+        placeholders_v3 = ", ".join("?" for _ in v3_slugs)
+        conn.execute(f"DELETE FROM dev_playbook_items WHERE slug IN ({placeholders_v3})", tuple(v3_slugs))
+
+    initialize_database(seed_welcome=False)
+    after_v3 = {i["slug"] for i in client.get("/api/v1/dev-playbook").json()["items"]}
+    assert v3_slugs.issubset(after_v3)
+    assert "snippet-jquery-performance-and-delegation" not in after_v3
 
     # Calling seed again on an upgraded DB skips cleanly
     with db_session() as conn:
