@@ -2,6 +2,11 @@
 
 Internal developer and admin release history for myFLO Help Center.
 
+## v1.2.29 (2026-12-23) `8da36cc`
+**Add v5 server-discovered runbooks, standards, and tool catalogs to Dev Playbook**
+
+- [feature] Add v5 server-discovered runbooks, standards, and tool catalogs to Dev Playbook
+
 ## v1.2.28 (2026-12-23) `f0ec485`
 **Update Dev Playbook team workflows to TortoiseSVN and mark Git as personal**
 

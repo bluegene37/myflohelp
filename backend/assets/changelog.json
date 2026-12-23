@@ -2,6 +2,22 @@
   "schema_version": 1,
   "releases": [
     {
+      "version": "1.2.29",
+      "title": "Add v5 server-discovered runbooks, standards, and tool catalogs to Dev Playbook",
+      "release_date": "2026-12-23",
+      "commit_sha": "8da36cc",
+      "entry_type": "release",
+      "summary": "",
+      "deploy_notes": "",
+      "changes": [
+        {
+          "tag": "feature",
+          "text": "Add v5 server-discovered runbooks, standards, and tool catalogs to Dev Playbook"
+        }
+      ],
+      "build_number": 42
+    },
+    {
       "version": "1.2.28",
       "title": "Update Dev Playbook team workflows to TortoiseSVN and mark Git as personal",
       "release_date": "2026-12-23",
