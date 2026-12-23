@@ -2,6 +2,11 @@
 
 Internal developer and admin release history for myFLO Help Center.
 
+## v1.2.27 (2026-12-23) `6a3f302`
+**Expand Dev Playbook with jQuery 3, Bootstrap 5, uniPaaS, and SQL Server tips and tools**
+
+- [feature] Expand Dev Playbook with jQuery 3, Bootstrap 5, uniPaaS, and SQL Server tips and tools
+
 ## v1.2.26 (2026-12-23) `cb54d47`
 **Add developer-only Dev Playbook menu with scrubbed sheet gems, sub-tasks, and flow diagrams**
 

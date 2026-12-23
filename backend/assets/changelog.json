@@ -2,6 +2,22 @@
   "schema_version": 1,
   "releases": [
     {
+      "version": "1.2.27",
+      "title": "Expand Dev Playbook with jQuery 3, Bootstrap 5, uniPaaS, and SQL Server tips and tools",
+      "release_date": "2026-12-23",
+      "commit_sha": "6a3f302",
+      "entry_type": "release",
+      "summary": "",
+      "deploy_notes": "",
+      "changes": [
+        {
+          "tag": "feature",
+          "text": "Expand Dev Playbook with jQuery 3, Bootstrap 5, uniPaaS, and SQL Server tips and tools"
+        }
+      ],
+      "build_number": 40
+    },
+    {
       "version": "1.2.26",
       "title": "Add developer-only Dev Playbook menu with scrubbed sheet gems, sub-tasks, and flow diagrams",
       "release_date": "2026-12-23",
