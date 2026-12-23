@@ -712,6 +712,47 @@ CREATE TABLE IF NOT EXISTS dev_release_notes (
 
 CREATE INDEX IF NOT EXISTS idx_dev_release_notes_ver ON dev_release_notes(version, release_date DESC);
 CREATE INDEX IF NOT EXISTS idx_dev_release_notes_pinned ON dev_release_notes(is_pinned DESC, release_date DESC, id DESC);
+
+-- Gene - Dec, 23, 2026: Store developer playbook gems, runbook flows, and checklist sub-tasks
+CREATE TABLE IF NOT EXISTS dev_playbook_items (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    slug TEXT NOT NULL UNIQUE,
+    title TEXT NOT NULL,
+    section TEXT NOT NULL DEFAULT 'snippets' CHECK(section IN ('standards','flows','sql','snippets','reusable','testing','lessons','tools')),
+    subcategory TEXT NOT NULL DEFAULT '',
+    summary TEXT NOT NULL DEFAULT '',
+    content_md TEXT NOT NULL DEFAULT '',
+    code_snippet TEXT NOT NULL DEFAULT '',
+    code_language TEXT NOT NULL DEFAULT '',
+    diagram_kind TEXT NOT NULL DEFAULT '' CHECK(diagram_kind IN ('','workflow','mermaid')),
+    diagram_code TEXT NOT NULL DEFAULT '',
+    tags_json TEXT NOT NULL DEFAULT '[]',
+    is_pinned INTEGER NOT NULL DEFAULT 0,
+    is_builtin INTEGER NOT NULL DEFAULT 0,
+    sort_order INTEGER NOT NULL DEFAULT 100,
+    created_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    created_by_name TEXT NOT NULL DEFAULT '',
+    updated_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    updated_by_name TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS dev_playbook_subtasks (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    item_id INTEGER NOT NULL REFERENCES dev_playbook_items(id) ON DELETE CASCADE,
+    title TEXT NOT NULL,
+    details TEXT NOT NULL DEFAULT '',
+    command_hint TEXT NOT NULL DEFAULT '',
+    is_done INTEGER NOT NULL DEFAULT 0,
+    sort_order INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_dev_playbook_section ON dev_playbook_items(section, is_pinned DESC, sort_order ASC, id ASC);
+CREATE INDEX IF NOT EXISTS idx_dev_playbook_pinned ON dev_playbook_items(is_pinned DESC, updated_at DESC);
+CREATE INDEX IF NOT EXISTS idx_dev_playbook_subtasks_item ON dev_playbook_subtasks(item_id, sort_order ASC, id ASC);
 """
 
 

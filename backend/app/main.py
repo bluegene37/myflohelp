@@ -15,7 +15,9 @@ from .init_db import initialize_database
 # Gene - Dec, 16, 2026: Mount templates and media routers and log ephemeral JWT warning
 # Gene - Dec, 16, 2026: Mount access_levels router for RBAC menus and permissions
 # Gene - Dec 22, 2026: Removed ai router and gemini_service imports
-from .routers import access_levels, articles, audit, auth, categories, context, email, email_templates, exports, feedback_settings, imports, media, release_notes, schema_map, search, templates
+# from .routers import access_levels, articles, audit, auth, categories, context, email, email_templates, exports, feedback_settings, imports, media, release_notes, schema_map, search, templates
+# Gene - Dec, 23, 2026: Import dev_playbook router for developer standards, flows, SQL, and snippets
+from .routers import access_levels, articles, audit, auth, categories, context, dev_playbook, email, email_templates, exports, feedback_settings, imports, media, release_notes, schema_map, search, templates
 from .services.email_service import get_smtp_config
 from .services.exporter_pdf import find_browser_executable
 # Gene - Dec 21, 2026: resolve DB-overridden staging banner and folder scan capability dynamically
@@ -151,6 +153,8 @@ app.include_router(audit.router)
 app.include_router(email_templates.router)
 # Gene - Dec 19, 2026: Register Database Map routes
 app.include_router(schema_map.router)
+# Gene - Dec, 23, 2026: Register developer/admin Dev Playbook routes
+app.include_router(dev_playbook.router)
 # Gene - Dec 22, 2026: Register developer/admin Release Notes & Changelog routes
 app.include_router(release_notes.router)
 

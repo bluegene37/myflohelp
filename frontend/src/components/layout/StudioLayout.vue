@@ -264,6 +264,8 @@ import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import {
   BarChart3,
+  // Gene - Dec, 23, 2026: Icon for Dev Playbook menu item
+  BookMarked,
   // Gene - Dec 19, 2026: Icon for Database Map menu item
   Database,
   ExternalLink,
@@ -330,6 +332,8 @@ const navItems = computed(() => {
     { to: '/studio/workflows', label: 'Workflows', icon: Workflow, menuKey: 'workflows' },
     // Gene - Dec 19, 2026: Studio Database Map navigation menu item
     { to: '/studio/schema-map', label: 'Database Map', icon: Database, menuKey: 'schema_map' },
+    // Gene - Dec, 23, 2026: Developer and admin Dev Playbook menu item
+    { to: '/studio/dev-playbook', label: 'Dev Playbook', icon: BookMarked, menuKey: 'dev_playbook' },
     { to: '/studio/templates', label: 'Templates', icon: LayoutTemplate, menuKey: 'templates' },
     { to: '/studio/media', label: 'Media Library', icon: Images, menuKey: 'media' },
     { to: '/studio/categories', label: 'Categories', icon: FolderTree, menuKey: 'categories' },

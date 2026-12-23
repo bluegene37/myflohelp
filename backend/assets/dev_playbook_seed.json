@@ -1,0 +1,1506 @@
+{
+  "version": 1,
+  "items": [
+    {
+      "slug": "ui-button-colors-and-alerts",
+      "title": "UI Button Colors, Alerts & Dropdown Rules",
+      "section": "standards",
+      "subcategory": "UI & UX",
+      "summary": "Shared color meaning for action buttons, validation alerts, disabled button notes, and Select defaults.",
+      "content_md": "## Button Colors\n\n| Color | Action | Notes |\n| :--- | :--- | :--- |\n| Green | Save, create, process, big actions | Use blue or grey for download actions since nothing is saved. |\n| Blue | View, open details, look up info | Safe read-only navigation or info modals. |\n| Orange | Batch or secondary updates | Lighter group actions that are not full commits. |\n| Grey | Navigate back, close, clear, X | Low-emphasis navigation and reset buttons. |\n| Red | Cancel, remove, delete | Always confirm before destructive deletes. |\n\n## Alerts & Form Hints\n\n- **Required field alert:** Say what is needed clearly, e.g. `Please enter a code.`\n- **Disabled button note:** Explain how to unlock it right next to the control (for example, which rate calculation mode or setup toggle is required).\n- **Select dropdowns:** Always include an `All` option when used as a filter.\n- **Empty labels:** Hide labels like `Contracts:` when there is no value or description to display.\n- **TypeAhead fields:** Use TypeAhead search instead of huge dropdown lists for Customer, Supplier, Registered User, and System lists.\n",
+      "code_snippet": "",
+      "code_language": "",
+      "diagram_kind": "",
+      "diagram_code": "",
+      "tags": [
+        "ui",
+        "buttons",
+        "alerts",
+        "dropdowns",
+        "typeahead"
+      ],
+      "is_pinned": true,
+      "sort_order": 10,
+      "subtasks": []
+    },
+    {
+      "slug": "unipaas-naming-and-security-rules",
+      "title": "uniPaaS Naming, Session Check & Table Prefixes",
+      "section": "standards",
+      "subcategory": "uniPaaS & Data",
+      "summary": "Program suffix tags, mandatory checkUser guard on write programs, Mobility limits, Data Repo defaults, and table prefixes.",
+      "content_md": "## Program Tags\n\n- `(c)` means a **Called Program**. Another program invokes it; do not call it directly.\n- `(b)` means a **Batch Program** (background or loop task).\n\n## Mandatory User Check\n\nEvery new program that saves or deletes data must call the `checkUser` program first. If `g-userid = 0`, redirect to the Web Admin login or Mobility login screen depending on the caller.\n\n> [!NOTE]\n> When porting a Web Admin screen to Mobility, remember Mobility is for contractors and technicians. Restrict admin-only controls.\n\n## Table Prefixes\n\n| Prefix | Meaning | Example |\n| :--- | :--- | :--- |\n| `d` | Daily transactional data | `dJobs` |\n| `m` | Master setup data | `mJobStatus` |\n| `o` | Temporary / working table | `oBrowseList` |\n| `h` | History / audit snapshot table | `hJobs` |\n\n## Data Repo Defaults\n\n| Type | Default | Notes |\n| :--- | :--- | :--- |\n| Logical / Numeric | `0` | Do not leave unset when creating a field. |\n| Date | `1901-01-01` | SQL format: `'yyyy-mm-dd'`. |\n| Time | `000000` | Stored as `CHAR(6)`. |\n| BLOB | Binary or Unicode | Pick based on text vs file storage. |\n",
+      "code_snippet": "",
+      "code_language": "",
+      "diagram_kind": "",
+      "diagram_code": "",
+      "tags": [
+        "unipaas",
+        "naming",
+        "security",
+        "defaults",
+        "tables"
+      ],
+      "is_pinned": false,
+      "sort_order": 20,
+      "subtasks": []
+    },
+    {
+      "slug": "conversion-routines-guide",
+      "title": "Conversion Routines (1, 2, 3) & Counter Rule",
+      "section": "standards",
+      "subcategory": "Conversions",
+      "summary": "Where webpage, directory, and new-column conversions go, plus the +1 counter reminder.",
+      "content_md": "## Which Conversion Routine to Use\n\n| Routine | Scope |\n| :--- | :--- |\n| `Conversions 1` | Web pages, web navigation menus, and `dDirectories` entries. |\n| `Conversions 2` | Reserved for mid-tier/app conversion steps. |\n| `Conversions 3` | Adding new columns or schema changes on existing tables. |\n\n> [!WARNING]\n> Always bump the conversion count by `+1` when copying an existing conversion block. Copying without incrementing skips the new step on upgraded databases.\n",
+      "code_snippet": "",
+      "code_language": "",
+      "diagram_kind": "",
+      "diagram_code": "",
+      "tags": [
+        "conversions",
+        "schema",
+        "migrations",
+        "unipaas"
+      ],
+      "is_pinned": false,
+      "sort_order": 30,
+      "subtasks": []
+    },
+    {
+      "slug": "user-roles-and-parent-child-jobs",
+      "title": "User Types, Parent/Child Jobs & Assignment Rules",
+      "section": "standards",
+      "subcategory": "Domain Rules",
+      "summary": "How dRegisteredUsers vs dStaff work, role predicates, parent/child job keys, and the 3 assignment rules.",
+      "content_md": "## User Tables\n\n- `dRegisteredUsers` holds Web Admin and Mobility logins.\n- `dStaff` holds Remote Admin (RDP) users.\n- A tradesman who also needs Remote Admin access must exist in **both** `dRegisteredUsers` and `dStaff`.\n\n## Role Expressions\n\n| Role | Rule |\n| :--- | :--- |\n| Contractor | `regiam != 'Admin' and regiam != 'Client' and regSupplier > 0` (tradesman with supplier ID) |\n| Client | `regiam = 'Client' and regSupplier > 0` |\n| Admin | `g_ClientOrContractorOrAdmin = 'AD'` and `regiam = 'Admin'` |\n| Admin Tradesman | `regiam = 'Tradesman'` with a matching `dStaff` row |\n\n## Parent & Child Jobs\n\n- **Parent Job:** `jobImmediateParentID = 0 and jobInternalJobNo = 0`\n- **Child Job:** `jobImmediateParentID > 0 and jobInternalJobNo > 0`\n- **2-level hierarchy:** `jobImmediateParentID = jobInternalJobNo` (Parent -> Child)\n- **3-level hierarchy:** Parent -> Child -> Child\n\n## Assign a Job (3 Rules)\n\n1. Status is `Released` or `Accept Job`.\n2. Booked date is today or in the past.\n3. Job is assigned to the logged-on user.\n\n## PM Supplier Lookup\n\nLink the PM job to assigned users, then link to `dRegisteredUsers`, and read the supplier/company ID from there.\n",
+      "code_snippet": "",
+      "code_language": "",
+      "diagram_kind": "",
+      "diagram_code": "",
+      "tags": [
+        "roles",
+        "jobs",
+        "parent-child",
+        "dStaff",
+        "dRegisteredUsers"
+      ],
+      "is_pinned": false,
+      "sort_order": 40,
+      "subtasks": []
+    },
+    {
+      "slug": "report-tables-and-system-grid-rules",
+      "title": "Report Queue Tables, Systems & GridView Checks",
+      "section": "standards",
+      "subcategory": "Reports & Systems",
+      "summary": "Per Day vs Per Job reports, how QueHeader marks a report started, parent systems, and System GridView troubleshooting.",
+      "content_md": "## Report Types\n\n1. **Per Day Report**\n2. **Per Job Report**\n\nConfigured via `dReportTypes` (`rty` table).\n\n## Queue Header vs Queue Lines\n\n- `dJobReportQueHeader` stores the report header (report type, activity, job, poll/system link).\n- `dJobReportQueLines` stores individual question answers (same unique key fields plus question ID).\n- **Started rule:** As soon as a user answers one question, uploads an image, or adds a signature, a row is written to `dJobReportQueHeader`. Having a header row means the report has started even when `dJobReportQueLines` is empty.\n\n## Parent System\n\nIn `dSystem`, a parent system has `stmParentSystem = 0`.\n\n## System GridView Error Checks\n\n1. Check the Systems tab to see whether records are displaying.\n2. Check Job Details History for recent Work Type or Location changes.\n3. Query `mJobSystems` filtered by `jobID`.\n4. Verify the linked `dSystemType` record exists and is active.\n\n> [!IMPORTANT]\n> Do not change Offline notification text without product sign-off first.\n",
+      "code_snippet": "",
+      "code_language": "",
+      "diagram_kind": "",
+      "diagram_code": "",
+      "tags": [
+        "reports",
+        "queheader",
+        "quelines",
+        "systems",
+        "gridview"
+      ],
+      "is_pinned": false,
+      "sort_order": 50,
+      "subtasks": []
+    },
+    {
+      "slug": "work-priorities-and-doc-prerequisites",
+      "title": "Ticket Priorities & Prerequisite Documentation Rule",
+      "section": "standards",
+      "subcategory": "Process",
+      "summary": "Order of work for tickets, update ticket rule, and listing required setup toggles in help docs.",
+      "content_md": "## Order of Work\n\n1. Urgent items escalated by your lead.\n2. Bugs (always before new features).\n3. Half-finished work that needs to be closed out.\n4. Chargeable work.\n5. Other queued tickets.\n\n## Release & Docs Rules\n\n- Do not run a live update unless a ticket exists for it (ask Support or open one first).\n- When documenting a new feature that depends on an older setup toggle (such as a Mobile Elements flag), list those prerequisites at the top so users can actually reach the button.\n- Timesheet / stop-clock entries should reference customer or team work plainly.\n",
+      "code_snippet": "",
+      "code_language": "",
+      "diagram_kind": "",
+      "diagram_code": "",
+      "tags": [
+        "priorities",
+        "tickets",
+        "docs",
+        "process"
+      ],
+      "is_pinned": false,
+      "sort_order": 60,
+      "subtasks": []
+    },
+    {
+      "slug": "new-server-and-tenant-setup-flow",
+      "title": "New Server & Tenant Setup Flow",
+      "section": "flows",
+      "subcategory": "Server Setup",
+      "summary": "End-to-end checklist for provisioning a Windows + IIS + SQL server and bringing a new myFLO tenant online.",
+      "content_md": "Use this runbook whenever standing up a fresh server or onboarding a new tenant environment. Keep all real passwords, OAuth keys, server hostnames, and customer credentials in your password vault or server `.env`, never in git or shared docs.\n\n## Directory & INI Layout (Placeholders)\n\n| Setting | Placeholder Pattern |\n| :--- | :--- |\n| Tenant INI | `\\\\<FILESERVER>\\files\\INI\\myFlo<AppName>.ini` |\n| HTML Folder | `\\\\<FILESERVER>\\files\\HTML\\<AppName>\\` |\n| Logs Folder | `\\\\<FILESERVER>\\files\\INI\\Logs\\mgerror-<AppName>.log` |\n| PDF HTML Dir (`HP`) | `C:\\Data\\Websites\\<AppName>\\AdminScripts\\wkhtmltopdf\\html\\` |\n| API Base URL | `https://api.example.com/api` |\n\n> [!WARNING]\n> Always store the SQL login, API wrapper credentials, and OAuth client ID in your secret store or server config. Never paste live credentials into spreadsheets or repositories.\n",
+      "code_snippet": "-- Run on target SQL Server after restoring tenant DBs\nDROP USER [myflo_<TenantCode>];\nCREATE USER [myflo_<TenantCode>] FOR LOGIN [myflo_<TenantCode>];\nGO\nEXEC sp_addrolemember N'db_owner', N'myflo_<TenantCode>';\nGO\n\n-- Check and update portal domain and wkhtmltopdf path\nUPDATE dCompanies SET smfPortalDomain = '<tenant>.example.com';\nSELECT * FROM dDirectories WHERE dirType IN ('HP','QI','QU','IM','UP');",
+      "code_language": "sql",
+      "diagram_kind": "workflow",
+      "diagram_code": "{\"v\": 1, \"title\": \"New Server & Tenant Setup Flow\", \"background\": \"grid\", \"nodes\": [{\"id\": \"n1\", \"shape\": \"pill\", \"label\": \"1. Provision Server\", \"subtitle\": \"Windows, IIS, SQL\", \"x\": 40, \"y\": 60, \"w\": 168, \"h\": 60, \"color\": \"emerald\"}, {\"id\": \"n2\", \"shape\": \"cylinder\", \"label\": \"2. Restore Databases\", \"subtitle\": \"Main, Email, Interim\", \"x\": 268, \"y\": 50, \"w\": 164, \"h\": 82, \"color\": \"blue\"}, {\"id\": \"n3\", \"shape\": \"rect\", \"label\": \"3. Map SQL User\", \"subtitle\": \"db_owner role\", \"x\": 496, \"y\": 54, \"w\": 176, \"h\": 72, \"color\": \"teal\"}, {\"id\": \"n4\", \"shape\": \"rect\", \"label\": \"4. Set Paths & Domain\", \"subtitle\": \"dDirectories & SSO\", \"x\": 724, \"y\": 54, \"w\": 176, \"h\": 72, \"color\": \"violet\"}, {\"id\": \"n5\", \"shape\": \"doc\", \"label\": \"5. Create INI & HTML\", \"subtitle\": \"Log path writable\", \"x\": 952, \"y\": 52, \"w\": 176, \"h\": 76, \"color\": \"amber\"}, {\"id\": \"n6\", \"shape\": \"rect\", \"label\": \"6. Register DLLs\", \"subtitle\": \"RegAsm if needed\", \"x\": 952, \"y\": 204, \"w\": 176, \"h\": 72, \"color\": \"slate\"}, {\"id\": \"n7\", \"shape\": \"cylinder\", \"label\": \"7. API Wrapper Entry\", \"subtitle\": \"Vaulted creds only\", \"x\": 724, \"y\": 198, \"w\": 164, \"h\": 82, \"color\": \"blue\"}, {\"id\": \"n8\", \"shape\": \"rect\", \"label\": \"8. Broker & Scripts\", \"subtitle\": \"Restart script setup\", \"x\": 496, \"y\": 204, \"w\": 176, \"h\": 72, \"color\": \"teal\"}, {\"id\": \"n9\", \"shape\": \"diamond\", \"label\": \"9. Smoke Test OK?\", \"subtitle\": \"2 min live click test\", \"x\": 268, \"y\": 194, \"w\": 152, \"h\": 92, \"color\": \"amber\"}, {\"id\": \"n10\", \"shape\": \"pill\", \"label\": \"10. Go Live & Backup\", \"subtitle\": \"Verify scheduled job\", \"x\": 40, \"y\": 210, \"w\": 168, \"h\": 60, \"color\": \"emerald\"}], \"edges\": [{\"id\": \"e1\", \"from\": \"n1\", \"to\": \"n2\", \"label\": \"\", \"style\": \"solid\", \"arrow\": \"forward\", \"color\": \"emerald\", \"fromPort\": \"right\", \"toPort\": \"left\"}, {\"id\": \"e2\", \"from\": \"n2\", \"to\": \"n3\", \"label\": \"\", \"style\": \"solid\", \"arrow\": \"forward\", \"color\": \"blue\", \"fromPort\": \"right\", \"toPort\": \"left\"}, {\"id\": \"e3\", \"from\": \"n3\", \"to\": \"n4\", \"label\": \"\", \"style\": \"solid\", \"arrow\": \"forward\", \"color\": \"emerald\", \"fromPort\": \"right\", \"toPort\": \"left\"}, {\"id\": \"e4\", \"from\": \"n4\", \"to\": \"n5\", \"label\": \"\", \"style\": \"solid\", \"arrow\": \"forward\", \"color\": \"violet\", \"fromPort\": \"right\", \"toPort\": \"left\"}, {\"id\": \"e5\", \"from\": \"n5\", \"to\": \"n6\", \"label\": \"\", \"style\": \"solid\", \"arrow\": \"forward\", \"color\": \"amber\", \"fromPort\": \"bottom\", \"toPort\": \"top\"}, {\"id\": \"e6\", \"from\": \"n6\", \"to\": \"n7\", \"label\": \"\", \"style\": \"solid\", \"arrow\": \"forward\", \"color\": \"slate\", \"fromPort\": \"left\", \"toPort\": \"right\"}, {\"id\": \"e7\", \"from\": \"n7\", \"to\": \"n8\", \"label\": \"\", \"style\": \"solid\", \"arrow\": \"forward\", \"color\": \"blue\", \"fromPort\": \"left\", \"toPort\": \"right\"}, {\"id\": \"e8\", \"from\": \"n8\", \"to\": \"n9\", \"label\": \"\", \"style\": \"solid\", \"arrow\": \"forward\", \"color\": \"emerald\", \"fromPort\": \"left\", \"toPort\": \"right\"}, {\"id\": \"e9\", \"from\": \"n9\", \"to\": \"n10\", \"label\": \"Pass\", \"style\": \"solid\", \"arrow\": \"forward\", \"color\": \"emerald\", \"fromPort\": \"left\", \"toPort\": \"right\"}, {\"id\": \"e10\", \"from\": \"n9\", \"to\": \"n4\", \"label\": \"Fix config\", \"style\": \"dashed\", \"arrow\": \"forward\", \"color\": \"rose\", \"fromPort\": \"top\", \"toPort\": \"bottom\"}]}",
+      "tags": [
+        "server-setup",
+        "iis",
+        "sql",
+        "onboarding",
+        "ini"
+      ],
+      "is_pinned": true,
+      "sort_order": 10,
+      "subtasks": [
+        {
+          "title": "Provision Windows Server, IIS, and SQL Server",
+          "details": "Enable IIS URL Rewrite and Application Request Routing (ARR proxy), and install the target SQL Server version.",
+          "command_hint": ""
+        },
+        {
+          "title": "Create or restore tenant SQL databases",
+          "details": "Restore Main, Email, and optional Interim/Payments databases onto the target instance.",
+          "command_hint": ""
+        },
+        {
+          "title": "Fix SQL user login and db_owner role",
+          "details": "Re-link the tenant database user to the SQL Server login after restore.",
+          "command_hint": "DROP USER [myflo_<TenantCode>]; CREATE USER [myflo_<TenantCode>] FOR LOGIN [myflo_<TenantCode>]; EXEC sp_addrolemember N'db_owner', N'myflo_<TenantCode>';"
+        },
+        {
+          "title": "Update dDirectories paths (APPS, APPSNC, HP)",
+          "details": "Point directory rows and wkhtmltopdf HTML path (`HP`) to the new file server and web site path.",
+          "command_hint": "SELECT * FROM dDirectories WHERE dirType = 'HP';"
+        },
+        {
+          "title": "Set portal domain and SSO config",
+          "details": "Update `dCompanies.smfPortalDomain` and add OAuth client ID in `dOAuthSystems` using vaulted values.",
+          "command_hint": "UPDATE dCompanies SET smfPortalDomain = '<tenant>.example.com';"
+        },
+        {
+          "title": "Create tenant INI, HTML folder, and log path",
+          "details": "Copy the standard template INI as `myFlo<AppName>.ini`, set DB/app entries, and confirm `[MAGIC_LOGGING]` points to a writable path.",
+          "command_hint": ""
+        },
+        {
+          "title": "Register COM/DLL components if required",
+          "details": "Unregister stale 64-bit registration and register the 32-bit JSON parser DLL if the app uses it.",
+          "command_hint": "C:\\Windows\\Microsoft.NET\\Framework\\v4.0.30319\\RegAsm.exe c:\\myFLOJsonParser\\myFLOJSONParser.dll /codebase /tlb myFLOJSONParser"
+        },
+        {
+          "title": "Add tenant record to API Wrapper config",
+          "details": "Insert the tenant GUID, display name, server, INI path, HTML path, app name, and API URL using vaulted service credentials.",
+          "command_hint": ""
+        },
+        {
+          "title": "Configure Broker/Engine services and restart script",
+          "details": "Register uniPaaS Broker services and place `RestartUniPaaSBroker.ps1` for repeatable restarts.",
+          "command_hint": ""
+        },
+        {
+          "title": "Run 2-minute interactive smoke test and verify backups",
+          "details": "Log in, navigate key screens, export a PDF, verify outgoing email, check Broker Monitor, and confirm nightly SQL backups run.",
+          "command_hint": ""
+        }
+      ]
+    },
+    {
+      "slug": "staging-update-flow",
+      "title": "How to Update Staging Flow",
+      "section": "flows",
+      "subcategory": "Staging",
+      "summary": "Repeatable sequence for deploying latest HTML, ECF, and SQL conversions to staging without breaking shared tests.",
+      "content_md": "Run through these steps before asking stakeholders to verify work on staging. Do not check in buggy or half-finished code without telling the team first.\n\n## Pre-Check Reminders\n\n- Run `F8` on every modified uniPaaS program before check-in.\n- Run `Ctrl+G` on any Data Repo change so errors are caught before check-in.\n- Always back up the staging INI and staging database before executing conversion scripts.\n",
+      "code_snippet": "# Sync HTML and program source before building staging ECF\ngit checkout main\ngit fetch origin\ngit pull --no-rebase\n\n# Check staging mgerror log after restart (read from bottom)\nGet-Content \"\\\\<FILESERVER>\\files\\INI\\Logs\\mgerror-staging.log\" -Tail 80",
+      "code_language": "powershell",
+      "diagram_kind": "workflow",
+      "diagram_code": "{\"v\": 1, \"title\": \"How to Update Staging Flow\", \"background\": \"grid\", \"nodes\": [{\"id\": \"s1\", \"shape\": \"pill\", \"label\": \"1. Local QA + F8/Ctrl+G\", \"subtitle\": \"All tests pass locally\", \"x\": 40, \"y\": 60, \"w\": 168, \"h\": 60, \"color\": \"emerald\"}, {\"id\": \"s2\", \"shape\": \"rect\", \"label\": \"2. Get Latest\", \"subtitle\": \"HTML & programs\", \"x\": 268, \"y\": 54, \"w\": 176, \"h\": 72, \"color\": \"blue\"}, {\"id\": \"s3\", \"shape\": \"diamond\", \"label\": \"3. Ready to Share?\", \"subtitle\": \"No broken WIP\", \"x\": 496, \"y\": 44, \"w\": 152, \"h\": 92, \"color\": \"amber\"}, {\"id\": \"s4\", \"shape\": \"doc\", \"label\": \"4. Build/Stage ECF\", \"subtitle\": \"Copy HTML & INI diff\", \"x\": 724, \"y\": 52, \"w\": 176, \"h\": 76, \"color\": \"violet\"}, {\"id\": \"s5\", \"shape\": \"cylinder\", \"label\": \"5. Backup Staging\", \"subtitle\": \"INI + SQL full backup\", \"x\": 724, \"y\": 200, \"w\": 164, \"h\": 82, \"color\": \"slate\"}, {\"id\": \"s6\", \"shape\": \"rect\", \"label\": \"6. Run Conversions\", \"subtitle\": \"Conv 1/2/3 + SQL\", \"x\": 496, \"y\": 204, \"w\": 176, \"h\": 72, \"color\": \"teal\"}, {\"id\": \"s7\", \"shape\": \"rect\", \"label\": \"7. Restart Engines\", \"subtitle\": \"Check mgerror log\", \"x\": 268, \"y\": 204, \"w\": 176, \"h\": 72, \"color\": \"blue\"}, {\"id\": \"s8\", \"shape\": \"pill\", \"label\": \"8. Smoke Test & Notify\", \"subtitle\": \"Flags OFF & ON (2m)\", \"x\": 40, \"y\": 210, \"w\": 168, \"h\": 60, \"color\": \"emerald\"}, {\"id\": \"s9\", \"shape\": \"note\", \"label\": \"Warn Team First\", \"subtitle\": \"Hold check-in or isolate\", \"x\": 496, \"y\": -70, \"w\": 184, \"h\": 72, \"color\": \"rose\"}], \"edges\": [{\"id\": \"e1\", \"from\": \"s1\", \"to\": \"s2\", \"label\": \"\", \"style\": \"solid\", \"arrow\": \"forward\", \"color\": \"emerald\", \"fromPort\": \"right\", \"toPort\": \"left\"}, {\"id\": \"e2\", \"from\": \"s2\", \"to\": \"s3\", \"label\": \"\", \"style\": \"solid\", \"arrow\": \"forward\", \"color\": \"blue\", \"fromPort\": \"right\", \"toPort\": \"left\"}, {\"id\": \"e3\", \"from\": \"s3\", \"to\": \"s4\", \"label\": \"Yes\", \"style\": \"solid\", \"arrow\": \"forward\", \"color\": \"emerald\", \"fromPort\": \"right\", \"toPort\": \"left\"}, {\"id\": \"e4\", \"from\": \"s3\", \"to\": \"s9\", \"label\": \"No\", \"style\": \"dashed\", \"arrow\": \"forward\", \"color\": \"rose\", \"fromPort\": \"top\", \"toPort\": \"bottom\"}, {\"id\": \"e5\", \"from\": \"s4\", \"to\": \"s5\", \"label\": \"\", \"style\": \"solid\", \"arrow\": \"forward\", \"color\": \"violet\", \"fromPort\": \"bottom\", \"toPort\": \"top\"}, {\"id\": \"e6\", \"from\": \"s5\", \"to\": \"s6\", \"label\": \"\", \"style\": \"solid\", \"arrow\": \"forward\", \"color\": \"slate\", \"fromPort\": \"left\", \"toPort\": \"right\"}, {\"id\": \"e7\", \"from\": \"s6\", \"to\": \"s7\", \"label\": \"\", \"style\": \"solid\", \"arrow\": \"forward\", \"color\": \"blue\", \"fromPort\": \"left\", \"toPort\": \"right\"}, {\"id\": \"e8\", \"from\": \"s7\", \"to\": \"s8\", \"label\": \"\", \"style\": \"solid\", \"arrow\": \"forward\", \"color\": \"blue\", \"fromPort\": \"left\", \"toPort\": \"right\"}]}",
+      "tags": [
+        "staging",
+        "deploy",
+        "ecf",
+        "conversions",
+        "release"
+      ],
+      "is_pinned": true,
+      "sort_order": 20,
+      "subtasks": [
+        {
+          "title": "Verify local tests, F8, and Ctrl+G",
+          "details": "Run F8 on every changed uniPaaS program and Ctrl+G on any Data Repo change.",
+          "command_hint": ""
+        },
+        {
+          "title": "Get Latest for HTML and program source",
+          "details": "Pull latest changes from SVN/Git before building or staging; report any merge conflicts right away.",
+          "command_hint": "git fetch origin && git pull --no-rebase"
+        },
+        {
+          "title": "Confirm no unfinished or broken code is checked in",
+          "details": "If you need to test buggy WIP on staging, let the team know before checking it in.",
+          "command_hint": ""
+        },
+        {
+          "title": "Build or retrieve ECF and stage HTML/INI files",
+          "details": "Copy the updated ECF and HTML assets into the staging deployment folders.",
+          "command_hint": ""
+        },
+        {
+          "title": "Back up staging INI and database",
+          "details": "Take a quick backup of `myFLOStaging.ini` and the staging SQL DB before running conversions.",
+          "command_hint": ""
+        },
+        {
+          "title": "Run Conversion Routines and SQL updates",
+          "details": "Execute Conversions 1/2/3 and any manual SQL scripts; confirm the conversion counter incremented.",
+          "command_hint": ""
+        },
+        {
+          "title": "Restart staging engines and inspect mgerror log",
+          "details": "Restart staging uniPaaS engines cleanly and check the bottom of `mgerror-staging.log` for errors.",
+          "command_hint": "Get-Content \"\\\\<FILESERVER>\\files\\INI\\Logs\\mgerror-staging.log\" -Tail 80"
+        },
+        {
+          "title": "Smoke test changed screens for 2+ minutes and notify team",
+          "details": "Test with new feature flags both OFF and ON, then post that staging is ready.",
+          "command_hint": ""
+        }
+      ]
+    },
+    {
+      "slug": "staging-temporary-logging-flow",
+      "title": "Enable Temporary Logging on Staging",
+      "section": "flows",
+      "subcategory": "Staging",
+      "summary": "Safe 5-minute workflow to capture a Magic ExternalLogFile on staging and turn it back off cleanly.",
+      "content_md": "Always announce the 5-minute pause before toggling staging logging so nobody loses work or pollutes the capture log.\n\n## INI Line to Toggle\n\nUncomment the line at the bottom of the staging INI:\n\n```ini\n[MAGIC_LOGGING]\nExternalLogFileName = \\\\<FILESERVER>\\files\\INI\\Logs\\<DevNameYYYYMMDD>.txt\n```\n\nRemember to comment it back out and restart the engines when finished so logs do not fill disk or slow staging down.\n",
+      "code_snippet": "[MAGIC_LOGGING]\n; Uncomment only during the 5-minute capture window\nExternalLogFileName = \\\\<FILESERVER>\\files\\INI\\Logs\\<DevNameYYYYMMDD>.txt",
+      "code_language": "powershell",
+      "diagram_kind": "workflow",
+      "diagram_code": "{\"v\": 1, \"title\": \"Staging Temporary Logging Flow\", \"background\": \"grid\", \"nodes\": [{\"id\": \"l1\", \"shape\": \"pill\", \"label\": \"1. Notify Team\", \"subtitle\": \"Pause staging 5m\", \"x\": 40, \"y\": 120, \"w\": 168, \"h\": 60, \"color\": \"amber\"}, {\"id\": \"l2\", \"shape\": \"doc\", \"label\": \"2. Edit Staging INI\", \"subtitle\": \"Uncomment ExternalLog\", \"x\": 268, \"y\": 112, \"w\": 176, \"h\": 76, \"color\": \"blue\"}, {\"id\": \"l3\", \"shape\": \"rect\", \"label\": \"3. Restart Engines\", \"subtitle\": \"Pick up INI change\", \"x\": 496, \"y\": 114, \"w\": 176, \"h\": 72, \"color\": \"teal\"}, {\"id\": \"l4\", \"shape\": \"rect\", \"label\": \"4. Reproduce Issue\", \"subtitle\": \"Run task once\", \"x\": 724, \"y\": 114, \"w\": 176, \"h\": 72, \"color\": \"violet\"}, {\"id\": \"l5\", \"shape\": \"note\", \"label\": \"5. Inspect Log\", \"subtitle\": \"Copy file, read bottom\", \"x\": 952, \"y\": 114, \"w\": 184, \"h\": 72, \"color\": \"slate\"}, {\"id\": \"l6\", \"shape\": \"pill\", \"label\": \"6. Revert & Restart\", \"subtitle\": \"Comment line, tell team\", \"x\": 1180, \"y\": 120, \"w\": 168, \"h\": 60, \"color\": \"emerald\"}], \"edges\": [{\"id\": \"e1\", \"from\": \"l1\", \"to\": \"l2\", \"label\": \"\", \"style\": \"solid\", \"arrow\": \"forward\", \"color\": \"amber\", \"fromPort\": \"right\", \"toPort\": \"left\"}, {\"id\": \"e2\", \"from\": \"l2\", \"to\": \"l3\", \"label\": \"\", \"style\": \"solid\", \"arrow\": \"forward\", \"color\": \"blue\", \"fromPort\": \"right\", \"toPort\": \"left\"}, {\"id\": \"e3\", \"from\": \"l3\", \"to\": \"l4\", \"label\": \"\", \"style\": \"solid\", \"arrow\": \"forward\", \"color\": \"blue\", \"fromPort\": \"right\", \"toPort\": \"left\"}, {\"id\": \"e4\", \"from\": \"l4\", \"to\": \"l5\", \"label\": \"\", \"style\": \"solid\", \"arrow\": \"forward\", \"color\": \"violet\", \"fromPort\": \"right\", \"toPort\": \"left\"}, {\"id\": \"e5\", \"from\": \"l5\", \"to\": \"l6\", \"label\": \"\", \"style\": \"solid\", \"arrow\": \"forward\", \"color\": \"emerald\", \"fromPort\": \"right\", \"toPort\": \"left\"}]}",
+      "tags": [
+        "staging",
+        "logging",
+        "unipaas",
+        "ini",
+        "debugging"
+      ],
+      "is_pinned": false,
+      "sort_order": 30,
+      "subtasks": [
+        {
+          "title": "Notify the team to pause staging for 5 minutes",
+          "details": "Post in team chat before touching the INI.",
+          "command_hint": ""
+        },
+        {
+          "title": "Open staging INI file",
+          "details": "Scroll to the `[MAGIC_LOGGING]` section at the bottom.",
+          "command_hint": ""
+        },
+        {
+          "title": "Uncomment ExternalLogFileName with today's filename",
+          "details": "Use `\\<FILESERVER>\\files\\INI\\Logs\\<DevNameYYYYMMDD>.txt`.",
+          "command_hint": "ExternalLogFileName = \\\\<FILESERVER>\\files\\INI\\Logs\\<DevNameYYYYMMDD>.txt"
+        },
+        {
+          "title": "Restart staging uniPaaS engines",
+          "details": "Required for the INI change to take effect.",
+          "command_hint": ""
+        },
+        {
+          "title": "Reproduce the target task once",
+          "details": "Keep steps minimal so the log stays easy to read.",
+          "command_hint": ""
+        },
+        {
+          "title": "Copy the log file elsewhere and inspect from the bottom",
+          "details": "Avoid locking the live file while reading.",
+          "command_hint": ""
+        },
+        {
+          "title": "Comment out ExternalLogFileName, restart, and notify team",
+          "details": "Verify logging is off before announcing staging is free again.",
+          "command_hint": ""
+        }
+      ]
+    },
+    {
+      "slug": "sql-database-migration-flow",
+      "title": "SQL Database Migration Flow",
+      "section": "flows",
+      "subcategory": "Database",
+      "summary": "Safe stop, backup, detach, copy, attach, user-remap, INI swap, and smoke test procedure for moving tenant DBs.",
+      "content_md": "Use this checklist when moving a tenant database set (Main, Email, Interim, Payments) between SQL Server instances.\n\n> [!CAUTION]\n> Always keep the full `.bak` backup set until the tenant has run cleanly on the target server and a fresh backup has succeeded there.\n",
+      "code_snippet": "-- SQL Server 2012/2014/2022 login re-map after attach\nDROP USER [myflo_<TenantCode>];\nCREATE USER [myflo_<TenantCode>] FOR LOGIN [myflo_<TenantCode>];\nGO\nEXEC sp_addrolemember N'db_owner', N'myflo_<TenantCode>';\nGO\n\n-- Legacy 2008 R2 -> newer SQL owner fix option\n-- DROP USER [myflo_<TenantCode>];\n-- EXEC sp_changedbowner 'myflo_<TenantCode>';",
+      "code_language": "sql",
+      "diagram_kind": "workflow",
+      "diagram_code": "{\"v\": 1, \"title\": \"SQL Database Migration Flow\", \"background\": \"grid\", \"nodes\": [{\"id\": \"m1\", \"shape\": \"pill\", \"label\": \"1. Stop Web & Batch\", \"subtitle\": \"Quiesce tenant\", \"x\": 40, \"y\": 56, \"w\": 168, \"h\": 60, \"color\": \"rose\"}, {\"id\": \"m2\", \"shape\": \"doc\", \"label\": \"2. Record File Names\", \"subtitle\": \".mdf and .ldf paths\", \"x\": 268, \"y\": 48, \"w\": 176, \"h\": 76, \"color\": \"slate\"}, {\"id\": \"m3\", \"shape\": \"cylinder\", \"label\": \"3. Full Backups\", \"subtitle\": \"INI + all tenant DBs\", \"x\": 496, \"y\": 46, \"w\": 164, \"h\": 82, \"color\": \"blue\"}, {\"id\": \"m4\", \"shape\": \"rect\", \"label\": \"4. Detach & Copy\", \"subtitle\": \"Move .mdf / .ldf\", \"x\": 724, \"y\": 50, \"w\": 176, \"h\": 72, \"color\": \"amber\"}, {\"id\": \"m5\", \"shape\": \"cylinder\", \"label\": \"5. Attach on Target\", \"subtitle\": \"Verify DB online\", \"x\": 952, \"y\": 46, \"w\": 164, \"h\": 82, \"color\": \"blue\"}, {\"id\": \"m6\", \"shape\": \"rect\", \"label\": \"6. Fix SQL User\", \"subtitle\": \"db_owner role\", \"x\": 952, \"y\": 198, \"w\": 176, \"h\": 72, \"color\": \"teal\"}, {\"id\": \"m7\", \"shape\": \"doc\", \"label\": \"7. Update Tenant INI\", \"subtitle\": \"New SQL server host\", \"x\": 724, \"y\": 196, \"w\": 176, \"h\": 76, \"color\": \"violet\"}, {\"id\": \"m8\", \"shape\": \"rect\", \"label\": \"8. Check RDP Config\", \"subtitle\": \"Email & dir paths\", \"x\": 496, \"y\": 198, \"w\": 176, \"h\": 72, \"color\": \"slate\"}, {\"id\": \"m9\", \"shape\": \"rect\", \"label\": \"9. Restart Engines\", \"subtitle\": \"Monitor broker\", \"x\": 268, \"y\": 198, \"w\": 176, \"h\": 72, \"color\": \"blue\"}, {\"id\": \"m10\", \"shape\": \"pill\", \"label\": \"10. Live Smoke Test\", \"subtitle\": \"2m click + email test\", \"x\": 40, \"y\": 204, \"w\": 168, \"h\": 60, \"color\": \"emerald\"}], \"edges\": [{\"id\": \"e1\", \"from\": \"m1\", \"to\": \"m2\", \"label\": \"\", \"style\": \"solid\", \"arrow\": \"forward\", \"color\": \"rose\", \"fromPort\": \"right\", \"toPort\": \"left\"}, {\"id\": \"e2\", \"from\": \"m2\", \"to\": \"m3\", \"label\": \"\", \"style\": \"solid\", \"arrow\": \"forward\", \"color\": \"slate\", \"fromPort\": \"right\", \"toPort\": \"left\"}, {\"id\": \"e3\", \"from\": \"m3\", \"to\": \"m4\", \"label\": \"\", \"style\": \"solid\", \"arrow\": \"forward\", \"color\": \"blue\", \"fromPort\": \"right\", \"toPort\": \"left\"}, {\"id\": \"e4\", \"from\": \"m4\", \"to\": \"m5\", \"label\": \"\", \"style\": \"solid\", \"arrow\": \"forward\", \"color\": \"amber\", \"fromPort\": \"right\", \"toPort\": \"left\"}, {\"id\": \"e5\", \"from\": \"m5\", \"to\": \"m6\", \"label\": \"\", \"style\": \"solid\", \"arrow\": \"forward\", \"color\": \"blue\", \"fromPort\": \"bottom\", \"toPort\": \"top\"}, {\"id\": \"e6\", \"from\": \"m6\", \"to\": \"m7\", \"label\": \"\", \"style\": \"solid\", \"arrow\": \"forward\", \"color\": \"blue\", \"fromPort\": \"left\", \"toPort\": \"right\"}, {\"id\": \"e7\", \"from\": \"m7\", \"to\": \"m8\", \"label\": \"\", \"style\": \"solid\", \"arrow\": \"forward\", \"color\": \"violet\", \"fromPort\": \"left\", \"toPort\": \"right\"}, {\"id\": \"e8\", \"from\": \"m8\", \"to\": \"m9\", \"label\": \"\", \"style\": \"solid\", \"arrow\": \"forward\", \"color\": \"slate\", \"fromPort\": \"left\", \"toPort\": \"right\"}, {\"id\": \"e9\", \"from\": \"m9\", \"to\": \"m10\", \"label\": \"\", \"style\": \"solid\", \"arrow\": \"forward\", \"color\": \"emerald\", \"fromPort\": \"left\", \"toPort\": \"right\"}]}",
+      "tags": [
+        "sql",
+        "migration",
+        "backup",
+        "attach",
+        "ini"
+      ],
+      "is_pinned": false,
+      "sort_order": 40,
+      "subtasks": [
+        {
+          "title": "Stop web servers and batch jobs for the tenant",
+          "details": "Prevent writes while backing up and detaching.",
+          "command_hint": ""
+        },
+        {
+          "title": "Record exact .mdf and .ldf filenames",
+          "details": "Note Main, Email, Interim, and Payments database paths.",
+          "command_hint": ""
+        },
+        {
+          "title": "Back up tenant INI and recent logs",
+          "details": "Copy `myFlo<AppName>.ini` and recent `mgerror` logs.",
+          "command_hint": ""
+        },
+        {
+          "title": "Take full SQL backups of every tenant DB",
+          "details": "Back up Main, Email, Interim, and Payments databases to the backup share.",
+          "command_hint": ""
+        },
+        {
+          "title": "Detach databases on the source SQL server",
+          "details": "Confirm no active connections remain before detaching.",
+          "command_hint": ""
+        },
+        {
+          "title": "Copy .mdf and .ldf files to target SQL drives",
+          "details": "Match data and log drive layout on `<TARGET_SQL_SERVER>`.",
+          "command_hint": ""
+        },
+        {
+          "title": "Attach databases on target SQL server",
+          "details": "Confirm all DBs come up online with matching logical names.",
+          "command_hint": ""
+        },
+        {
+          "title": "Re-map SQL user and db_owner membership",
+          "details": "Fix orphaned SQL login after moving across instances.",
+          "command_hint": "DROP USER [myflo_<TenantCode>]; CREATE USER [myflo_<TenantCode>] FOR LOGIN [myflo_<TenantCode>]; EXEC sp_addrolemember N'db_owner', N'myflo_<TenantCode>';"
+        },
+        {
+          "title": "Update INI connection string and clear maintenance flag",
+          "details": "Point INI to `<TARGET_SQL_SERVER>` and remove any temporary marker.",
+          "command_hint": ""
+        },
+        {
+          "title": "Open Remote Admin (RDP) to verify email/directories",
+          "details": "Confirm paths, mail settings, and batch jobs reference valid hosts.",
+          "command_hint": ""
+        },
+        {
+          "title": "Restart uniPaaS engines and run interactive smoke test",
+          "details": "Log in, browse jobs/reports for 2+ minutes, and verify Broker Monitor.",
+          "command_hint": ""
+        }
+      ]
+    },
+    {
+      "slug": "broker-monitor-and-engine-restart-flow",
+      "title": "Broker Monitor Triage & Engine Restart Flow",
+      "section": "flows",
+      "subcategory": "Operations",
+      "summary": "How to read Broker Monitor colors, spot overlapping autobatch failures, and choose the right restart tier.",
+      "content_md": "## Reading Broker Monitor\n\n| Indicator | Meaning |\n| :--- | :--- |\n| Blue | Healthy, normal request. |\n| Green | Long-running autobatch (usually normal). |\n| Yellow | Slow request worth keeping an eye on. |\n| Spike in Failed or narrow/missing graph line | Alarm state: investigate immediately. |\n\n## Why Repeated Single-Tenant Failures Happen\n\nOpen RDP AutoBatch History and check for a batch running longer than 1 minute. If a 1-minute schedule fires again before the previous run finishes, Broker Monitor logs expected failures matching those timestamps.\n\nExample root cause: `JOBCOSTING` taking too long. Check `SELECT COUNT(*) FROM dJobs WHERE jobRecalculateJobCost = 1` and verify whether child jobs can be skipped if approved.\n\n## Restart Tiers\n\n| Tier | Command / Method |\n| :--- | :--- |\n| Single stuck request | `taskkill /f /pid <PID>` |\n| Engine-only host | Stop uniPaaS service, `taskkill /f /im uniRTE.exe`, start service |\n| Standard web server | Run `RestartUniPaaSBroker.ps1` (avoid site-script restart) |\n| Services-only host | Restart Windows services only |\n\n> [!TIP]\n> After any restart, never stop at the login screen. Log in and click through screens for about 2 minutes to confirm requests stay healthy.\n",
+      "code_snippet": "-- Quick broker and batch diagnostics\nSELECT * FROM dBrokerRequests\nWHERE rqsSubmitted BETWEEN '<YYYY-MM-DD HH:MM>' AND '<YYYY-MM-DD HH:MM>'\n  AND rqsAppName = '<APP_NAME>'\nORDER BY rqsElapsedTime DESC;\n\nSELECT COUNT(*) AS PendingRecalc FROM dJobs WHERE jobRecalculateJobCost = 1;\n\n-- Stuck Excel/batch report rows (inspect before updating)\nSELECT * FROM mReportLog WHERE rplStatus < 4;\n-- UPDATE mReportLog SET rplStatus = 99999 WHERE rplStatus < 4;",
+      "code_language": "sql",
+      "diagram_kind": "workflow",
+      "diagram_code": "{\"v\": 1, \"title\": \"Broker Monitor Triage & Restart Flow\", \"background\": \"grid\", \"nodes\": [{\"id\": \"b1\", \"shape\": \"pill\", \"label\": \"1. Alert / Slow Site\", \"subtitle\": \"Check Broker Monitor\", \"x\": 40, \"y\": 120, \"w\": 168, \"h\": 60, \"color\": \"rose\"}, {\"id\": \"b2\", \"shape\": \"diamond\", \"label\": \"2. Batch > 1 min?\", \"subtitle\": \"Check AutoBatch RDP\", \"x\": 268, \"y\": 102, \"w\": 152, \"h\": 92, \"color\": \"amber\"}, {\"id\": \"b3\", \"shape\": \"note\", \"label\": \"Overlapping Trigger\", \"subtitle\": \"Screenshot & check SQL\", \"x\": 256, \"y\": 250, \"w\": 184, \"h\": 72, \"color\": \"slate\"}, {\"id\": \"b4\", \"shape\": \"diamond\", \"label\": \"3. Single Hung PID?\", \"subtitle\": \"Check elapsed time\", \"x\": 496, \"y\": 102, \"w\": 152, \"h\": 92, \"color\": \"amber\"}, {\"id\": \"b5\", \"shape\": \"rect\", \"label\": \"Kill Single PID\", \"subtitle\": \"taskkill /f /pid <PID>\", \"x\": 496, \"y\": 250, \"w\": 176, \"h\": 72, \"color\": \"violet\"}, {\"id\": \"b6\", \"shape\": \"rect\", \"label\": \"4. Restart Broker\", \"subtitle\": \"RestartUniPaaSBroker.ps1\", \"x\": 724, \"y\": 114, \"w\": 176, \"h\": 72, \"color\": \"blue\"}, {\"id\": \"b7\", \"shape\": \"rect\", \"label\": \"5. Active Smoke Test\", \"subtitle\": \"Click around 2+ mins\", \"x\": 952, \"y\": 114, \"w\": 176, \"h\": 72, \"color\": \"teal\"}, {\"id\": \"b8\", \"shape\": \"pill\", \"label\": \"6. Healthy\", \"subtitle\": \"Check batch tenants\", \"x\": 1180, \"y\": 120, \"w\": 168, \"h\": 60, \"color\": \"emerald\"}], \"edges\": [{\"id\": \"e1\", \"from\": \"b1\", \"to\": \"b2\", \"label\": \"\", \"style\": \"solid\", \"arrow\": \"forward\", \"color\": \"rose\", \"fromPort\": \"right\", \"toPort\": \"left\"}, {\"id\": \"e2\", \"from\": \"b2\", \"to\": \"b3\", \"label\": \"Yes\", \"style\": \"dashed\", \"arrow\": \"forward\", \"color\": \"slate\", \"fromPort\": \"bottom\", \"toPort\": \"top\"}, {\"id\": \"e3\", \"from\": \"b3\", \"to\": \"b4\", \"label\": \"SQL checked\", \"style\": \"solid\", \"arrow\": \"forward\", \"color\": \"slate\", \"fromPort\": \"right\", \"toPort\": \"bottom\"}, {\"id\": \"e4\", \"from\": \"b2\", \"to\": \"b4\", \"label\": \"No\", \"style\": \"solid\", \"arrow\": \"forward\", \"color\": \"blue\", \"fromPort\": \"right\", \"toPort\": \"left\"}, {\"id\": \"e5\", \"from\": \"b4\", \"to\": \"b5\", \"label\": \"Yes\", \"style\": \"dashed\", \"arrow\": \"forward\", \"color\": \"violet\", \"fromPort\": \"bottom\", \"toPort\": \"top\"}, {\"id\": \"e6\", \"from\": \"b5\", \"to\": \"b7\", \"label\": \"Verify\", \"style\": \"solid\", \"arrow\": \"forward\", \"color\": \"violet\", \"fromPort\": \"right\", \"toPort\": \"bottom\"}, {\"id\": \"e7\", \"from\": \"b4\", \"to\": \"b6\", \"label\": \"No\", \"style\": \"solid\", \"arrow\": \"forward\", \"color\": \"blue\", \"fromPort\": \"right\", \"toPort\": \"left\"}, {\"id\": \"e8\", \"from\": \"b6\", \"to\": \"b7\", \"label\": \"\", \"style\": \"solid\", \"arrow\": \"forward\", \"color\": \"blue\", \"fromPort\": \"right\", \"toPort\": \"left\"}, {\"id\": \"e9\", \"from\": \"b7\", \"to\": \"b8\", \"label\": \"\", \"style\": \"solid\", \"arrow\": \"forward\", \"color\": \"emerald\", \"fromPort\": \"right\", \"toPort\": \"left\"}]}",
+      "tags": [
+        "broker",
+        "restart",
+        "ops",
+        "powershell",
+        "performance"
+      ],
+      "is_pinned": true,
+      "sort_order": 50,
+      "subtasks": [
+        {
+          "title": "Check Broker Monitor colors and failed-request graph",
+          "details": "Blue = normal, Green = long autobatch, Yellow = slow, missing/narrow line or failure spike = alarm.",
+          "command_hint": ""
+        },
+        {
+          "title": "Check RDP AutoBatch History for batches over 1 minute",
+          "details": "Overlapping 1-minute schedules explain matching Broker Monitor failures.",
+          "command_hint": ""
+        },
+        {
+          "title": "Inspect slow requests, report logs, or job recalculation queue",
+          "details": "Query `dBrokerRequests`, `mReportLog`, `dWebLinkLogging`, and `dJobs`.",
+          "command_hint": "SELECT COUNT(*) FROM dJobs WHERE jobRecalculateJobCost = 1;"
+        },
+        {
+          "title": "Pick the smallest safe restart tier",
+          "details": "Single PID kill for one stuck request; `RestartUniPaaSBroker.ps1` for standard web servers; avoid site-script restart.",
+          "command_hint": "taskkill /f /pid <PID>"
+        },
+        {
+          "title": "Confirm fresh engines register in Broker Monitor",
+          "details": "Wait until idle engines return and requests start clearing.",
+          "command_hint": ""
+        },
+        {
+          "title": "Run a 2-minute interactive login test",
+          "details": "Log in and click across live screens rather than stopping on the login page.",
+          "command_hint": ""
+        },
+        {
+          "title": "Spot-check critical batch tenants after shared server restarts",
+          "details": "Confirm scheduled batch services resumed.",
+          "command_hint": ""
+        },
+        {
+          "title": "Verify ticket and ECF before any live tenant update",
+          "details": "If the requester did not provide an ECF, ask Support to coordinate one first.",
+          "command_hint": ""
+        }
+      ]
+    },
+    {
+      "slug": "daily-dev-and-ticket-release-flow",
+      "title": "Daily Dev & Ticket Release Flow",
+      "section": "flows",
+      "subcategory": "Daily Routine",
+      "summary": "From morning inbox and ticket triage through local test, staging QA, Mobility report, help doc, and Support email.",
+      "content_md": "## Email Reply Templates for Support\n\nKeep status emails clear so Support knows whether an update is needed:\n\n- `This is fixed locally and just checked in at <HH:MM>. The customer needs an update.`\n- `This was fixed yesterday and checked in at <HH:MM>. Please check if it is in the latest build.`\n- `This is fixed locally and updated on the customer setup at <HH:MM>.`\n- `This is a master data issue only and has been fixed on the customer setup at <HH:MM>.`\n\nSubject format: `[myFlo Support Ticket <ID>] <Short Description>`\n",
+      "code_snippet": "",
+      "code_language": "",
+      "diagram_kind": "workflow",
+      "diagram_code": "{\"v\": 1, \"title\": \"Daily Dev & Ticket Release Flow\", \"background\": \"grid\", \"nodes\": [{\"id\": \"d1\", \"shape\": \"pill\", \"label\": \"1. Check Email & Tickets\", \"subtitle\": \"Clarify scope early\", \"x\": 40, \"y\": 120, \"w\": 168, \"h\": 60, \"color\": \"blue\"}, {\"id\": \"d2\", \"shape\": \"rect\", \"label\": \"2. Get Latest\", \"subtitle\": \"HTML & programs\", \"x\": 268, \"y\": 114, \"w\": 176, \"h\": 72, \"color\": \"teal\"}, {\"id\": \"d3\", \"shape\": \"rect\", \"label\": \"3. Prioritize & Code\", \"subtitle\": \"Bugs > WIP > Billable\", \"x\": 496, \"y\": 114, \"w\": 176, \"h\": 72, \"color\": \"violet\"}, {\"id\": \"d4\", \"shape\": \"rect\", \"label\": \"4. Local QA + F8\", \"subtitle\": \"Verify edge cases\", \"x\": 724, \"y\": 114, \"w\": 176, \"h\": 72, \"color\": \"amber\"}, {\"id\": \"d5\", \"shape\": \"rect\", \"label\": \"5. Test on Staging\", \"subtitle\": \"Flags OFF and ON\", \"x\": 952, \"y\": 114, \"w\": 176, \"h\": 72, \"color\": \"blue\"}, {\"id\": \"d6\", \"shape\": \"doc\", \"label\": \"6. Docs & Report\", \"subtitle\": \"Mobility + Help Doc\", \"x\": 1180, \"y\": 112, \"w\": 176, \"h\": 76, \"color\": \"slate\"}, {\"id\": \"d7\", \"shape\": \"pill\", \"label\": \"7. Email & Close\", \"subtitle\": \"Include Ticket ID\", \"x\": 1408, \"y\": 120, \"w\": 168, \"h\": 60, \"color\": \"emerald\"}], \"edges\": [{\"id\": \"e1\", \"from\": \"d1\", \"to\": \"d2\", \"label\": \"\", \"style\": \"solid\", \"arrow\": \"forward\", \"color\": \"blue\", \"fromPort\": \"right\", \"toPort\": \"left\"}, {\"id\": \"e2\", \"from\": \"d2\", \"to\": \"d3\", \"label\": \"\", \"style\": \"solid\", \"arrow\": \"forward\", \"color\": \"blue\", \"fromPort\": \"right\", \"toPort\": \"left\"}, {\"id\": \"e3\", \"from\": \"d3\", \"to\": \"d4\", \"label\": \"\", \"style\": \"solid\", \"arrow\": \"forward\", \"color\": \"violet\", \"fromPort\": \"right\", \"toPort\": \"left\"}, {\"id\": \"e4\", \"from\": \"d4\", \"to\": \"d5\", \"label\": \"\", \"style\": \"solid\", \"arrow\": \"forward\", \"color\": \"amber\", \"fromPort\": \"right\", \"toPort\": \"left\"}, {\"id\": \"e5\", \"from\": \"d5\", \"to\": \"d6\", \"label\": \"\", \"style\": \"solid\", \"arrow\": \"forward\", \"color\": \"blue\", \"fromPort\": \"right\", \"toPort\": \"left\"}, {\"id\": \"e6\", \"from\": \"d6\", \"to\": \"d7\", \"label\": \"\", \"style\": \"solid\", \"arrow\": \"forward\", \"color\": \"emerald\", \"fromPort\": \"right\", \"toPort\": \"left\"}]}",
+      "tags": [
+        "daily",
+        "tickets",
+        "workflow",
+        "support",
+        "release"
+      ],
+      "is_pinned": false,
+      "sort_order": 60,
+      "subtasks": [
+        {
+          "title": "Check emails and assigned tickets",
+          "details": "Confirm requirements are clear and ask questions before coding.",
+          "command_hint": ""
+        },
+        {
+          "title": "Get Latest on HTML and uniPaaS programs",
+          "details": "Report any check-out or merge issues early.",
+          "command_hint": ""
+        },
+        {
+          "title": "Prioritize daily queue",
+          "details": "1. Bugs, 2. Half-finished tasks, 3. Chargeable work, 4. Other tickets.",
+          "command_hint": ""
+        },
+        {
+          "title": "Implement locally, test edge cases, and run F8",
+          "details": "Keep check-outs minimal and add clear check-in notes.",
+          "command_hint": ""
+        },
+        {
+          "title": "Verify end-to-end on Staging/Demo",
+          "details": "Check Web Admin, Client, Contractor, and Mobility screens.",
+          "command_hint": ""
+        },
+        {
+          "title": "Complete Mobility job report and write Help Doc",
+          "details": "Include What's New entry and any prerequisite setup toggles.",
+          "command_hint": ""
+        },
+        {
+          "title": "Email Support with ticket number and exact status",
+          "details": "Use `[myFlo Support Ticket <ID>] <Summary>` and note check-in time or master-data fix.",
+          "command_hint": ""
+        }
+      ]
+    },
+    {
+      "slug": "email-template-and-outbox-flow",
+      "title": "myFLO Email Template & Outbox Flow",
+      "section": "flows",
+      "subcategory": "Architecture",
+      "summary": "Five-step pattern for building, attaching, linking, and dispatching emails in uniPaaS.",
+      "content_md": "Follow this exact sequence whenever adding a new automated email in myFLO so outgoing messages stay linked to the job or report history screen.\n",
+      "code_snippet": "-- Verify recent outgoing emails and OTP messages in Email DB\nSELECT TOP 10 *\nFROM dEmails\nORDER BY emgAddedDate DESC;",
+      "code_language": "sql",
+      "diagram_kind": "workflow",
+      "diagram_code": "{\"v\": 1, \"title\": \"Email Template & Outbox Flow\", \"background\": \"grid\", \"nodes\": [{\"id\": \"em1\", \"shape\": \"doc\", \"label\": \"1. Get Template\", \"subtitle\": \"Subject & body merge\", \"x\": 40, \"y\": 118, \"w\": 176, \"h\": 76, \"color\": \"blue\"}, {\"id\": \"em2\", \"shape\": \"cylinder\", \"label\": \"2. Create Email Row\", \"subtitle\": \"Generate email GUID\", \"x\": 268, \"y\": 112, \"w\": 164, \"h\": 82, \"color\": \"teal\"}, {\"id\": \"em3\", \"shape\": \"rect\", \"label\": \"3. Add Attachments\", \"subtitle\": \"PDF or report files\", \"x\": 496, \"y\": 116, \"w\": 176, \"h\": 72, \"color\": \"violet\"}, {\"id\": \"em4\", \"shape\": \"rect\", \"label\": \"4. Link Job / Report\", \"subtitle\": \"Shows in Sent Emails\", \"x\": 724, \"y\": 116, \"w\": 176, \"h\": 72, \"color\": \"amber\"}, {\"id\": \"em5\", \"shape\": \"pill\", \"label\": \"5. Send or Queue\", \"subtitle\": \"Immediate or Outbox\", \"x\": 952, \"y\": 122, \"w\": 168, \"h\": 60, \"color\": \"emerald\"}], \"edges\": [{\"id\": \"e1\", \"from\": \"em1\", \"to\": \"em2\", \"label\": \"\", \"style\": \"solid\", \"arrow\": \"forward\", \"color\": \"blue\", \"fromPort\": \"right\", \"toPort\": \"left\"}, {\"id\": \"e2\", \"from\": \"em2\", \"to\": \"em3\", \"label\": \"\", \"style\": \"solid\", \"arrow\": \"forward\", \"color\": \"blue\", \"fromPort\": \"right\", \"toPort\": \"left\"}, {\"id\": \"e3\", \"from\": \"em3\", \"to\": \"em4\", \"label\": \"\", \"style\": \"solid\", \"arrow\": \"forward\", \"color\": \"violet\", \"fromPort\": \"right\", \"toPort\": \"left\"}, {\"id\": \"e4\", \"from\": \"em4\", \"to\": \"em5\", \"label\": \"\", \"style\": \"solid\", \"arrow\": \"forward\", \"color\": \"emerald\", \"fromPort\": \"right\", \"toPort\": \"left\"}]}",
+      "tags": [
+        "email",
+        "outbox",
+        "templates",
+        "architecture"
+      ],
+      "is_pinned": false,
+      "sort_order": 70,
+      "subtasks": [
+        {
+          "title": "Load subject and body from email template",
+          "details": "Merge required dynamic tokens before creating the record.",
+          "command_hint": ""
+        },
+        {
+          "title": "Generate GUID and insert outgoing email record",
+          "details": "Store the header row in the email table.",
+          "command_hint": ""
+        },
+        {
+          "title": "Attach generated PDFs or documents",
+          "details": "Verify file paths exist before queuing.",
+          "command_hint": ""
+        },
+        {
+          "title": "Link Job ID or Report ID",
+          "details": "Ensures the sent message appears under Job Details -> Sent Emails.",
+          "command_hint": ""
+        },
+        {
+          "title": "Send immediately or queue for Outbox batch",
+          "details": "Confirm delivery in `dEmails`.",
+          "command_hint": "SELECT TOP 10 * FROM dEmails ORDER BY emgAddedDate DESC;"
+        }
+      ]
+    },
+    {
+      "slug": "sql-add-alter-columns-and-defaults",
+      "title": "SQL Add, Alter & Rename Columns with Defaults",
+      "section": "sql",
+      "subcategory": "DDL & Schema",
+      "summary": "Standard SQL Server column templates matching uniPaaS defaults (date, time, bit, blob, alpha, numeric, float).",
+      "content_md": "Always match the Data Repo default value to the SQL `DEFAULT` constraint so existing rows and uniPaaS inserts behave identically. Run `Ctrl+G` in Data Repo after applying changes.",
+      "code_snippet": "-- Date (uniPaaS default 1901-01-01)\nALTER TABLE <TableName> ADD <ColName> DATETIME NOT NULL DEFAULT '1901-01-01';\n\n-- Time (6-char HHMMSS)\nALTER TABLE <TableName> ADD <ColName> CHAR(6) NOT NULL DEFAULT '000000';\n\n-- Logical / Boolean\nALTER TABLE <TableName> ADD <ColName> BIT NOT NULL DEFAULT 0;\n\n-- Blob / Long HTML\nALTER TABLE <TableName> ADD <ColName> NTEXT;\n\n-- Alpha\nALTER TABLE <TableName> ADD <ColName> CHAR(15) NOT NULL DEFAULT '';\n\n-- Integer / Real / Float\nALTER TABLE <TableName> ADD <ColInt> INT NOT NULL DEFAULT 0;\nALTER TABLE <TableName> ADD <ColReal> REAL NOT NULL DEFAULT 0.00;\nALTER TABLE <TableName> ADD <ColFloat> FLOAT NOT NULL DEFAULT 0.00;\n\n-- Alter column length / type\nALTER TABLE <TableName> ALTER COLUMN <ColName> VARCHAR(1000);\n\n-- Rename column\nEXEC sp_rename '<TableName>.<OldCol>', '<NewCol>', 'COLUMN';\n\n-- Copy values from an existing column\nUPDATE <TableName> SET <NewCol> = <OldCol>;",
+      "code_language": "sql",
+      "diagram_kind": "",
+      "diagram_code": "",
+      "tags": [
+        "sql",
+        "alter-table",
+        "defaults",
+        "ddl",
+        "columns"
+      ],
+      "is_pinned": true,
+      "sort_order": 10,
+      "subtasks": []
+    },
+    {
+      "slug": "sql-drop-default-constraint-dynamically",
+      "title": "SQL Drop Default Constraint, Indexes & PK Safely",
+      "section": "sql",
+      "subcategory": "DDL & Schema",
+      "summary": "Look up auto-named SQL default constraints dynamically before altering or dropping columns, plus index and IF NOT EXISTS seed patterns.",
+      "content_md": "SQL Server assigns generated names to inline `DEFAULT` constraints. Look them up via `sys.default_constraints` so the script runs cleanly across customer databases.",
+      "code_snippet": "-- 1. Drop auto-named default constraint and alter column\nDECLARE @ConstraintName NVARCHAR(150);\nDECLARE @Sql NVARCHAR(MAX);\n\nSELECT TOP 1 @ConstraintName = dc.name\nFROM sys.tables t\nINNER JOIN sys.default_constraints dc ON t.object_id = dc.parent_object_id\nINNER JOIN sys.columns c ON dc.parent_object_id = c.object_id AND c.column_id = dc.parent_column_id\nWHERE t.name = '<TableName>' AND c.name = '<ColName>'\nORDER BY dc.name DESC;\n\nIF @ConstraintName IS NOT NULL\nBEGIN\n    SET @Sql = 'ALTER TABLE <TableName> DROP CONSTRAINT ' + QUOTENAME(@ConstraintName);\n    EXEC sp_executesql @Sql;\nEND\n\nALTER TABLE <TableName> ALTER COLUMN <ColName> FLOAT NOT NULL;\nALTER TABLE <TableName> ADD CONSTRAINT DF_<TableName>_<ColName> DEFAULT 0 FOR <ColName>;\n\n-- 2. Drop and recreate PK\nALTER TABLE <TableName> DROP CONSTRAINT <PkConstraintName>;\nALTER TABLE <TableName> ADD CONSTRAINT <PkConstraintName> PRIMARY KEY (<Col1>, <Col2>);\n\n-- 3. Drop indexes -> alter column -> recreate indexes\nDROP INDEX <IdxName> ON <TableName>;\nALTER TABLE <TableName> ALTER COLUMN <ColName> FLOAT NOT NULL;\nCREATE INDEX <IdxName> ON <TableName> (<Col1>, <Col2>, <Col3>);\nCREATE UNIQUE INDEX <UniqueIdxName> ON <TableName> (<Col1>, <Col2>);\n\n-- 4. Idempotent seed insert\nIF NOT EXISTS (\n    SELECT 1 FROM <TableName> WHERE <KeyCol1> = '<Val1>' AND <KeyCol2> = '<Val2>'\n)\nBEGIN\n    INSERT INTO <TableName> (<KeyCol1>, <KeyCol2>) VALUES ('<Val1>', '<Val2>');\nEND",
+      "code_language": "sql",
+      "diagram_kind": "",
+      "diagram_code": "",
+      "tags": [
+        "sql",
+        "constraints",
+        "indexes",
+        "primary-key",
+        "ddl"
+      ],
+      "is_pinned": true,
+      "sort_order": 20,
+      "subtasks": []
+    },
+    {
+      "slug": "sql-schema-discovery-and-column-search",
+      "title": "SQL Schema Discovery & Search All String Columns",
+      "section": "sql",
+      "subcategory": "Discovery",
+      "summary": "Find columns across tables, list GUID columns, inspect INFORMATION_SCHEMA, and search a keyword in every text column.",
+      "content_md": "Handy when tracking down which table owns a column name or where a stray config string is stored.",
+      "code_snippet": "-- 1. Find tables containing a column name\nSELECT t.name AS TableName, c.name AS ColumnName\nFROM sys.columns c\nJOIN sys.tables t ON c.object_id = t.object_id\nWHERE c.name LIKE '%jobid%'\nORDER BY TableName, ColumnName;\n\n-- 2. Column metadata for a table\nSELECT COLUMN_NAME, DATA_TYPE, IS_NULLABLE\nFROM INFORMATION_SCHEMA.COLUMNS\nWHERE TABLE_NAME = '<TableName>';\n\n-- 3. Count columns in a table\nSELECT COUNT(*) AS ColumnCount\nFROM INFORMATION_SCHEMA.COLUMNS\nWHERE TABLE_CATALOG = '<DB_NAME>' AND TABLE_NAME = '<TableName>';\n\n-- 4. Comma-separated column list (useful for INSERT ... SELECT)\nSELECT STUFF((\n    SELECT ',' + COLUMN_NAME\n    FROM INFORMATION_SCHEMA.COLUMNS\n    WHERE TABLE_NAME = '<TableName>'\n    FOR XML PATH('')\n), 1, 1, '') AS ColumnList;\n\n-- 5. Search all string columns in one table for a keyword\nDECLARE @SearchWord NVARCHAR(100) = '<search_term>';\nDECLARE @TableName NVARCHAR(256) = 'dbo.<TableName>';\nDECLARE @IDColumn NVARCHAR(100) = '<PrimaryKeyCol>';\nDECLARE @SQL NVARCHAR(MAX) = '';\n\nSELECT @SQL = @SQL +\n    'SELECT ''' + name + ''' AS FoundInColumn, ' +\n    'CAST(' + QUOTENAME(name) + ' AS NVARCHAR(MAX)) AS ActualValue, ' +\n    'CAST(' + QUOTENAME(@IDColumn) + ' AS NVARCHAR(MAX)) AS RowID ' +\n    'FROM ' + @TableName + ' WHERE ' + QUOTENAME(name) + ' LIKE ''%' + @SearchWord + '%'' UNION ALL '\nFROM sys.columns\nWHERE object_id = OBJECT_ID(@TableName)\n  AND system_type_id IN (\n      SELECT system_type_id FROM sys.types\n      WHERE name IN ('varchar', 'nvarchar', 'char', 'nchar', 'text', 'ntext')\n  );\n\nIF LEN(@SQL) > 0\nBEGIN\n    SET @SQL = LEFT(@SQL, LEN(@SQL) - 10);\n    EXEC sp_executesql @SQL;\nEND",
+      "code_language": "sql",
+      "diagram_kind": "",
+      "diagram_code": "",
+      "tags": [
+        "sql",
+        "discovery",
+        "metadata",
+        "columns",
+        "guid"
+      ],
+      "is_pinned": false,
+      "sort_order": 30,
+      "subtasks": []
+    },
+    {
+      "slug": "sql-table-size-and-update-diagnostics",
+      "title": "SQL Table Sizes, Last Write Time & Index Rebuild",
+      "section": "sql",
+      "subcategory": "Diagnostics",
+      "summary": "Check MB usage per table/index, see when a table was last updated, sync dTableLastupdate, and rebuild fragmented indexes.",
+      "content_md": "Note that `sys.dm_db_index_usage_stats` resets on SQL Server restart, so check `LAST_USER_UPDATE IS NOT NULL`.",
+      "code_snippet": "-- 1. Table and index sizes in MB\nSELECT\n    s.name AS SchemaName,\n    t.name AS TableName,\n    p.rows,\n    CAST(ROUND((SUM(a.total_pages) * 8) / 1024.00, 2) AS NUMERIC(36, 2)) AS TotalSpaceMB,\n    CAST(ROUND((SUM(a.used_pages) * 8) / 1024.00, 2) AS NUMERIC(36, 2)) AS UsedSpaceMB,\n    i.name AS IndexName\nFROM sys.tables t\nINNER JOIN sys.indexes i ON t.object_id = i.object_id\nINNER JOIN sys.partitions p ON i.object_id = p.object_id AND i.index_id = p.index_id\nINNER JOIN sys.allocation_units a ON p.partition_id = a.container_id\nLEFT OUTER JOIN sys.schemas s ON t.schema_id = s.schema_id\nWHERE t.is_ms_shipped = 0 AND i.object_id > 255\nGROUP BY t.name, s.name, p.rows, i.name\nORDER BY TotalSpaceMB DESC, t.name;\n\n-- 2. Last write timestamp on one table\nSELECT TOP 1 OBJECT_NAME(stat.object_id) AS ObjectName, stat.LAST_USER_UPDATE\nFROM sys.dm_db_index_usage_stats stat\nJOIN sys.tables tab ON tab.object_id = stat.object_id\nWHERE stat.database_id = DB_ID()\n  AND OBJECT_NAME(stat.object_id) = 'dJobs'\n  AND stat.LAST_USER_UPDATE IS NOT NULL\nORDER BY stat.LAST_USER_UPDATE DESC;\n\n-- 3. Rebuild all indexes on a heavy table (off-hours)\nALTER INDEX ALL ON <TableName> REBUILD;",
+      "code_language": "sql",
+      "diagram_kind": "",
+      "diagram_code": "",
+      "tags": [
+        "sql",
+        "performance",
+        "sizes",
+        "indexes",
+        "diagnostics"
+      ],
+      "is_pinned": false,
+      "sort_order": 40,
+      "subtasks": []
+    },
+    {
+      "slug": "sql-safe-dry-run-delete-and-transactions",
+      "title": "SQL Safe Dry-Run Delete & Atomic Transaction Pattern",
+      "section": "sql",
+      "subcategory": "Safety & Writes",
+      "summary": "Preview-first delete pattern with @DoDelete toggle and child-before-parent order, plus safe mMasterRecordNo insert transaction.",
+      "content_md": "Always run `@DoDelete = 0` first to inspect every affected row before switching to `@DoDelete = 1`. Test destructive scripts on a dummy table when modifying unfamiliar schemas.",
+      "code_snippet": "-- 1. Preview-first cascading delete inside transaction\nDECLARE @JobID INT = 0; -- replace with target JobID\nDECLARE @DoDelete BIT = 0; -- 0 = preview only, 1 = delete\n\nIF @DoDelete = 0\nBEGIN\n    SELECT 'dJobReportSubreports' AS Tbl, * FROM dJobReportSubreports WHERE jrsJobID = @JobID;\n    SELECT 'dJobReportQueLines'   AS Tbl, * FROM dJobReportQueLines   WHERE jqlJobID = @JobID;\n    SELECT 'dJobReportQueHeader'  AS Tbl, * FROM dJobReportQueHeader  WHERE jqhJobId = @JobID;\n    SELECT 'mJobStartStopLog'     AS Tbl, * FROM mJobStartStopLog     WHERE jssJobID = @JobID;\nEND\nELSE\nBEGIN\n    SET XACT_ABORT ON;\n    BEGIN TRY\n        BEGIN TRANSACTION;\n        DELETE FROM dJobReportSubreports WHERE jrsJobID = @JobID;\n        DELETE FROM dJobReportQueLines   WHERE jqlJobID = @JobID;\n        DELETE FROM dJobReportQueHeader  WHERE jqhJobId = @JobID;\n        DELETE FROM mJobStartStopLog     WHERE jssJobID = @JobID;\n        COMMIT TRANSACTION;\n        PRINT 'Deleted records for JobID: ' + CAST(@JobID AS VARCHAR(20));\n    END TRY\n    BEGIN CATCH\n        IF @@TRANCOUNT > 0 ROLLBACK TRANSACTION;\n        THROW;\n    END CATCH\nEND\n\n-- 2. Atomic ID allocation using mMasterRecordNo\nBEGIN TRANSACTION;\nDECLARE @newId INT;\nBEGIN TRY\n    UPDATE mMasterRecordNo SET mrnLastNo = mrnLastNo + 1 WHERE mrnType = 'JA';\n    SELECT @newId = mrnLastNo FROM mMasterRecordNo WHERE mrnType = 'JA';\n    -- INSERT INTO dJobActivityDetails (jvdID, ...) VALUES (@newId, ...);\n    COMMIT TRANSACTION;\nEND TRY\nBEGIN CATCH\n    IF @@TRANCOUNT > 0 ROLLBACK TRANSACTION;\n    THROW;\nEND CATCH",
+      "code_language": "sql",
+      "diagram_kind": "",
+      "diagram_code": "",
+      "tags": [
+        "sql",
+        "transaction",
+        "delete",
+        "dry-run",
+        "safety"
+      ],
+      "is_pinned": true,
+      "sort_order": 50,
+      "subtasks": []
+    },
+    {
+      "slug": "sql-cross-apply-xml-path-and-dedup",
+      "title": "SQL CROSS APPLY, FOR XML PATH, Dedup & Date Spine",
+      "section": "sql",
+      "subcategory": "Query Patterns",
+      "summary": "Reusable T-SQL recipes for avoiding duplicate joins, comma aggregation, CTE dedup, recursive dates, and string slicing.",
+      "content_md": "Use `CROSS APPLY (SELECT TOP 1 ... ORDER BY ...)` whenever a `LEFT JOIN` to a history or activity table would multiply job rows.",
+      "code_snippet": "-- 1. Grab latest single child row without multiplying parent rows\nSELECT j.jobID, latest.jvdStartDate\nFROM dJobs j\nCROSS APPLY (\n    SELECT TOP 1 jvdStartDate\n    FROM dJobActivityDetails\n    WHERE jvdJobID = j.jobID\n    ORDER BY jvdStartDate DESC\n) latest;\n\n-- 2. Comma-separated list with leading comma removed\nSELECT STUFF((\n    SELECT ', ' + LTRIM(RTRIM(regFullName))\n    FROM dRegisteredUsers\n    INNER JOIN dJobAssigned ON jadJobID = j.jobID AND jadActive = 1 AND jadInCharge = 1\n    WHERE regUserID = jadAssigned\n    FOR XML PATH('')\n), 1, 2, '') AS AssignedNames\nFROM dJobs j\nWHERE j.jobID = <JobID>;\n\n-- 3. Delete duplicate rows keeping first\nWITH cte AS (\n    SELECT <KeyCol>, ROW_NUMBER() OVER (PARTITION BY <KeyCol> ORDER BY <KeyCol>) AS row_num\n    FROM <TableName>\n)\nDELETE FROM cte WHERE row_num > 1;\n\n-- 4. Recursive date spine\nDECLARE @StartDate DATETIME = DATEADD(DAY, -7, GETDATE());\nDECLARE @EndDate DATETIME = GETDATE();\nWITH AllDays AS (\n    SELECT @StartDate AS [Date]\n    UNION ALL\n    SELECT DATEADD(DAY, 1, [Date]) FROM AllDays WHERE [Date] < @EndDate\n)\nSELECT [Date] FROM AllDays OPTION (MAXRECURSION 0);\n\n-- 5. Delimiter split with PARSENAME and trim characters with STUFF\nSELECT REVERSE(PARSENAME(REPLACE(REVERSE(CONVERT(VARCHAR(MAX), <Col>)), '|', '.'), 2));\nSELECT STUFF(<Col>, CHARINDEX('|', <Col>), LEN('|'), '');\n\n-- 6. Unique random prefix per row\nWITH NumberedRows AS (\n    SELECT <Col>,\n           ROW_NUMBER() OVER (ORDER BY (SELECT NULL)) AS LineNum,\n           ABS(CHECKSUM(NEWID())) % 9000 + 1000 AS RandNum\n    FROM <TableName>\n    WHERE <FilterCol> = '<TargetVal>'\n)\nUPDATE NumberedRows\nSET <Col> = CONCAT(RandNum, '_', LineNum, '_', <Col>);",
+      "code_language": "sql",
+      "diagram_kind": "",
+      "diagram_code": "",
+      "tags": [
+        "sql",
+        "cross-apply",
+        "xml-path",
+        "cte",
+        "dedup"
+      ],
+      "is_pinned": false,
+      "sort_order": 60,
+      "subtasks": []
+    },
+    {
+      "slug": "sql-pivot-and-numeric-reporting",
+      "title": "SQL PIVOT, Safe Numeric Sums & Date/Time Formats",
+      "section": "sql",
+      "subcategory": "Reporting",
+      "summary": "Dynamic and static PIVOT queries, safe numeric filtering on text answers, date formatting, and clean address joins.",
+      "content_md": "When summing answers stored in text columns (`jqlAnswerText`), guard with `ISNUMERIC(...) = 1` or `NOT LIKE '%[^0-9]%'` so stray text values do not abort the query.",
+      "code_snippet": "-- 1. Static PIVOT example\nSELECT *\nFROM (\n    SELECT a.jobBookedDate, ans.plqWeight, COUNT(ans.plqWeight) AS Cnt\n    FROM dJobReportQueLines\n    LEFT JOIN dJobs a ON a.jobID = jqlJobID\n    LEFT JOIN dJobReportQueHeader ON jqhReportHeaderID = jqlReportHeaderID\n    LEFT JOIN dPollQuestions q ON jqlQuestionID = q.plqQuestionID\n    LEFT JOIN dPollQuestions ans ON jqlAnswerID = ans.plqQuestionID\n    WHERE jqhStatus = 5\n      AND jqlAnswerText > ''\n      AND a.jobBookedDate BETWEEN '<YYYY-MM-DD>' AND '<YYYY-MM-DD>'\n    GROUP BY a.jobBookedDate, ans.plqWeight\n) src\nPIVOT (AVG(Cnt) FOR plqWeight IN ([0], [1], [2], [3])) pvt;\n\n-- 2. Dynamic column select from metadata\nDECLARE @cols NVARCHAR(MAX), @query NVARCHAR(MAX);\nSELECT @cols = STUFF((\n    SELECT ',' + QUOTENAME(sflFieldName)\n    FROM mSystemFields\n    WHERE sflDisplayToSubReport = 1 AND sflEnabled = 1\n    FOR XML PATH('')\n), 1, 1, '');\nSET @query = 'SELECT ' + @cols + ' FROM dSystem WHERE stmID = <SystemID>';\nEXEC sp_executesql @query;\n\n-- 3. Format CHAR(6) time as HH:MM:SS and 12-hour AM/PM\nSELECT\n    STUFF(STUFF(jobBookedTime, 3, 0, ':'), 6, 0, ':') AS Time24,\n    CONVERT(VARCHAR(15), CAST(STUFF(STUFF(jobBookedTime, 3, 0, ':'), 6, 0, ':') AS TIME), 100) AS Time12,\n    RTRIM(CAST(FORMAT(jobBookedDate, 'd', 'en-gb') AS CHAR)) AS DateAU,\n    CONVERT(VARCHAR, EOMONTH(DATEADD(MONTH, 2, GETDATE())), 103) AS EndOfMonthPlus2;\n\n-- 4. Safe address join\nSELECT RTRIM(locAddress)\n    + CASE WHEN locAddress > '' THEN ', ' ELSE '' END\n    + RTRIM(locSuburb)\n    + CASE WHEN locSuburb > '' THEN ', ' ELSE '' END\n    + RTRIM(locState)\n    + CASE WHEN locState > '' THEN ', ' ELSE '' END\n    + RTRIM(locPostcode) AS FullAddress\nFROM mLocations;\n\n-- 5. Numeric-only text filter and last 12 months\nSELECT * FROM dJobReportQueLines WHERE jqlAnswerText NOT LIKE '%[^0-9]%';\nSELECT * FROM dJobs WHERE jobBookedDate >= DATEADD(MONTH, -12, GETDATE());",
+      "code_language": "sql",
+      "diagram_kind": "",
+      "diagram_code": "",
+      "tags": [
+        "sql",
+        "pivot",
+        "dates",
+        "formatting",
+        "reporting"
+      ],
+      "is_pinned": false,
+      "sort_order": 70,
+      "subtasks": []
+    },
+    {
+      "slug": "sql-geography-distance-and-latlong-fix",
+      "title": "SQL Geography Distance & Swapped Lat/Long Fix",
+      "section": "sql",
+      "subcategory": "Geo & Maps",
+      "summary": "Calculate meters between coordinates with GEOGRAPHY::Point and fix records where latitude and longitude were swapped.",
+      "content_md": "Latitude must always be between `-90` and `90`. Rows outside that range usually have latitude and longitude swapped. Stage them in a temp table and inspect before updating.",
+      "code_snippet": "-- 1. Distance in meters between two coordinates\nSELECT\n    jobID,\n    GEOGRAPHY::Point(<OriginLat>, <OriginLong>, 4326)\n        .STDistance(GEOGRAPHY::Point(jobLocLat, jobLocLong, 4326)) AS DistanceMeters\nFROM dJobs\nWHERE jobLocLat BETWEEN -90 AND 90\n  AND jobLocLong BETWEEN -180 AND 180;\n\n-- 2. Find swapped coordinates (lat outside -90..90)\nSELECT jobID, jobLocLat, jobLocLong\nFROM dJobs\nWHERE jobLocLat < -90 OR jobLocLat > 90;\n\nSELECT locClientID, locNo, locLat, locLong\nFROM mLocations\nWHERE locLat < -90 OR locLat > 90;\n\n-- 3. Swap safely via staging table (review before running UPDATE)\n-- SELECT jobID, jobLocLong AS NewLat, jobLocLat AS NewLong INTO #TempSwap FROM dJobs WHERE jobLocLat < -90 OR jobLocLat > 90;\n-- UPDATE j SET j.jobLocLat = t.NewLat, j.jobLocLong = t.NewLong\n-- FROM dJobs j JOIN #TempSwap t ON t.jobID = j.jobID;",
+      "code_language": "sql",
+      "diagram_kind": "",
+      "diagram_code": "",
+      "tags": [
+        "sql",
+        "geography",
+        "latlong",
+        "maps"
+      ],
+      "is_pinned": false,
+      "sort_order": 80,
+      "subtasks": []
+    },
+    {
+      "slug": "sql-db-user-ownership-rename-and-bcp",
+      "title": "SQL User Ownership, DB Rename, BCP & BULK INSERT",
+      "section": "sql",
+      "subcategory": "DBA & Migration",
+      "summary": "Fix orphaned SQL users after restore, rename restored databases, export/import tables with BCP, and load CSVs.",
+      "content_md": "Use placeholders for server and DB names when sharing scripts. Check disk space and confirm no active sessions hold the database before setting `SINGLE_USER`.",
+      "code_snippet": "-- 1. Fix orphaned login after restore\nDROP USER [myflo_<TenantCode>];\nCREATE USER [myflo_<TenantCode>] FOR LOGIN [myflo_<TenantCode>];\nGO\nEXEC sp_addrolemember N'db_owner', N'myflo_<TenantCode>';\nGO\n\n-- 2. Rename a restored database\nALTER DATABASE [<OldDbName>] SET SINGLE_USER WITH ROLLBACK IMMEDIATE;\nALTER DATABASE [<OldDbName>] MODIFY NAME = [<NewDbName>];\nALTER DATABASE [<NewDbName>] SET MULTI_USER;\n\n-- 3. BCP export and import (run from cmd/PowerShell)\n-- bcp [<SourceDB>].dbo.[<TableName>] out C:\\Temp\\<TableName>.dat -S <SQL_SERVER> -T\n-- bcp [<TargetDB>].dbo.[<TableName>] in  C:\\Temp\\<TableName>.dat -S <SQL_SERVER> -T\n\n-- 4. Bulk insert CSV\nBULK INSERT <StagingTable>\nFROM '<C:\\Path\\To\\file.csv>'\nWITH (\n    FIRSTROW = 2,\n    FIELDTERMINATOR = ',',\n    ROWTERMINATOR = '\\n',\n    TABLOCK\n);\n\n-- 5. Copy rows between databases on the same server\nINSERT INTO [<TargetDB>].dbo.[<TableName>] (<Col1>, <Col2>, <Col3>)\nSELECT <Col1>, <Col2>, <Col3>\nFROM [<SourceDB>].dbo.[<TableName>]\nWHERE <KeyCol> = <FilterValue>;",
+      "code_language": "sql",
+      "diagram_kind": "",
+      "diagram_code": "",
+      "tags": [
+        "sql",
+        "bcp",
+        "bulk-insert",
+        "rename",
+        "dba"
+      ],
+      "is_pinned": false,
+      "sort_order": 90,
+      "subtasks": []
+    },
+    {
+      "slug": "sql-directories-permissions-and-config-templates",
+      "title": "SQL Directories, Mobile Permissions & Tenant Config Templates",
+      "section": "sql",
+      "subcategory": "Environment Setup",
+      "summary": "Sanitized templates for dDirectories updates, company-wide dMobilePermissions upserts, portal domain, SSO, and test users.",
+      "content_md": "All values below use synthetic placeholders. Replace `<FILESERVER>`, `<APP_NAME>`, `<YOUR_GOOGLE_OAUTH_CLIENT_ID>`, and `<ENCRYPTED_RSA_PASSWORD>` locally when running on a dev or staging DB; never commit real values back to git.",
+      "code_snippet": "-- 1. Update APPS and APPSNC paths in dDirectories\nUPDATE dDirectories\nSET dirPath = REPLACE(dirPath, 'C:\\Data\\MV101Apps\\MyFlo', '\\\\<FILESERVER>\\files\\APPS\\<AppName>')\nWHERE dirType IN ('QI','QU','XT','SD','YI','FT','GF','MG','LT','WI','EX','IM','SI','LI','TI','ID','TE','DP','IM-S','IM-D','XO','XF','RK','HP','RR','ET');\n\nUPDATE dDirectories\nSET dirPath = REPLACE(dirPath, 'C:\\Data\\MV101Apps\\MyFlo', '\\\\<FILESERVER>\\files\\APPSNC\\<AppName>')\nWHERE dirType IN ('QG','IN','RI','AS','UP','IN-D','FU','AR');\n\n-- Local wkhtmltopdf HTML dir\n-- UPDATE dDirectories SET dirPath = 'C:\\Data\\Websites\\<AppName>\\AdminScripts\\wkhtmltopdf\\html\\' WHERE dirType = 'HP';\n\n-- 2. Enable a Mobile Element across all companies (upsert)\nUPDATE dMobilePermissions\nSET mbpEnabled = 1, mbpModifiedBy = 1, mbpModifiedDate = GETDATE()\nWHERE mbpElementID = 'SHOWOFFLINETABS'\n  AND mbpDepartmentID IN (SELECT smfCode FROM dCompanies);\n\nINSERT INTO dMobilePermissions (\n    mbpElementID, mbpDepartmentID, mbpUserID, mbpEnabled,\n    mbpCreatedBy, mbpCreatedDate, mbpModifiedBy, mbpModifiedDate\n)\nSELECT 'SHOWOFFLINETABS', c.smfCode, 0, 1, 1, GETDATE(), 1, GETDATE()\nFROM dCompanies c\nWHERE NOT EXISTS (\n    SELECT 1 FROM dMobilePermissions p\n    WHERE p.mbpElementID = 'SHOWOFFLINETABS' AND p.mbpDepartmentID = c.smfCode\n);\n\n-- 3. Portal domain and OAuth placeholder\nUPDATE dCompanies SET smfPortalDomain = '<tenant>.example.com';\n\nUPDATE dOAuthSystems\nSET oauClientID = '<YOUR_GOOGLE_OAUTH_CLIENT_ID>', oauModifiedDate = GETDATE()\nWHERE oauSystem = 'WEB' AND oauFunctionality = 'GOOGLESSO';\n\n-- 4. Grant developer rights in dStaff (dev/staging only)\n-- UPDATE dStaff SET stfDeveloper = 1 WHERE stfUsername = '<DEV_USERNAME>';\n\n-- 5. Reset a local test user with synthetic placeholders\n-- UPDATE dRegisteredUsers\n-- SET regUsername = 'user1@example.com', regFullName = N'Test User',\n--     regIsTemplate = 0, regEnabled = 1,\n--     regPasswordRSA = '<ENCRYPTED_RSA_PASSWORD>'\n-- WHERE regUserID = <TestUserID>;",
+      "code_language": "sql",
+      "diagram_kind": "",
+      "diagram_code": "",
+      "tags": [
+        "sql",
+        "ddirectories",
+        "permissions",
+        "oauth",
+        "setup"
+      ],
+      "is_pinned": false,
+      "sort_order": 100,
+      "subtasks": []
+    },
+    {
+      "slug": "sql-broker-logs-and-job-diagnostics",
+      "title": "SQL Logs, Job Status History & System Tree Walk",
+      "section": "sql",
+      "subcategory": "Troubleshooting",
+      "summary": "Check user/web logs, slow broker calls, missing job start dates, status change history function, and parent system loops.",
+      "content_md": "Use these read-only queries first when diagnosing a slow screen, missing start date, or unexpected status change.",
+      "code_snippet": "-- 1. Recent dashboard/user checks\nSELECT TOP 100 regFullName, culDate, culProgName\nFROM dCheckUserLogging\nLEFT JOIN dRegisteredUsers ON regUserID = culReturnedUserID\nWHERE culProgName LIKE '%DI:%'\nORDER BY culDate DESC;\n\n-- 2. Web link logging for a date\nSELECT *\nFROM dWebLinkLogging\nWHERE CONVERT(DATE, wllDate) = '<YYYY-MM-DD>'\n  AND (wllPage = 'HOME' OR wllPage LIKE '%dash%')\nORDER BY wllDate DESC;\n\n-- 3. Fix missing jobStartDate from start/stop logs (preview first)\n-- UPDATE j\n-- SET jobStartDate = l.jssActStartDate, jobStartTime = l.jssActStartTime\nFROM dJobs j\nLEFT JOIN mJobStartStopLog l\n    ON l.jssJobID = j.jobID\n   AND ((l.jssActStartTime < l.jssActFinishTime AND l.jssActStartDate = l.jssActFinishDate)\n        OR l.jssActStartDate < l.jssActFinishDate)\nWHERE j.jobStartDate = '1901-01-01'\n  AND j.jobFinishDate > '1901-01-01'\n  AND j.jobStatus > 4.09 AND j.jobStatus < 10\n  AND l.jssStartDate IS NOT NULL;\n\n-- 4. Walk parent system chain until stmParentSystem = 0\nDECLARE @systemID INT = <SystemID>;\nDECLARE @parentID INT = 1;\nWHILE @parentID > 0\nBEGIN\n    SELECT @parentID = stmParentSystem FROM dSystem WHERE stmID = @systemID;\n    SELECT stmID, stmParentSystem, stmName FROM dSystem WHERE stmID = @systemID;\n    SET @systemID = @parentID;\nEND\n\n-- 5. Inactive report cleanup check (preview before deleting)\nSELECT * FROM dJobReportQueLines\nWHERE jqlJobID = <JobID>\n  AND jqlReportHeaderID IN (\n      SELECT jqhReportHeaderID FROM dJobReportQueHeader\n      WHERE jqhJobId = <JobID> AND jqhStatus != 5\n  );\n\n-- 6. Find hJobs history row where status last changed to @statusid\n-- SELECT jobID, hjobHistoryID, hjobCreatedDate\n-- FROM dJobs LEFT OUTER JOIN hJobs ON hjobHistoryID = dbo.FindWhenStatusChanged(5, jobID)\n-- WHERE jobID = <JobID>;",
+      "code_language": "sql",
+      "diagram_kind": "",
+      "diagram_code": "",
+      "tags": [
+        "sql",
+        "logs",
+        "troubleshooting",
+        "jobs",
+        "dsystem"
+      ],
+      "is_pinned": false,
+      "sort_order": 110,
+      "subtasks": []
+    },
+    {
+      "slug": "snippet-datatables-init-and-exports",
+      "title": "DataTables Init, Export Buttons & Dropdown Fix",
+      "section": "snippets",
+      "subcategory": "DataTables",
+      "summary": "Standard DataTables setup, draw.dt dropdown re-init, landscape PDF export, dynamic colspan, and modal-safe random IDs.",
+      "content_md": "Always re-run `$('.dropdown-toggle').dropdown()` inside `draw.dt` and `drawCallback` so action menus keep opening after search, sort, or pagination on live data.",
+      "code_snippet": "var table = $('#tbl_example').DataTable({\n    pageLength: 25,\n    order: [],\n    stateSave: true,\n    responsive: true,\n    lengthMenu: [[10, 20, 50, -1], [10, 20, 50, 'All']],\n    columnDefs: [\n        { orderable: false, targets: [0] }\n    ],\n    language: {\n        emptyTable: 'No data available in table'\n    },\n    buttons: {\n        buttons: [\n            'copy', 'csv', 'excel',\n            { extend: 'pdfHtml5', orientation: 'landscape', pageSize: 'LEGAL' },\n            'print'\n        ]\n    },\n    drawCallback: function () {\n        $('.dropdown-toggle').dropdown();\n    }\n}).on('draw.dt', function () {\n    $('.dropdown-toggle').dropdown();\n});\n\nvar colCount = table.columns(':visible').count();\n$('#colcnt').attr('colspan', colCount);\ntable.buttons().container().appendTo($('#expbtn'));\n\n// Read row data safely even with commas/spaces\n$('#tbl_example tbody').on('click', 'button', function () {\n    var data = table.row($(this).parents('tr')).data();\n    console.log(data[1]);\n});\n\n// Word-break CSS for wide cells\n// table.dataTable tbody td { word-break: break-word; vertical-align: top; }\n\n// Unique random ID when same table renders inside modals\n// var suffix = Math.floor(Math.random() * 10000);",
+      "code_language": "javascript",
+      "diagram_kind": "",
+      "diagram_code": "",
+      "tags": [
+        "datatables",
+        "javascript",
+        "export",
+        "dropdown"
+      ],
+      "is_pinned": true,
+      "sort_order": 10,
+      "subtasks": []
+    },
+    {
+      "slug": "snippet-bootstrap-modals-and-loaders",
+      "title": "Bootstrap Modals, Focus Fix & Loading Overlays",
+      "section": "snippets",
+      "subcategory": "Modals & UI",
+      "summary": "Reusable modal load helper, focus freeze fix, backdrop lock while loading, and dropdown overflow CSS.",
+      "content_md": "Use `$(document).off('focusin.modal')` whenever a third-party widget or nested input inside a Bootstrap modal becomes unclickable.",
+      "code_snippet": "// Load remote uniPaaS modal content cleanly\nfunction loadModalContent(prgName, args) {\n    var query = '/uniScripts/mgrqispi.dll?APPNAME=' + currentAppName\n        + '&PRGNAME=' + prgName + '&ARGUMENTS=-A' + encodeURIComponent(args);\n    $('body').modalmanager('loading');\n    $('div#modalTarget4').load(query, '', function () {\n        $(this).modal({ keyboard: true, backdrop: true });\n    });\n}\n\n// Fix frozen inputs inside nested modals\n$('#myModal').on('shown.bs.modal', function () {\n    $(document).off('focusin.modal');\n});\n\n// Lifecycle hooks\n$('.modal').on('show.bs.modal', function () {\n    // before open\n}).on('hidden.bs.modal', function () {\n    // refresh parent list after close\n});\n\n// Lock backdrop while loading / clear loader\n// $('body').modalmanager('loading').find('.modal-scrollable').off('click.modalmanager');\n// $('body').modalmanager('removeLoading');\n\n// Allow dropdown menus to overflow modal body\n// .modal { overflow: visible; }\n// .modal-body { overflow-y: visible; }\n\n// Standard yes/no confirmation helper\n// confirmYesNo();",
+      "code_language": "javascript",
+      "diagram_kind": "",
+      "diagram_code": "",
+      "tags": [
+        "modal",
+        "bootstrap",
+        "jquery",
+        "ui"
+      ],
+      "is_pinned": false,
+      "sort_order": 20,
+      "subtasks": []
+    },
+    {
+      "slug": "snippet-unipaas-ajax-forms-and-queue",
+      "title": "uniPaaS AJAX POST, Form Serialize & Ajax Queue",
+      "section": "snippets",
+      "subcategory": "uniPaaS Web",
+      "summary": "Standard POST wrapper with progress bar, form serialization using name attributes, global Ajax queue, and download trigger.",
+      "content_md": "Remember: HTML form serialization reads `name` attributes (not `id`). Always trim trailing spaces with `myfloTrim()` and encode internal spaces with `encodeURIComponent()`.",
+      "code_snippet": "// 1. AJAX POST to uniPaaS requester with progress bar\nfunction loadList(pGrpID, pSerStr) {\n    var queryObj = {\n        APPNAME: currentAppName,\n        PRGNAME: 'webViewTemplateList',\n        grpid: pGrpID,\n        serstr: myfloTrim(pSerStr),\n        ARGUMENTS: 'grpid,serstr'\n    };\n    var progress = '<div class=\"progress progress-striped active\" style=\"width:400px;margin:20px auto;\">'\n        + '<div class=\"bar\" style=\"width:100%;\"></div></div>';\n    $('#listContainer').html(progress);\n    $.ajax('/uniScripts/mgrqispi.dll', { type: 'POST', data: queryObj })\n        .done(function (html) {\n            $('#listContainer').html(html);\n        });\n}\n\n// 2. Serialize form (uses name=, not id=)\nfunction saveForm() {\n    var query = $('#frmEdit').serialize();\n    $.ajax('/uniScripts/mgrqispi.dll', { type: 'POST', data: query })\n        .done(function () {\n            $('#modalTarget2').modal('hide');\n        });\n}\n\n// 3. Serialize queued AJAX calls\n// execGlobalAjaxFunc(function () { /* call runGlobalNextAjax() when done */ });\n\n// 4. Trigger file download via GlobalDownloadPrint\nfunction downloadFile(fileToken) {\n    var url = '/uniScripts/mgrqispi.dll?APPNAME=' + currentAppName\n        + '&PRGNAME=GlobalDownloadPrint&ARGUMENTS=-A' + encodeURIComponent(fileToken);\n    document.location.href = myfloTrim(url);\n}",
+      "code_language": "javascript",
+      "diagram_kind": "",
+      "diagram_code": "",
+      "tags": [
+        "unipaas",
+        "ajax",
+        "forms",
+        "mgrqispi",
+        "queue"
+      ],
+      "is_pinned": true,
+      "sort_order": 30,
+      "subtasks": []
+    },
+    {
+      "slug": "snippet-typeahead-and-html-merge-patterns",
+      "title": "TypeAhead Cascade, Merge Loops, Pickers & Print CSS",
+      "section": "snippets",
+      "subcategory": "HTML & Merge",
+      "summary": "Cascading Customer + Location TypeAhead HTML, <!$MGREPEAT> blocks, signatures, date/time pickers, and landscape print CSS.",
+      "content_md": "Use `clearLocation()` when the Customer TypeAhead changes so stale location IDs cannot stay selected behind the scenes.",
+      "code_snippet": "<!-- Cascading Customer + Location TypeAhead -->\n<input id=\"Customer\" type=\"hidden\" value=\"<!$MG_CustomerID>\" />\n<input id=\"TAChargeCust\" type=\"text\" autocomplete=\"off\" data-provide=\"typeahead\"\n       onchange=\"updateTAHiddenID('TAChargeCust','Customer',false);clearLocation();return false;\"\n       placeholder=\"Search for Customer\" value=\"<!$MG_CustomerName>\" />\n<button type=\"button\" class=\"btn\" onclick=\"updateTAHiddenID('TAChargeCust','Customer',true);clearLocation();return false;\">\n  <i class=\"icon-remove\"></i>\n</button>\n<div id=\"inputLocations\" class=\"input-prepend\"></div>\n<input id=\"cbolocation\" type=\"hidden\" value=\"<!$MG_LocNo>\" />\n\n<script>\n$(document).ready(function () {\n    InitializeTypeAhead('TAChargeCust', 'Customer', '', 'ListCustJSON', function () {});\n    initLocationTA();\n});\nfunction initLocationTA() {\n    if ($('#Customer').val() > 0) {\n        $('#inputLocations').html('<input id=\"TALocList\" type=\"text\" autocomplete=\"off\" data-provide=\"typeahead\" onchange=\"updateTAHiddenID(\\'TALocList\\',\\'cbolocation\\',false);return false;\" placeholder=\"Search for Location\" />');\n        InitializeTypeAhead('TALocList', 'cbolocation', '', 'ListLocJSON', function () {}, true);\n    } else {\n        $('#inputLocations').html('<input id=\"TALocList\" type=\"text\" readonly placeholder=\"Add Customer First\" />');\n    }\n}\nfunction clearLocation() {\n    $('#TALocList').val('');\n    $('#cbolocation').val('');\n    initLocationTA();\n}\n</script>\n\n<!-- Date/Time Pickers + Z-index Fix -->\n<!-- .datepicker { z-index: 9999 !important; } -->\n<!-- @media print { @page { size: landscape; } } -->\n\n<!-- Preserve line breaks in BLOB text -->\n<div style=\"white-space: pre-wrap; overflow-x: auto; word-wrap: break-word;\"><!$MG_termsconditionblob></div>\n\n<!-- Email CTA button -->\n<a href=\"https://example.com\" style=\"background-color:#0A8F5C;color:#FFFFFF;display:inline-block;padding:10px 20px;font-weight:bold;text-decoration:none;\">Open Dashboard</a>",
+      "code_language": "html",
+      "diagram_kind": "",
+      "diagram_code": "",
+      "tags": [
+        "html",
+        "typeahead",
+        "merge",
+        "datepicker",
+        "print"
+      ],
+      "is_pinned": false,
+      "sort_order": 40,
+      "subtasks": []
+    },
+    {
+      "slug": "snippet-unipaas-expressions",
+      "title": "uniPaaS Expressions Cheat Sheet",
+      "section": "snippets",
+      "subcategory": "uniPaaS",
+      "summary": "Quick expressions for formatting dates/times, extracting tokens, trimming delimiters, checking BLOBs, and tooltip newlines.",
+      "content_md": "Handy expressions copied often when editing Magic / uniPaaS tasks and merge templates.",
+      "code_snippet": "-- Format Date + Time to readable string\nDStr(EE,'DD/MM/YY')&' '&TStr(EF,'HH:MM PM')\n\n-- Extract quoted value after UID=\nStrToken(MID(CR, InStr(CR, 'UID') + 6, Len(CR)), 2, ASCIIChr(34))\n\n-- Trim last character\nLeft(Trim(EG), Len(Trim(EG)) - 1)\n\n-- Remove last item from '-' delimited string\nTrim(Flip(MID(Flip(CS), InStr(Flip(CS), '-') + 1, Len(Trim(CS)))))\n\n-- Check BLOB is non-empty\nBlobSize(blobVar) > 0\n\n-- Line break in hover title / tooltip\nASCIIChr(13)   -- or HTML entity &#013;\n\n-- GUID placeholder syntax\n{dJobs.jobGUID}",
+      "code_language": "unipaas",
+      "diagram_kind": "",
+      "diagram_code": "",
+      "tags": [
+        "unipaas",
+        "expressions",
+        "strings",
+        "blob"
+      ],
+      "is_pinned": false,
+      "sort_order": 50,
+      "subtasks": []
+    },
+    {
+      "slug": "snippet-jquery-mobile-mobility",
+      "title": "jQuery Mobile (Mobility) Snippets",
+      "section": "snippets",
+      "subcategory": "jQuery Mobile",
+      "summary": "AJAX style refresh, listview/selectmenu refresh, loading spinner, numeric-only input guard, and client-side list filter.",
+      "content_md": "Always chain `.trigger('create')` after injecting HTML in jQuery Mobile so themes and buttons initialize properly.",
+      "code_snippet": "// Load HTML and reapply jQuery Mobile styles\n$('#container').load(query, function () {\n    $('#container').trigger('create');\n});\n\n// Refresh widgets after dynamic DOM updates\n$('#ReportQuestionList').listview('refresh');\n$('#mySelect option:selected').removeAttr('selected');\n$('#mySelect').selectmenu('refresh');\n\n// Loader overlay\n$.mobile.loading('show', {\n    text: 'Preparing report...',\n    textVisible: true,\n    theme: 'a'\n});\n// $.mobile.loading('hide');\n\n// Dialog close event\n$('#yourdialog').on('pagehide', function () {\n    console.log('dialog closed');\n});\n\n// Numeric-only input guard (keypress + paste)\n$('.numericOnly').on('keypress', function (e) {\n    var ch = String.fromCharCode(e.keyCode || e.which);\n    if (!/[0-9]|\\./.test(ch)) {\n        e.preventDefault();\n    }\n}).on('paste', function (e) {\n    var txt = (e.originalEvent.clipboardData || window.clipboardData).getData('Text');\n    if (/[^\\d.]/.test(txt)) {\n        e.preventDefault();\n    }\n});\n\n// Client-side list filter\n$('#listFilter').on('keyup', function () {\n    var re = new RegExp($(this).val(), 'i');\n    $('#ReportQuestionList .ProgMaintEnabled').each(function () {\n        $(this).toggle(re.test($(this).text()));\n    });\n});",
+      "code_language": "javascript",
+      "diagram_kind": "",
+      "diagram_code": "",
+      "tags": [
+        "mobility",
+        "jquery-mobile",
+        "listview",
+        "validation"
+      ],
+      "is_pinned": false,
+      "sort_order": 60,
+      "subtasks": []
+    },
+    {
+      "slug": "snippet-js-utilities-dates-and-dom",
+      "title": "JavaScript Helpers: Selectors, Dates, Files & Maps",
+      "section": "snippets",
+      "subcategory": "JavaScript",
+      "summary": "Safe selector escaping, checkbox pipe-ID collector, More/Less toggle, dates/leap-year EOM, base64, EXIF, and Maps distance.",
+      "content_md": "Avoid template literal backticks in Mobility scripts targeting older iOS WebViews; use standard single or double quotes with string concatenation.",
+      "code_snippet": "// Escape special chars in jQuery ID selector\nfunction escapeJQSelector(str) {\n    return str.replace(/([;&,\\.\\+\\*\\~':\\\"\\!\\^#$%@\\[\\]\\(\\)\\=\\>\\|])/g, '\\\\$1');\n}\n\n// Guard before accessing element or parameter\nif ($('#mainJobList').length > 0) {\n    // safe to run\n}\ncustomerid = typeof customerid === 'undefined' ? 0 : customerid;\n\n// Collect checked checkbox IDs separated by '|'\nvar selectedIds = '';\n$('#TableID').find('input[type=\"checkbox\"]:checked').each(function () {\n    selectedIds += myfloTrim($(this).attr('id')) + '|';\n});\n\n// Dates: today, N days ago, leap-year end of month, seconds -> HH:MM:SS\nfunction formatDDMMYYYY(d) {\n    var day = ('0' + d.getDate()).slice(-2);\n    var month = ('0' + (d.getMonth() + 1)).slice(-2);\n    return day + '/' + month + '/' + d.getFullYear();\n}\nvar today = formatDDMMYYYY(new Date());\nvar sevenDaysAgo = formatDDMMYYYY(new Date(Date.now() - 7 * 86400000));\nvar daysInFeb2024 = new Date(2024, 2, 0).getDate(); // 29\nvar hhmmss = new Date(durationSeconds * 1000).toISOString().substr(11, 8);\n\n// Cache-bust image URL\nfunction cacheBuster(url) {\n    return url.replace(/\\?cacheBuster=\\d*/, '') + '?cacheBuster=' + Date.now();\n}\n\n// Read file as base64 payload (strip data: prefix)\nfunction readBase64(fileInput, cb) {\n    var reader = new FileReader();\n    reader.onload = function () { cb(reader.result.split(',')[1]); };\n    reader.readAsDataURL(fileInput.files[0]);\n}\n\n// More / Less toggle for long description cells\nfunction initMoreLess(selector, limit) {\n    $(selector).each(function () {\n        var $el = $(this);\n        if ($el.data('moreless-init')) return;\n        var text = $.trim($el.text());\n        if (text.length <= limit) return;\n        $el.data('moreless-init', true);\n        var raw = $el.html();\n        var $short = $('<span></span>').text(text.substring(0, limit) + '... ');\n        var $full = $('<span style=\"display:none;\"></span>').html(raw + ' ');\n        var $btn = $('<a href=\"javascript:void(0);\">More</a>').on('click', function () {\n            var open = $full.is(':visible');\n            $full.toggle(!open);\n            $short.toggle(open);\n            $(this).text(open ? 'More' : 'Less');\n        });\n        $el.empty().append($short, $full, $btn);\n    });\n}",
+      "code_language": "javascript",
+      "diagram_kind": "",
+      "diagram_code": "",
+      "tags": [
+        "javascript",
+        "dates",
+        "base64",
+        "dom",
+        "helpers"
+      ],
+      "is_pinned": false,
+      "sort_order": 70,
+      "subtasks": []
+    },
+    {
+      "slug": "snippet-git-everyday-workflows",
+      "title": "Git Everyday Commands & Safe Recovery",
+      "section": "snippets",
+      "subcategory": "Git",
+      "summary": "Sync main, start a feature branch, pull with stash, stage explicit files, and safe force-with-lease backup push.",
+      "content_md": "Stage explicit file paths instead of `git add .` so local configs, `.env` files, and temporary notes never slip into a commit.",
+      "code_snippet": "# Update local main safely\ngit checkout main\ngit fetch origin\ngit pull --no-rebase\n\n# Create a new feature or fix branch\ngit checkout -b fix/<short-topic>\n\n# Pull with local uncommitted changes kept safe\ngit stash\ngit pull --no-rebase\ngit stash apply\n\n# Stage explicit files and commit\ngit status\ngit add path/to/file1 path/to/file2\ngit commit -m \"Describe what changed\"\ngit push -u origin fix/<short-topic>\n\n# Safe backup push on a personal recovery branch (never main)\ngit push --force-with-lease origin <backup-branch-name>",
+      "code_language": "git",
+      "diagram_kind": "",
+      "diagram_code": "",
+      "tags": [
+        "git",
+        "branches",
+        "stash",
+        "recovery"
+      ],
+      "is_pinned": false,
+      "sort_order": 80,
+      "subtasks": []
+    },
+    {
+      "slug": "snippet-flutter-staging-and-gradle-scripts",
+      "title": "Flutter Staging Swap, Gradle Bump & C# Post-Build",
+      "section": "snippets",
+      "subcategory": "Flutter & C#",
+      "summary": "Switch Firebase config files to staging, inspect Android signing report, update Gradle/AGP/NDK versions, and strip C# configs before deploy.",
+      "content_md": "Remember for C# builds: remove `NLog.config` and `AppSettings.json` from the publish output before copying onto a live server so environment configs are not overwritten.",
+      "code_snippet": "#!/usr/bin/env bash\n# Swap Flutter Firebase configs to STAGING\n[ -f android/app/google-services-staging.json ] && cp android/app/google-services-staging.json android/app/google-services.json\n[ -f lib/firebase_options_staging.dart ] && cp lib/firebase_options_staging.dart lib/firebase_options.dart\n[ -f firebase-staging.json ] && cp firebase-staging.json firebase.json\n\n# Android signing report (SHA-1 / SHA-256)\n# (cd android && ./gradlew app:signingReport)\n\n# Bump Android AGP / Gradle / NDK versions (creates .bak backups)\nNEW_PLUGIN_VERSION=\"8.9.1\"\nNEW_GRADLE_VERSION=\"8.11.1\"\nNEW_NDK_VERSION=\"28.2.13676358\"\n\nsed -i.bak -E 's/^[[:space:]]*org\\.gradle\\.java\\.home=.*/#&/' android/gradle.properties\nsed -i.bak -E \"s/id\\(\\\"com\\.android\\.application\\\"\\) version '[0-9]+\\.[0-9]+\\.[0-9]+'/id(\\\"com.android.application\\\") version '$NEW_PLUGIN_VERSION'/\" android/settings.gradle\nsed -i.bak -E \"s#distributionUrl=.*gradle-[0-9]+\\.[0-9]+\\.[0-9]+-all\\.zip#distributionUrl=https\\\\://services.gradle.org/distributions/gradle-$NEW_GRADLE_VERSION-all.zip#\" android/gradle/wrapper/gradle-wrapper.properties\nsed -i.bak -E \"s/ndkVersion[[:space:]]*=?[[:space:]]*['\\\"][0-9]+\\.[0-9]+\\.[0-9]+['\\\"]/ndkVersion = \\\"$NEW_NDK_VERSION\\\"/\" android/app/build.gradle\n\n# C# publish reminder:\n# Remove NLog.config and AppSettings.json from build output before deploying.",
+      "code_language": "bash",
+      "diagram_kind": "",
+      "diagram_code": "",
+      "tags": [
+        "flutter",
+        "android",
+        "gradle",
+        "firebase",
+        "csharp"
+      ],
+      "is_pinned": false,
+      "sort_order": 90,
+      "subtasks": []
+    },
+    {
+      "slug": "snippet-powershell-unipaas-schema-extractor",
+      "title": "PowerShell uniPaaS XML Schema Extractor",
+      "section": "snippets",
+      "subcategory": "uniPaaS Tools",
+      "summary": "Parse DataSourcesIndex.xml and DataSources.xml into CSV or JSON with column types, indexes, and combo-box links.",
+      "content_md": "Quick standalone extractor for inspecting uniPaaS tables outside the Database Map scanner. Replace `<UNIPAAS_SOURCE_DIR>` with your local source directory.",
+      "code_snippet": "$SourceDir = '<UNIPAAS_SOURCE_DIR>'\n\n# 1. Export table list from DataSourcesIndex.xml\n[xml]$idxXml = Get-Content (Join-Path $SourceDir 'DataSourcesIndex.xml')\n$idxXml.Application.DataSourceRepository.DataObjects.DataObject |\n    Where-Object { $_.name -and $_.data_source -and $_.PhysicalName } |\n    Select-Object id, name, PhysicalName, data_source |\n    ConvertTo-Csv -NoTypeInformation |\n    Out-File (Join-Path $SourceDir 'tables_list.csv') -Encoding UTF8\n\n# 2. Export full schema and combo-box FK hints from DataSources.xml\n[xml]$xml = Get-Content (Join-Path $SourceDir 'DataSources.xml') -Encoding UTF8\n$tables = @()\n$rels = @()\n$tableIndex = @{}\n\nforeach ($obj in $xml.Application.DataSourceRepository.DataObjects.DataObject) {\n    if (-not $obj.name -or -not $obj.PhysicalName) { continue }\n    $cols = @()\n    foreach ($col in @($obj.Columns.Column)) {\n        if (-not $col) { continue }\n        $attr = $col.PropertyList.Model.attr_obj\n        $dbCol = if ($col.PropertyList.DbColumnName) { $col.PropertyList.DbColumnName.val } else { '' }\n        $size = if ($col.PropertyList.Size) { $col.PropertyList.Size.val } else { '' }\n        $srcTbl = $col.PropertyList.GuiDisplay.PropertyList.SourceTable.obj\n        $cols += @{ id = $col.id; name = $col.name; dbColumnName = $dbCol; type = $attr; size = $size }\n        if ($srcTbl) {\n            $rels += @{ fromTable = $obj.name; fromColumn = $col.name; toTableId = $srcTbl }\n        }\n    }\n    $t = @{ id = $obj.id; name = $obj.name; physicalName = $obj.PhysicalName; dataSource = $obj.data_source; columns = $cols }\n    $tables += $t\n    $tableIndex[$obj.id] = $obj.name\n}\n\n$relsOut = $rels | ForEach-Object {\n    @{ fromTable = $_.fromTable; fromColumn = $_.fromColumn; toTable = ($tableIndex[$_.toTableId] ?? \"Unknown($($_.toTableId))\") }\n}\n@{ tables = $tables; relationships = $relsOut } | ConvertTo-Json -Depth 5 |\n    Out-File (Join-Path $SourceDir 'schema_data.json') -Encoding UTF8",
+      "code_language": "powershell",
+      "diagram_kind": "",
+      "diagram_code": "",
+      "tags": [
+        "powershell",
+        "unipaas",
+        "xml",
+        "schema",
+        "csv"
+      ],
+      "is_pinned": false,
+      "sort_order": 100,
+      "subtasks": []
+    },
+    {
+      "slug": "reusable-js-frontend-functions",
+      "title": "Reusable Frontend JS Functions Catalog",
+      "section": "reusable",
+      "subcategory": "Frontend JS",
+      "summary": "Shared global JS helpers to check and reuse before writing custom code.",
+      "content_md": "Check `global.js` first so we do not duplicate helpers or collide on function/ID names.\n\n| Function | Signature / Usage | Purpose |\n| :--- | :--- | :--- |\n| `GetWarehouseVehicle` | `GetWarehouseVehicle(OptionType, SelectedStoreLocID)` | Injects warehouse or vehicle `<option>` list. |\n| `globalEscapeJQSelector` | `globalEscapeJQSelector(str)` | Escapes special selector characters in Mobility. |\n| `getEXIFMetaData` | `getEXIFMetaData(file).then(data => ...)` | Reads EXIF metadata from uploaded photos. |\n| `globalGetSystemType` | `globalGetSystemType()` | Loads system types into a `<datalist>`. |\n| `globalGMap` | `globalGMap()` | Reads/writes Google Map data via `localStorage`. |\n| `globalGetLocation` | `globalGetLocation()` | Loads locations into a `<datalist>`. |\n| `globalQRCodeScanner` | `globalQRCodeScanner` | Shared QR code scanner helper. |\n| `getRegUsersList` | `getRegUsersList()` | Loads registered users list. |\n| `editSolution` | `editSolution()` | Global solution editor popup. |\n| `confirmYesNo` | `confirmYesNo()` | Standard skinny Yes/No confirmation modal. |\n| `myfloTrim` | `myfloTrim(str)` | Trims leading/trailing spaces before URL/ID use. |\n| `InitializeTypeAhead` | `InitializeTypeAhead(inputId, hiddenId, ..., source)` | Sets up Bootstrap TypeAhead lookup. |\n| `updateTAHiddenID` | `updateTAHiddenID(inputId, hiddenId, clearFlag)` | Syncs or clears hidden ID behind TypeAhead. |\n| `execGlobalAjaxFunc` / `runGlobalNextAjax` | Queue wrapper pair | Runs sequential AJAX tasks cleanly. |\n",
+      "code_snippet": "",
+      "code_language": "",
+      "diagram_kind": "",
+      "diagram_code": "",
+      "tags": [
+        "reusable",
+        "javascript",
+        "global-js",
+        "helpers"
+      ],
+      "is_pinned": true,
+      "sort_order": 10,
+      "subtasks": []
+    },
+    {
+      "slug": "reusable-unipaas-programs-catalog",
+      "title": "Reusable uniPaaS Programs Catalog",
+      "section": "reusable",
+      "subcategory": "uniPaaS Programs",
+      "summary": "Core existing uniPaaS programs for downloads, uploads, redirects, permissions, user pickers, and copying reports.",
+      "content_md": "Before creating a new called or batch program, check whether one of these already covers the task:\n\n| Program | Notes |\n| :--- | :--- |\n| `WebGetWarehouseVehicle` | Server-side companion for warehouse/vehicle dropdowns. |\n| `RegisteredUsersSelect` | Standard user picker popup. |\n| `GlobalDownloadPrint` | Standard document download/print handler. |\n| `GlobalUploadDocument` | Standard document upload handler. |\n| `Redirect` (Program 281) | Disable extra parameters and pass only the target URL. |\n| `Check Mobile Permission` (Program 1309) | Checks Mobility element/permission rights. |\n| `checkUser` | Mandatory session check on save/delete programs (`g-userid = 0` redirects to login). |\n| `Copy Exams and Polls (c)` | Called program to clone polls/exams. |\n| `Copy Report Quest from Another` | Copies report questions across setups. |\n",
+      "code_snippet": "",
+      "code_language": "",
+      "diagram_kind": "",
+      "diagram_code": "",
+      "tags": [
+        "reusable",
+        "unipaas",
+        "programs",
+        "permissions"
+      ],
+      "is_pinned": false,
+      "sort_order": 20,
+      "subtasks": []
+    },
+    {
+      "slug": "qa-pre-release-end-to-end-checklist",
+      "title": "Pre-Release End-to-End QA Checklist",
+      "section": "testing",
+      "subcategory": "Pre-Release",
+      "summary": "Reusable checklist before checking in or handing a feature or bug fix to staging/support.",
+      "content_md": "Reset this checklist at the start of each ticket. Check both the happy path and the \"off / empty / weird input\" paths so customers do not find edge cases first.",
+      "code_snippet": "",
+      "code_language": "",
+      "diagram_kind": "",
+      "diagram_code": "",
+      "tags": [
+        "qa",
+        "testing",
+        "checklist",
+        "pre-release"
+      ],
+      "is_pinned": true,
+      "sort_order": 10,
+      "subtasks": [
+        {
+          "title": "Test in Web Admin, Client Portal, Contractor Portal, and Mobility",
+          "details": "Check responsive fit across desktop and tablet/mobile widths.",
+          "command_hint": ""
+        },
+        {
+          "title": "Test new flags/settings both OFF and ON",
+          "details": "Verify existing behavior stays unchanged when turned off.",
+          "command_hint": ""
+        },
+        {
+          "title": "Test Add, Edit, Delete, and reload persistence",
+          "details": "Confirm changes actually persist after full page refresh.",
+          "command_hint": ""
+        },
+        {
+          "title": "Test saving an empty/cleared input over existing data",
+          "details": "Verify the old value is properly cleared instead of retained.",
+          "command_hint": ""
+        },
+        {
+          "title": "Test alphanumeric codes, spaces, quotes, and special chars",
+          "details": "Do not break merging by changing primary code spacing.",
+          "command_hint": ""
+        },
+        {
+          "title": "Verify totals and currency columns show 2 decimals",
+          "details": "Check rounding across line items and grand totals.",
+          "command_hint": ""
+        },
+        {
+          "title": "Verify display-only settings lock all edit controls",
+          "details": "Ensure buttons and inputs cannot be modified when read-only.",
+          "command_hint": ""
+        },
+        {
+          "title": "Remove stray console.log and alert calls",
+          "details": "Check browser console for zero JS errors.",
+          "command_hint": ""
+        },
+        {
+          "title": "Run F8 on every modified uniPaaS program",
+          "details": "Confirm zero syntax/checker errors before check-in.",
+          "command_hint": ""
+        },
+        {
+          "title": "Check PNNA locking properties and SQL index usage",
+          "details": "Verify acceptable speed on larger customer datasets.",
+          "command_hint": ""
+        },
+        {
+          "title": "Check in every changed program and HTML file",
+          "details": "Include a clear check-in note describing what changed.",
+          "command_hint": ""
+        },
+        {
+          "title": "Add What's New entry and send Help Doc",
+          "details": "Include any prerequisite setup toggles.",
+          "command_hint": ""
+        }
+      ]
+    },
+    {
+      "slug": "qa-datatables-and-frontend-checklist",
+      "title": "DataTables & Frontend JS QA Checklist",
+      "section": "testing",
+      "subcategory": "Frontend & Tables",
+      "summary": "Checklist for DataTables column counts, merge tags, dropdowns, unique IDs, and iOS WebView quirks.",
+      "content_md": "Also watch for `showpage()` hiding extra rows, and test every screen where a shared HTML template or `global.js` function is reused.",
+      "code_snippet": "",
+      "code_language": "",
+      "diagram_kind": "",
+      "diagram_code": "",
+      "tags": [
+        "qa",
+        "datatables",
+        "html",
+        "ios",
+        "frontend"
+      ],
+      "is_pinned": false,
+      "sort_order": 20,
+      "subtasks": [
+        {
+          "title": "Confirm table has width=\"100%\" and proper thead",
+          "details": "Check responsive wrapping on narrower viewports.",
+          "command_hint": ""
+        },
+        {
+          "title": "Verify <th> count matches <td> count in every row",
+          "details": "Mismatch throws DataTables warning alerts.",
+          "command_hint": ""
+        },
+        {
+          "title": "Test empty dataset rendering",
+          "details": "Confirm friendly emptyTable message appears with zero errors.",
+          "command_hint": ""
+        },
+        {
+          "title": "Pair every <!$MGIF_...> inside <td> with <!$MGELSE> empty <td>",
+          "details": "Avoids missing cells when condition evaluates false.",
+          "command_hint": ""
+        },
+        {
+          "title": "Handle 2-row <tbody> safely",
+          "details": "Include matching empty <td> elements when conditional rows exist.",
+          "command_hint": ""
+        },
+        {
+          "title": "Disable sorting on action/button columns",
+          "details": "Set `{ orderable: false, targets: [...] }`.",
+          "command_hint": ""
+        },
+        {
+          "title": "Re-bind $('.dropdown-toggle').dropdown() on draw.dt",
+          "details": "Required even if dropdowns appear to work locally.",
+          "command_hint": "$('.dropdown-toggle').dropdown();"
+        },
+        {
+          "title": "Search global.js, HTML, and XML for duplicate IDs/names",
+          "details": "Guard new IDs/functions with existence or `typeof` checks.",
+          "command_hint": ""
+        },
+        {
+          "title": "Replace JS backticks for older iOS WebViews and test all filter refreshes",
+          "details": "Use standard quotes and check every caller of a filter parameter.",
+          "command_hint": ""
+        }
+      ]
+    },
+    {
+      "slug": "qa-new-table-and-field-checklist",
+      "title": "New Table / Column QA Checklist",
+      "section": "testing",
+      "subcategory": "Database Schema",
+      "summary": "Verify Data Repo attributes, defaults, history tables, copy routines, and dummy-table testing before altering live DBs.",
+      "content_md": "Test any `DROP`, `ALTER`, or bulk `UPDATE` script on a dummy table first. Spending 2 extra minutes prevents hours of recovery on live data.",
+      "code_snippet": "",
+      "code_language": "",
+      "diagram_kind": "",
+      "diagram_code": "",
+      "tags": [
+        "qa",
+        "schema",
+        "sql",
+        "unipaas",
+        "tables"
+      ],
+      "is_pinned": false,
+      "sort_order": 30,
+      "subtasks": [
+        {
+          "title": "Run Ctrl+G in Data Repo before check-in",
+          "details": "Catch table/column mismatches before checking in so you avoid a second checkout.",
+          "command_hint": ""
+        },
+        {
+          "title": "Check Attribute and Picture",
+          "details": "Prefer Alpha when codes can mix letters and numbers.",
+          "command_hint": ""
+        },
+        {
+          "title": "Set both uniPaaS Default and SQL DB Default",
+          "details": "Date: `1901-01-01`, Time: `000000`, Int/Real/Float/Bool: `0`, BLOB: Binary or Unicode.",
+          "command_hint": ""
+        },
+        {
+          "title": "Check Stored As and exact DB column name",
+          "details": "Watch carefully for typos from copy/paste.",
+          "command_hint": ""
+        },
+        {
+          "title": "Create required SQL indexes",
+          "details": "Match lookup/range columns used by programs.",
+          "command_hint": ""
+        },
+        {
+          "title": "Check history table (hTable) and modified columns",
+          "details": "Add matching columns if the table is tracked in history.",
+          "command_hint": ""
+        },
+        {
+          "title": "Check copy programs and API wrapper programs",
+          "details": "Update any Copy Job/Report/System routine and wrapper mapping if required.",
+          "command_hint": ""
+        },
+        {
+          "title": "Test destructive SQL on a dummy table first",
+          "details": "Verify row counts and constraints before touching real data.",
+          "command_hint": ""
+        }
+      ]
+    },
+    {
+      "slug": "qa-reports-dashboards-and-offline-checklist",
+      "title": "Reports, Dashboards & Offline Sync QA Checklist",
+      "section": "testing",
+      "subcategory": "Reports & Offline",
+      "summary": "Checklist covering question types, images/signatures, dashboard drill-downs, and all 3 offline sync modes.",
+      "content_md": "Also confirm every merge tag sits in the right output band (Prefix, Record, Suffix, or Group) so repeating sections do not duplicate or drop lines.",
+      "code_snippet": "",
+      "code_language": "",
+      "diagram_kind": "",
+      "diagram_code": "",
+      "tags": [
+        "qa",
+        "reports",
+        "dashboards",
+        "offline",
+        "sync"
+      ],
+      "is_pinned": false,
+      "sort_order": 40,
+      "subtasks": [
+        {
+          "title": "Test Main, Non-System, System-Only, and Grid reports",
+          "details": "Verify repeat merge tags live in the proper band.",
+          "command_hint": ""
+        },
+        {
+          "title": "Test all input question types",
+          "details": "Textbox, multiline, checkbox, radio, and Save Now button.",
+          "command_hint": ""
+        },
+        {
+          "title": "Test signature capture and 2+ image uploads",
+          "details": "Verify images persist after exit and re-enter.",
+          "command_hint": ""
+        },
+        {
+          "title": "Test Complete/Finish Report flow",
+          "details": "Verify mandatory text, radio, checkbox, and image rules block incomplete submit.",
+          "command_hint": ""
+        },
+        {
+          "title": "Test show/hide conditional questions",
+          "details": "Check both `display: none` and `visibility: hidden` classes.",
+          "command_hint": ""
+        },
+        {
+          "title": "Test Dashboard filters and every drill-down level",
+          "details": "Confirm level totals match all the way to the leaf level.",
+          "command_hint": ""
+        },
+        {
+          "title": "Verify Dashboard links and 2-decimal currency display",
+          "details": "Check View Job, View PM, and amount formatting.",
+          "command_hint": ""
+        },
+        {
+          "title": "Test all 3 Offline modes",
+          "details": "Live back and forth, Offline -> Live sync, and Full Offline.",
+          "command_hint": ""
+        },
+        {
+          "title": "Verify separated syncs and job-scoped payloads",
+          "details": "Test icon, header, and report syncs; sync only changed job-related data.",
+          "command_hint": ""
+        }
+      ]
+    },
+    {
+      "slug": "qa-bug-repro-and-logbook-rules",
+      "title": "Bug Reproduction Steps & Log Book / PM Rules",
+      "section": "testing",
+      "subcategory": "Debugging & Rules",
+      "summary": "Fast 15-30 minute bug reproduction checklist plus core Log Book system type, Work Type plot, and PM filter rules.",
+      "content_md": "## 15-30 Minute Debugging Discipline\n\nStep 1 is always **reproduce the problem** before editing code. If it does not reproduce, check:\n\n- Same exact steps and click order?\n- Opened from a modal or full screen?\n- Identical filters and date range?\n- Same app version / environment (local vs staging)?\n- Trace from the **start of the program** to see how the record was created.\n\nIf still blocked after 15-30 minutes, check in with a teammate instead of spinning quietly.\n\n## Log Book Business Rules Reference\n\n### System Types\n- Show only non-generic types (`stmIsGeneric = 0`) that have default system report types configured.\n- Quantity `0` counts as `1`.\n- Without Jobs: print active systems only. With Jobs: print all systems (active or inactive).\n- Include PMs assigned to users with `regSupplierID = 0`.\n- Active PM filter: `prmNextDueDate BETWEEN @dateFr AND @dateTo AND prmStartPeriod <= @dateTo AND prmEndPeriod >= GETDATE()`.\n- If even 1 system is explicitly checked under a PM, use that selection; otherwise fall back to defaults.\n\n### Plot Work Type & Checklist\n- Plot `1M`, `3M`, `6M`, or `12M` using PM reference date and next due date, allowing the actual used report to override the PM work type.\n- Also plot PM work types that have a report on that system/system type even if not in default setup.\n- Checklist shows all multiple systems under an asset, active/assigned in-charge technician (`regFirstName`), ordered questions linked by reporting codes, plotted by job booked-date month.\n",
+      "code_snippet": "",
+      "code_language": "",
+      "diagram_kind": "",
+      "diagram_code": "",
+      "tags": [
+        "debugging",
+        "repro",
+        "logbook",
+        "pm",
+        "rules"
+      ],
+      "is_pinned": false,
+      "sort_order": 50,
+      "subtasks": []
+    },
+    {
+      "slug": "core-engineering-lessons",
+      "title": "Core Engineering Principles",
+      "section": "lessons",
+      "subcategory": "Principles",
+      "summary": "Hard-won rules from production work: logs, backwards compatibility, reuse, and the 80/20 rule.",
+      "content_md": "1. **Logs are more important than your code.** Clear logs save hours when something fails on a server you cannot debug live.\n2. **Users will break everything you did not test.**\n3. **Technical debt is a tool, not a sin.** Track shortcuts and clean them up when the payoff is real.\n4. **Naming things is genuinely the hardest part.**\n5. **Working locally is not working in production.**\n\n## Delivery Rules\n\n- **Keep existing behavior until enabled:** New features should stay behind a setup flag or option so existing customers see the system working as before until they turn it on.\n- **Checked in means live:** Treat every checked-in program or HTML edit as if a customer is about to run it.\n- **Reuse before rebuilding:** Search existing programs and `global.js` first before creating something new.\n- **80/20 delivery:** Get the data and logic right first, then polish layout and styling.\n",
+      "code_snippet": "",
+      "code_language": "",
+      "diagram_kind": "",
+      "diagram_code": "",
+      "tags": [
+        "lessons",
+        "principles",
+        "quality",
+        "reuse"
+      ],
+      "is_pinned": true,
+      "sort_order": 10,
+      "subtasks": []
+    },
+    {
+      "slug": "unipaas-and-web-admin-gotchas",
+      "title": "uniPaaS & Web Admin Technical Gotchas",
+      "section": "lessons",
+      "subcategory": "Technical Lessons",
+      "summary": "Common pitfalls in Remote Admin parity, Link Write, form posts, loops, lookup speed, and check-out hygiene.",
+      "content_md": "- **Remote Admin vs Web Admin parity:** Whenever changing a setup or maintenance flow, check whether both Remote Admin (RDP) and Web Admin need the same update.\n- **Link Write exit:** On simple lookup/upsert tasks using Link Write, set `End Task: Yes / After` where needed.\n- **Combined View/Create/Update programs:** Put `p_code = ''` condition on output controls that should only render in view mode.\n- **Form submits use `name`, not `id`:** Missing `name` attributes silently drop values on POST.\n- **Convert string parameters with `Val()`** when doing numeric comparisons or updates.\n- **Main Source rule for loops:** Update loops matching an ID need a Main Source; pure utility/parameter loops should have no Main Source.\n- **Prefer Alpha for mixed codes** so both numeric and alphanumeric values work later.\n- **Keep lists fast:** Use search/TypeAhead for large entities (customers, locations, charge items) and cap default page loads at around 500 rows.\n- **Minimize check-outs:** Keep programs checked out only as long as needed, get latest before check-in, and write clear check-in notes.\n",
+      "code_snippet": "",
+      "code_language": "",
+      "diagram_kind": "",
+      "diagram_code": "",
+      "tags": [
+        "lessons",
+        "unipaas",
+        "web-admin",
+        "performance",
+        "gotchas"
+      ],
+      "is_pinned": false,
+      "sort_order": 20,
+      "subtasks": []
+    },
+    {
+      "slug": "team-communication-and-debugging-habits",
+      "title": "Team Communication & Working Habits",
+      "section": "lessons",
+      "subcategory": "Team Habits",
+      "summary": "Raise blockers in 5 minutes, ask rather than guess, write positive validation hints, and think end-to-end.",
+      "content_md": "- **Flag blockers in 5 minutes, not 20.** Short early updates save wasted effort.\n- **Ask clarifying questions rather than guessing** about a requirement or an unexpected customer rule.\n- **Tell users what input should be** (e.g. format or valid option) instead of only telling them what is wrong.\n- **Step back and picture the full flow** before coding line by line; think about how the change affects other modules and customers.\n- **Find bugs before customers do:** Double-check both enabled and disabled paths before handing a build over.\n",
+      "code_snippet": "",
+      "code_language": "",
+      "diagram_kind": "",
+      "diagram_code": "",
+      "tags": [
+        "lessons",
+        "communication",
+        "habits",
+        "team"
+      ],
+      "is_pinned": false,
+      "sort_order": 30,
+      "subtasks": []
+    },
+    {
+      "slug": "security-and-dev-toolbelt",
+      "title": "Security Audit & Daily Developer Toolbelt",
+      "section": "tools",
+      "subcategory": "Tools",
+      "summary": "Web/TLS security scanners from our toolkit plus everyday SQL, broker, browser, and diff utilities.",
+      "content_md": "## Security Audit Tools\n\n| Tool | Purpose |\n| :--- | :--- |\n| OWASP ZAP | Web application vulnerability scanning |\n| Nmap | Port and service discovery |\n| Nikto | Web server configuration checks |\n| Nuclei | Known vulnerabilities and misconfigurations |\n| `testssl.sh` | TLS/SSL protocol and cipher checks |\n| Mozilla Observatory | HTTP security headers grading |\n| SSL Labs | Public SSL configuration grading |\n\n## Daily Developer Tools\n\n| Tool | Purpose |\n| :--- | :--- |\n| SSMS (Execution Plans) | Query tuning, index checks, and safe dry-run SQL |\n| uniPaaS Broker Monitor | Live engine health, slow requests, and failed counts |\n| Browser DevTools | Network payloads, console errors, and layout inspection |\n| Postman / Bruno | Testing REST endpoints and auth headers |\n| WinMerge / Beyond Compare | Diffing HTML templates, INIs, and SQL scripts |\n| TortoiseSVN & Git | Source control check-ins, branches, and history |\n",
+      "code_snippet": "",
+      "code_language": "",
+      "diagram_kind": "",
+      "diagram_code": "",
+      "tags": [
+        "tools",
+        "security",
+        "owasp",
+        "devtools",
+        "ssms"
+      ],
+      "is_pinned": true,
+      "sort_order": 10,
+      "subtasks": []
+    },
+    {
+      "slug": "wrapper-tenant-architecture-template",
+      "title": "API Wrapper Tenant Registration Schema (Template)",
+      "section": "tools",
+      "subcategory": "API Wrapper",
+      "summary": "Sanitized schema guide showing which fields register a tenant in the API Wrapper config DB without storing real secrets.",
+      "content_md": "All real tenant rows, GUIDs, service usernames, passwords, encrypted connection strings, and internal server names were intentionally excluded from this playbook. Use this template to verify every required field when setting up a new tenant.\n\n| Field | Placeholder / Example | Storage Rule |\n| :--- | :--- | :--- |\n| Tenant Key (GUID) | `<TENANT_GUID>` | Wrapper DB only |\n| Display Name | `myFlo New System Template` | Descriptive label |\n| Active Flag | `1` (active) / `0` (inactive) | Toggle during cutover |\n| SQL Server Instance | `<SQL_SERVER>` | Internal DNS / vault |\n| Service Username | `<STORED_IN_VAULT>` | Secret store / vault |\n| Service Password | `<STORED_IN_VAULT>` | Secret store / vault |\n| INI Path | `\\\\<FILESERVER>\\files\\INI\\myFlo<AppName>.ini` | Server path |\n| HTML Path | `\\\\<FILESERVER>\\files\\HTML\\<AppName>\\` | Server path |\n| App Name | `<AppName>` | Matches Broker app name |\n| Short Code | `<SHORT_CODE>` | 6-char routing code |\n| API Base URL | `https://api.example.com/api` | Public HTTPS endpoint |\n| Encrypted Key / Blob | `<ENCRYPTED_IN_DB>` | Generated by Wrapper tool |\n| Numeric Tenant ID | `<NUMERIC_ID>` | Unique integer |\n\n> [!WARNING]\n> Never paste real Wrapper rows, passwords, or encrypted blobs into spreadsheets, help articles, emails, or git commits.\n",
+      "code_snippet": "",
+      "code_language": "",
+      "diagram_kind": "",
+      "diagram_code": "",
+      "tags": [
+        "wrapper",
+        "api",
+        "tenant",
+        "schema",
+        "security"
+      ],
+      "is_pinned": false,
+      "sort_order": 20,
+      "subtasks": []
+    },
+    {
+      "slug": "dev-workstation-shortcuts-and-utilities",
+      "title": "Workstation Shortcuts, RDP Recovery, RegAsm & Fonts",
+      "section": "tools",
+      "subcategory": "Workstation",
+      "summary": "VS Code hotkeys, hanging VM recovery, RegAsm DLL registration, supported report fonts, and C# publish reminder.",
+      "content_md": "## VS Code Shortcuts\n\n| Shortcut | Action |\n| :--- | :--- |\n| `Ctrl+Shift+P` | Command Palette |\n| `Ctrl+P` | Quick open file |\n| `Ctrl+T` | Go to symbol across workspace |\n| `Ctrl+K Z` | Toggle Zen Mode |\n| `Ctrl+L` | Select current line |\n| `Ctrl+K Ctrl+C` / `Ctrl+K Ctrl+U` | Comment / uncomment block |\n| `Ctrl+F` / `Ctrl+H` / `Ctrl+Shift+Enter` | Find / Replace / Replace All |\n| `Ctrl+\\`` / `Ctrl+Shift+\\`` | Toggle / new terminal |\n| `Ctrl+,` | User settings |\n| `Ctrl+K Ctrl+S` | Keyboard shortcuts |\n\n## Hanging RDP / VM Recovery\n\nPress `Ctrl + Alt + End` together, open Task Manager, and restore the desktop shell.\n\n## Supported Report / PDF Fonts\n\n`Garamond`, `Bodoni`, `Century Expanded`, `Futura`, `Times Roman`, `Helvetica`.\n\n## C# Publish Reminder\n\nRemove `NLog.config` and `AppSettings.json` from the build output before copying binaries to a server.\n",
+      "code_snippet": "REM Unregister old 64-bit JSON parser DLL\nC:\\Windows\\Microsoft.NET\\Framework64\\v4.0.30319\\RegAsm.exe c:\\myFLOJsonParser\\myFLOJSONParser.dll /unregister\n\nREM Register 32-bit JSON parser DLL for uniPaaS\nC:\\Windows\\Microsoft.NET\\Framework\\v4.0.30319\\RegAsm.exe c:\\myFLOJsonParser\\myFLOJSONParser.dll /codebase /tlb myFLOJSONParser",
+      "code_language": "powershell",
+      "diagram_kind": "",
+      "diagram_code": "",
+      "tags": [
+        "shortcuts",
+        "vscode",
+        "rdp",
+        "regasm",
+        "fonts"
+      ],
+      "is_pinned": false,
+      "sort_order": 30,
+      "subtasks": []
+    }
+  ]
+}

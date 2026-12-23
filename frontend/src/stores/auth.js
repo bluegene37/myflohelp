@@ -19,12 +19,19 @@ export const useAuthStore = defineStore('auth', () => {
       return Boolean(user.value.menus[key])
     }
     // Gene - Dec 22, 2026: Restrict release_notes fallback to admin and developer roles
-    if (key === 'release_notes') {
+    // if (key === 'release_notes') {
+    //   return user.value.role === 'admin' || user.value.role === 'developer'
+    // }
+    // return user.value.role === 'admin'
+    //   ? key !== 'access_levels'
+    //   : !['settings', 'access_levels', 'email_templates', 'audit_logs', 'schema_map', 'release_notes'].includes(key)
+    // Gene - Dec, 23, 2026: Restrict dev_playbook fallback to admin and developer roles
+    if (key === 'release_notes' || key === 'dev_playbook') {
       return user.value.role === 'admin' || user.value.role === 'developer'
     }
     return user.value.role === 'admin'
       ? key !== 'access_levels'
-      : !['settings', 'access_levels', 'email_templates', 'audit_logs', 'schema_map', 'release_notes'].includes(key)
+      : !['settings', 'access_levels', 'email_templates', 'audit_logs', 'schema_map', 'dev_playbook', 'release_notes'].includes(key)
   }
 
   function hasPermission(key) {
@@ -53,6 +60,8 @@ export const useAuthStore = defineStore('auth', () => {
       ['workflows', '/studio/workflows'],
       // Gene - Dec 19, 2026: Allow Database Map as fallback landing route
       ['schema_map', '/studio/schema-map'],
+      // Gene - Dec, 23, 2026: Allow Dev Playbook as fallback landing route
+      ['dev_playbook', '/studio/dev-playbook'],
       ['triage', '/studio/triage'],
       ['import', '/studio/import'],
       ['templates', '/studio/templates'],

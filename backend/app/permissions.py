@@ -43,6 +43,13 @@ MENU_CATALOG: list[dict[str, Any]] = [
         "description": "Explore uniPaaS tables, inferred Range/Locate column links, SQL indexes, keys, and program usage.",
         "super_admin_only": False,
     },
+    # Gene - Dec, 23, 2026: Developer and admin playbook menu for standards, runbooks, SQL, snippets, and tools
+    {
+        "key": "dev_playbook",
+        "label": "Dev Playbook",
+        "description": "Developer standards, runbook flows with sub-tasks, SQL/code snippets, QA checklists, and tools.",
+        "super_admin_only": False,
+    },
     {
         "key": "templates",
         "label": "Templates",
@@ -253,6 +260,14 @@ PERMISSION_CATALOG: list[dict[str, Any]] = [
         "description": "Create, edit, pin, and delete internal release notes and deployment reminders.",
         "super_admin_only": False,
     },
+    # Gene - Dec, 23, 2026: Permission to edit items, sub-tasks, and restore defaults in Dev Playbook
+    {
+        "key": "dev_playbook.manage",
+        "group": "Developer & Releases",
+        "label": "Manage Dev Playbook & Snippets",
+        "description": "Create, edit, pin, delete, and update sub-tasks in the developer playbook.",
+        "super_admin_only": False,
+    },
 ]
 
 AUDIENCE_CATALOG: list[dict[str, Any]] = [
@@ -396,9 +411,26 @@ DEFAULT_ACCESS_LEVELS: list[dict[str, Any]] = [
         # ),
         # Gene - Dec 19, 2026: Include schema_map menu and scan permission by default for developer access level
         # Gene - Dec 22, 2026: Include release_notes menu and manage permission by default for developer access level
+        # "menus": _dict_for(
+        #     ALL_MENU_KEYS,
+        #     {"dashboard", "import", "triage", "articles", "workflows", "schema_map", "release_notes", "templates", "media", "categories"},
+        # ),
+        # "permissions": _dict_for(
+        #     ALL_PERMISSION_KEYS,
+        #     {
+        #         "articles.create_edit",
+        #         "articles.publish",
+        #         "imports.upload",
+        #         "templates.manage",
+        #         "media.upload",
+        #         "schema_map.scan",
+        #         "release_notes.manage",
+        #     },
+        # ),
+        # Gene - Dec, 23, 2026: Give developers access to dev_playbook by default
         "menus": _dict_for(
             ALL_MENU_KEYS,
-            {"dashboard", "import", "triage", "articles", "workflows", "schema_map", "release_notes", "templates", "media", "categories"},
+            {"dashboard", "import", "triage", "articles", "workflows", "schema_map", "dev_playbook", "release_notes", "templates", "media", "categories"},
         ),
         "permissions": _dict_for(
             ALL_PERMISSION_KEYS,
@@ -410,6 +442,7 @@ DEFAULT_ACCESS_LEVELS: list[dict[str, Any]] = [
                 "media.upload",
                 "schema_map.scan",
                 "release_notes.manage",
+                "dev_playbook.manage",
             },
         ),
         "audiences": ["public", "internal", "developer"],

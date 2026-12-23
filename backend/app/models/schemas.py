@@ -335,3 +335,76 @@ class ReleaseNoteUpdateRequest(BaseModel):
     changes: list[ReleaseChangeItem] | None = None
     deploy_notes: str | None = Field(default=None, max_length=1500)
     is_pinned: bool | None = None
+
+
+# Gene - Dec, 23, 2026: Schemas for developer playbook gems, flow diagrams, and checklist sub-tasks
+DevPlaybookSectionType = Literal[
+    "standards",
+    "flows",
+    "sql",
+    "snippets",
+    "reusable",
+    "testing",
+    "lessons",
+    "tools",
+]
+DevPlaybookDiagramKindType = Literal["", "workflow", "mermaid"]
+
+
+class DevPlaybookSubtaskInput(BaseModel):
+    id: int | None = None
+    title: str = Field(min_length=1, max_length=240)
+    details: str = Field(default="", max_length=1500)
+    command_hint: str = Field(default="", max_length=1500)
+    is_done: bool = False
+    sort_order: int | None = None
+
+
+class DevPlaybookCreateRequest(BaseModel):
+    title: str = Field(min_length=1, max_length=200)
+    slug: str | None = Field(default=None, max_length=140)
+    section: DevPlaybookSectionType = "snippets"
+    subcategory: str = Field(default="", max_length=80)
+    summary: str = Field(default="", max_length=500)
+    content_md: str = Field(default="", max_length=20000)
+    code_snippet: str = Field(default="", max_length=30000)
+    code_language: str = Field(default="", max_length=40)
+    diagram_kind: DevPlaybookDiagramKindType = ""
+    diagram_code: str = Field(default="", max_length=30000)
+    tags: list[str] = Field(default_factory=list)
+    is_pinned: bool = False
+    sort_order: int = 100
+    subtasks: list[DevPlaybookSubtaskInput] = Field(default_factory=list)
+
+
+class DevPlaybookUpdateRequest(BaseModel):
+    title: str | None = Field(default=None, min_length=1, max_length=200)
+    slug: str | None = Field(default=None, max_length=140)
+    section: DevPlaybookSectionType | None = None
+    subcategory: str | None = Field(default=None, max_length=80)
+    summary: str | None = Field(default=None, max_length=500)
+    content_md: str | None = Field(default=None, max_length=20000)
+    code_snippet: str | None = Field(default=None, max_length=30000)
+    code_language: str | None = Field(default=None, max_length=40)
+    diagram_kind: DevPlaybookDiagramKindType | None = None
+    diagram_code: str | None = Field(default=None, max_length=30000)
+    tags: list[str] | None = None
+    is_pinned: bool | None = None
+    sort_order: int | None = None
+    subtasks: list[DevPlaybookSubtaskInput] | None = None
+
+
+class DevPlaybookSubtaskCreateRequest(BaseModel):
+    title: str = Field(min_length=1, max_length=240)
+    details: str = Field(default="", max_length=1500)
+    command_hint: str = Field(default="", max_length=1500)
+    is_done: bool = False
+    sort_order: int | None = None
+
+
+class DevPlaybookSubtaskUpdateRequest(BaseModel):
+    title: str | None = Field(default=None, min_length=1, max_length=240)
+    details: str | None = Field(default=None, max_length=1500)
+    command_hint: str | None = Field(default=None, max_length=1500)
+    is_done: bool | None = None
+    sort_order: int | None = None

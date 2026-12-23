@@ -2,6 +2,8 @@
 # Gene - Dec, 16, 2026: Seed built-in access levels and assign default levels to existing users
 import argparse
 import json
+# Gene - Dec, 23, 2026: Load built-in Dev Playbook seed JSON from backend/assets
+from pathlib import Path
 from .auth import hash_password
 from .config import ENV_ONLY_SECRET_KEYS, get_settings
 from .database import db_session, init_schema, save_article_content_and_sync, utc_now_iso
@@ -570,6 +572,31 @@ def initialize_database(seed_welcome: bool = True) -> None:
                     (json.dumps(lvl_menus), json.dumps(lvl_perms), now, lvl_row["id"]),
                 )
 
+        # Gene - Dec, 23, 2026: Add dev_playbook keys onto existing admin and developer levels only when absent
+        for lvl_row in conn.execute(
+            "SELECT id, menus_json, permissions_json FROM access_levels WHERE slug IN ('admin', 'developer')"
+        ).fetchall():
+            try:
+                lvl_menus = json.loads(lvl_row["menus_json"] or "{}")
+            except json.JSONDecodeError:
+                lvl_menus = {}
+            try:
+                lvl_perms = json.loads(lvl_row["permissions_json"] or "{}")
+            except json.JSONDecodeError:
+                lvl_perms = {}
+            changed = False
+            if "dev_playbook" not in lvl_menus:
+                lvl_menus["dev_playbook"] = True
+                changed = True
+            if "dev_playbook.manage" not in lvl_perms:
+                lvl_perms["dev_playbook.manage"] = True
+                changed = True
+            if changed:
+                conn.execute(
+                    "UPDATE access_levels SET menus_json = ?, permissions_json = ?, updated_at = ? WHERE id = ?",
+                    (json.dumps(lvl_menus), json.dumps(lvl_perms), now, lvl_row["id"]),
+                )
+
         # Gene - Dec 12, 2026: Seed default admin user if no users exist yet
         user_count = conn.execute("SELECT COUNT(*) FROM users").fetchone()[0]
         admin_id = None
@@ -703,6 +730,9 @@ def initialize_database(seed_welcome: bool = True) -> None:
         # Gene - Dec 17, 2026: Seed editable built-in email templates idempotently
         seed_default_email_templates(conn, now, admin_id)
 
+        # Gene - Dec, 23, 2026: Seed built-in Dev Playbook items once on fresh installs
+        seed_default_dev_playbook(conn, now, admin_id)
+
         # Gene - Dec 12, 2026: Seed a starter Getting Started article if empty
         if seed_welcome:
             article_count = conn.execute("SELECT COUNT(*) FROM articles").fetchone()[0]
@@ -799,6 +829,117 @@ def initialize_database(seed_welcome: bool = True) -> None:
                         )
                         # Gene - Dec, 16, 2026: save_article_content_and_sync already updates FTS5
                         # sync_article_fts(conn, s_art_id)
+
+
+# Gene - Dec, 23, 2026: Load and seed built-in Dev Playbook items from JSON asset
+DEV_PLAYBOOK_SEED_FILE = Path(__file__).resolve().parents[1] / "assets" / "dev_playbook_seed.json"
+DEV_PLAYBOOK_SEED_FLAG_KEY = "dev_playbook_seeded_v1"
+
+
+def seed_default_dev_playbook(
+    conn,
+    now: str,
+    admin_id: int | None = None,
+    only_missing: bool = False,
+) -> dict[str, int | bool]:
+    """Insert built-in Dev Playbook gems and sub-tasks once, or restore missing defaults."""
+    if not DEV_PLAYBOOK_SEED_FILE.is_file():
+        return {"seeded": 0, "existing": 0, "skipped": True}
+
+    if not only_missing:
+        flag = conn.execute(
+            "SELECT value FROM app_settings WHERE key = ?",
+            (DEV_PLAYBOOK_SEED_FLAG_KEY,),
+        ).fetchone()
+        if flag and str(flag["value"] or "").strip() == "1":
+            return {"seeded": 0, "existing": 0, "skipped": True}
+
+    raw = json.loads(DEV_PLAYBOOK_SEED_FILE.read_text(encoding="utf-8"))
+    items = raw.get("items") if isinstance(raw, dict) else []
+    if not isinstance(items, list):
+        items = []
+
+    seeded = 0
+    existing_count = 0
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        slug = str(item.get("slug") or "").strip()
+        title = str(item.get("title") or "").strip()
+        if not slug or not title:
+            continue
+        found = conn.execute(
+            "SELECT id FROM dev_playbook_items WHERE slug = ?",
+            (slug,),
+        ).fetchone()
+        if found:
+            existing_count += 1
+            continue
+
+        tags = item.get("tags") if isinstance(item.get("tags"), list) else []
+        cur = conn.execute(
+            """
+            INSERT INTO dev_playbook_items (
+                slug, title, section, subcategory, summary, content_md,
+                code_snippet, code_language, diagram_kind, diagram_code,
+                tags_json, is_pinned, is_builtin, sort_order,
+                created_by, created_by_name, updated_by, updated_by_name,
+                created_at, updated_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                slug,
+                title,
+                str(item.get("section") or "snippets"),
+                str(item.get("subcategory") or ""),
+                str(item.get("summary") or ""),
+                str(item.get("content_md") or ""),
+                str(item.get("code_snippet") or ""),
+                str(item.get("code_language") or ""),
+                str(item.get("diagram_kind") or ""),
+                str(item.get("diagram_code") or ""),
+                json.dumps(tags),
+                1 if item.get("is_pinned") else 0,
+                int(item.get("sort_order") or 100),
+                admin_id,
+                "Built-in Seed",
+                admin_id,
+                "Built-in Seed",
+                now,
+                now,
+            ),
+        )
+        item_id = int(cur.lastrowid)
+        subtasks = item.get("subtasks") if isinstance(item.get("subtasks"), list) else []
+        for idx, st in enumerate(subtasks):
+            if not isinstance(st, dict):
+                continue
+            st_title = str(st.get("title") or "").strip()
+            if not st_title:
+                continue
+            conn.execute(
+                """
+                INSERT INTO dev_playbook_subtasks (
+                    item_id, title, details, command_hint, is_done, sort_order, created_at, updated_at
+                ) VALUES (?, ?, ?, ?, 0, ?, ?, ?)
+                """,
+                (
+                    item_id,
+                    st_title,
+                    str(st.get("details") or ""),
+                    str(st.get("command_hint") or ""),
+                    (idx + 1) * 10,
+                    now,
+                    now,
+                ),
+            )
+        seeded += 1
+
+    conn.execute(
+        "INSERT OR REPLACE INTO app_settings (key, value, updated_at) VALUES (?, '1', ?)",
+        (DEV_PLAYBOOK_SEED_FLAG_KEY, now),
+    )
+    return {"seeded": seeded, "existing": existing_count, "skipped": False}
 
 
 if __name__ == "__main__":
