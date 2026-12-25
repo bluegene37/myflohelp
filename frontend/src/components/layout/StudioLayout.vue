@@ -245,8 +245,15 @@
 
     <!-- <div class="flex-1 min-w-0 p-4 sm:p-6 lg:p-8"> -->
     <!-- Gene - Dec, 22, 2026: tighten desktop padding slightly when sidebar is collapsed for extra room -->
+    <!--
     <div
       class="flex-1 min-w-0"
+      :class="sidebarCollapsed ? 'p-4 sm:p-5 lg:px-6 lg:py-5' : 'p-4 sm:p-6 lg:p-8'"
+    >
+    -->
+    <!-- Gene - Dec, 25, 2026: prevent Studio child charts or wide tables from causing horizontal page scroll on mobile -->
+    <div
+      class="flex-1 min-w-0 overflow-x-hidden"
       :class="sidebarCollapsed ? 'p-4 sm:p-5 lg:px-6 lg:py-5' : 'p-4 sm:p-6 lg:p-8'"
     >
       <RouterView @refresh-counts="loadTriageCount" />
@@ -357,7 +364,13 @@ async function handleLogout() {
   router.push('/')
 }
 
+// onMounted(() => {
+//   studio.loadAnalytics()
+// })
+// Gene - Dec, 25, 2026: skip analytics fetch when user has neither dashboard nor triage menu access
 onMounted(() => {
-  studio.loadAnalytics()
+  if (auth.hasMenu('dashboard') || auth.hasMenu('triage')) {
+    studio.loadAnalytics()
+  }
 })
 </script>

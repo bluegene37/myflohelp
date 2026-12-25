@@ -776,7 +776,9 @@
 
 <script setup>
 // Gene - Dec, 23, 2026: Dev Playbook state, filtering, sub-task checklists, and visual flow editing
-import { computed, onMounted, reactive, ref } from 'vue'
+// import { computed, onMounted, reactive, ref } from 'vue'
+// Gene - Dec, 25, 2026: close playbook modals cleanly on Escape key
+import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import {
   BookMarked,
   Check,
@@ -1223,5 +1225,25 @@ async function copyText(text, key, msg) {
   }
 }
 
-onMounted(loadItems)
+// onMounted(loadItems)
+// Gene - Dec, 25, 2026: support closing editor/detail modals with Escape key
+function handleKeydown(e) {
+  if (e.key !== 'Escape') return
+  if (historyItem.value) {
+    historyItem.value = null
+  } else if (editing.value) {
+    editing.value = null
+  } else if (activeItem.value) {
+    activeItem.value = null
+  }
+}
+
+onMounted(() => {
+  loadItems()
+  window.addEventListener('keydown', handleKeydown)
+})
+
+onBeforeUnmount(() => {
+  window.removeEventListener('keydown', handleKeydown)
+})
 </script>

@@ -268,10 +268,20 @@ async function enhanceArticleDom() {
     btn.type = 'button'
     btn.textContent = 'Copy'
     btn.className = 'no-print absolute right-2 top-2 rounded-md border border-white/20 bg-slate-800/80 px-2 py-0.5 text-[11px] font-medium text-white opacity-0 transition group-hover:opacity-100 hover:bg-[#0A8F5C]'
+    // btn.onclick = async () => {
+    //   await navigator.clipboard.writeText(pre.innerText.replace(/Copy$/, '').trim())
+    //   btn.textContent = 'Copied!'
+    //   setTimeout(() => { btn.textContent = 'Copy' }, 1500)
+    // }
+    // Gene - Dec, 25, 2026: guard clipboard copy failures in restricted or non-HTTPS contexts
     btn.onclick = async () => {
-      await navigator.clipboard.writeText(pre.innerText.replace(/Copy$/, '').trim())
-      btn.textContent = 'Copied!'
-      setTimeout(() => { btn.textContent = 'Copy' }, 1500)
+      try {
+        await navigator.clipboard.writeText(pre.innerText.replace(/Copy$/, '').trim())
+        btn.textContent = 'Copied!'
+        setTimeout(() => { btn.textContent = 'Copy' }, 1500)
+      } catch {
+        ui.notify('Copy failed. Select and copy manually.', 'error')
+      }
     }
     pre.appendChild(btn)
   })

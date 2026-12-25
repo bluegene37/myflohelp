@@ -13,6 +13,8 @@ StatusType = Literal["triage", "draft", "in_review", "published", "archived"]
 EmailProviderType = Literal["gmail", "resend", "mandrill", "mailchannels", "smtp"]
 # Gene - Dec, 17, 2026: Raise minimum staff password length to 8 characters
 MIN_PASSWORD_LENGTH = 8
+# Gene - Dec, 25, 2026: Cap password byte length at bcrypt's 72-byte limit so bytes are not silently dropped
+MAX_PASSWORD_BYTES = 72
 
 
 class LoginRequest(BaseModel):
@@ -26,7 +28,9 @@ class UserCreateRequest(BaseModel):
     full_name: str
     # password: str = Field(min_length=6)
     # Gene - Dec, 17, 2026: Require 8+ char passwords and allow optional invite email without temp password
-    password: str | None = Field(default=None, min_length=MIN_PASSWORD_LENGTH, max_length=128)
+    # password: str | None = Field(default=None, min_length=MIN_PASSWORD_LENGTH, max_length=128)
+    # Gene - Dec, 25, 2026: enforce 72-char ceiling to align with bcrypt's 72-byte limit
+    password: str | None = Field(default=None, min_length=MIN_PASSWORD_LENGTH, max_length=MAX_PASSWORD_BYTES)
     send_invite: bool = False
     role: RoleType = "editor"
     access_level_id: int | None = None
@@ -38,7 +42,9 @@ class UserUpdateRequest(BaseModel):
     access_level_id: int | None = None
     is_active: bool | None = None
     # password: str | None = Field(default=None, min_length=6)
-    password: str | None = Field(default=None, min_length=MIN_PASSWORD_LENGTH, max_length=128)
+    # password: str | None = Field(default=None, min_length=MIN_PASSWORD_LENGTH, max_length=128)
+    # Gene - Dec, 25, 2026: enforce 72-char ceiling to align with bcrypt's 72-byte limit
+    password: str | None = Field(default=None, min_length=MIN_PASSWORD_LENGTH, max_length=MAX_PASSWORD_BYTES)
 
 
 class CategoryCreateRequest(BaseModel):

@@ -2,7 +2,9 @@
 param(
     [string]$OutputDir = "",
     # Gene - Dec 15, 2026: Automatically prune backup archives older than RetentionDays
-    [int]$RetentionDays = 14
+    [int]$RetentionDays = 14,
+    # Gene - Dec, 25, 2026: keep plaintext .env out of backup zips unless explicitly requested for local DR
+    [switch]$IncludeEnv
 )
 
 $ErrorActionPreference = "Stop"
@@ -15,15 +17,37 @@ New-Item -ItemType Directory -Force -Path $OutputDir | Out-Null
 $Ts = Get-Date -Format "yyyyMMdd-HHmmss"
 $ZipPath = Join-Path $OutputDir "myflo-help-backup-$Ts.zip"
 
-$PyScript = @"
+# $PyScript = @"
+# import os, sqlite3, tempfile, zipfile
+# from pathlib import Path
+# ...
+# "@
+# & $VenvPy -c $PyScript
+# Gene - Dec, 25, 2026: pass paths via env vars, honor MYFLO_HELP_DATA_DIR, scrub reset tokens, and fail before pruning
+$PyScript = @'
 import os, sqlite3, tempfile, zipfile
 from pathlib import Path
 
-root = Path(r'$Root')
-data_dir = root / 'data'
+root = Path(os.environ['MYFLO_BAK_ROOT']).resolve()
+zip_path = Path(os.environ['MYFLO_BAK_ZIP']).resolve()
+include_env = os.environ.get('MYFLO_BAK_INCLUDE_ENV', '0') == '1'
+
+data_dir_raw = ''
+env_file = root / '.env'
+if env_file.is_file():
+    for raw_line in env_file.read_text(encoding='utf-8', errors='replace').splitlines():
+        line = raw_line.strip()
+        if not line or line.startswith('#'):
+            continue
+        if line.startswith('MYFLO_HELP_DATA_DIR='):
+            data_dir_raw = line.split('=', 1)[1].strip().strip('"').strip("'")
+            break
+
+data_dir = Path(data_dir_raw) if data_dir_raw else (root / 'data')
+if not data_dir.is_absolute():
+    data_dir = (root / data_dir).resolve()
 db_path = data_dir / 'myflo_help.db'
 media_dir = data_dir / 'media'
-zip_path = Path(r'$ZipPath')
 
 if not db_path.exists():
     raise FileNotFoundError(f'Database not found: {db_path}')
@@ -34,6 +58,8 @@ with tempfile.TemporaryDirectory() as td:
     dst = sqlite3.connect(str(bak_db))
     try:
         src.backup(dst)
+        dst.execute("DELETE FROM password_reset_tokens")
+        dst.commit()
     finally:
         dst.close()
         src.close()
@@ -44,13 +70,25 @@ with tempfile.TemporaryDirectory() as td:
             for p in media_dir.rglob('*'):
                 if p.is_file():
                     zf.write(p, 'data/media/' + p.relative_to(media_dir).as_posix())
-        env_file = root / '.env'
-        if env_file.exists():
+        if include_env and env_file.exists():
             zf.write(env_file, '.env')
 print('Backup created:', zip_path)
-"@
+'@
 
-& $VenvPy -c $PyScript
+$env:MYFLO_BAK_ROOT = $Root
+$env:MYFLO_BAK_ZIP = $ZipPath
+$env:MYFLO_BAK_INCLUDE_ENV = if ($IncludeEnv) { "1" } else { "0" }
+try {
+    & $VenvPy -c $PyScript
+    $pyExit = $LASTEXITCODE
+} finally {
+    Remove-Item Env:MYFLO_BAK_ROOT -ErrorAction SilentlyContinue
+    Remove-Item Env:MYFLO_BAK_ZIP -ErrorAction SilentlyContinue
+    Remove-Item Env:MYFLO_BAK_INCLUDE_ENV -ErrorAction SilentlyContinue
+}
+if ($pyExit -ne 0 -or (-not (Test-Path $ZipPath))) {
+    throw "Backup creation failed (exit code $pyExit); skipping old backup pruning."
+}
 
 if ($RetentionDays -gt 0) {
     $Cutoff = (Get-Date).AddDays(-$RetentionDays)

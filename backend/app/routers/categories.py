@@ -1,12 +1,38 @@
 # Gene - Dec 12, 2026: Category tree endpoints with audience-scoped article counts
 from fastapi import APIRouter, Depends, HTTPException, Request
-from ..auth import allowed_audiences_for_user, get_current_user_optional, require_permission, require_roles
+# from ..auth import allowed_audiences_for_user, get_current_user_optional, require_permission, require_roles
+# Gene - Dec, 25, 2026: enforce audience RBAC on category writes and validate parent hierarchy cycles
+from ..auth import (
+    allowed_audiences_for_user,
+    ensure_can_access_audience,
+    get_current_user_optional,
+    require_permission,
+    require_roles,
+)
 from ..database import get_db, utc_now_iso
 from ..markdown_utils import slugify
 from ..models.schemas import CategoryCreateRequest, CategoryUpdateRequest
 from ..services.audit_service import compute_field_changes, format_changes_summary, log_audit
 
 router = APIRouter(prefix="/api/v1/categories", tags=["categories"])
+
+
+def _validate_parent_category(conn, parent_id: int | None, category_id: int | None = None) -> int | None:
+    if parent_id is None:
+        return None
+    if category_id is not None and parent_id == category_id:
+        raise HTTPException(status_code=400, detail="Category cannot be its own parent")
+    seen = {category_id} if category_id is not None else set()
+    curr = parent_id
+    while curr is not None:
+        if curr in seen:
+            raise HTTPException(status_code=400, detail="Category parent creates a circular hierarchy")
+        seen.add(curr)
+        row = conn.execute("SELECT id, parent_id FROM categories WHERE id = ?", (curr,)).fetchone()
+        if not row:
+            raise HTTPException(status_code=400, detail="Parent category not found")
+        curr = row["parent_id"]
+    return parent_id
 
 
 @router.get("")
@@ -32,6 +58,9 @@ def list_categories(user=Depends(get_current_user_optional), conn=Depends(get_db
 @router.post("", status_code=201)
 # def create_category(body: CategoryCreateRequest, user=Depends(require_roles("admin", "editor")), conn=Depends(get_db)):
 def create_category(body: CategoryCreateRequest, request: Request, user=Depends(require_permission("categories.manage")), conn=Depends(get_db)):
+    # Gene - Dec, 25, 2026: check audience access and parent validity on category create
+    ensure_can_access_audience(user, body.default_audience)
+    parent_id = _validate_parent_category(conn, body.parent_id)
     slug = slugify(body.slug or body.name)
     if conn.execute("SELECT 1 FROM categories WHERE slug = ?", (slug,)).fetchone():
         raise HTTPException(status_code=400, detail="Category slug already exists")
@@ -41,7 +70,7 @@ def create_category(body: CategoryCreateRequest, request: Request, user=Depends(
         INSERT INTO categories (parent_id, name, slug, icon, description, sort_order, default_audience, created_at)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?)
         """,
-        (body.parent_id, body.name.strip(), slug, body.icon, body.description, body.sort_order, body.default_audience, now),
+        (parent_id, body.name.strip(), slug, body.icon, body.description, body.sort_order, body.default_audience, now),
     )
     row = conn.execute("SELECT * FROM categories WHERE id = ?", (cur.lastrowid,)).fetchone()
     # Gene - Dec 22, 2026: Capture initial field snapshot on category create
@@ -86,6 +115,10 @@ def update_category(
     existing = conn.execute("SELECT * FROM categories WHERE id = ?", (category_id,)).fetchone()
     if not existing:
         raise HTTPException(status_code=404, detail="Category not found")
+    # Gene - Dec, 25, 2026: check audience access for existing and target default_audience
+    ensure_can_access_audience(user, existing["default_audience"])
+    if body.default_audience is not None:
+        ensure_can_access_audience(user, body.default_audience)
 
     name = body.name.strip() if body.name is not None else existing["name"]
     slug = slugify(body.slug) if body.slug is not None else existing["slug"]
@@ -97,7 +130,12 @@ def update_category(
     desc = body.description if body.description is not None else existing["description"]
     sort_order = body.sort_order if body.sort_order is not None else existing["sort_order"]
     default_aud = body.default_audience if body.default_audience is not None else existing["default_audience"]
-    parent_id = body.parent_id if body.parent_id is not None else existing["parent_id"]
+    # parent_id = body.parent_id if body.parent_id is not None else existing["parent_id"]
+    # Gene - Dec, 25, 2026: allow clearing parent_id with explicit null and block parent cycles
+    if "parent_id" in body.model_fields_set:
+        parent_id = _validate_parent_category(conn, body.parent_id, category_id=category_id)
+    else:
+        parent_id = existing["parent_id"]
 
     conn.execute(
         """
@@ -148,9 +186,12 @@ def update_category(
 @router.delete("/{category_id}")
 # def delete_category(category_id: int, user=Depends(require_roles("admin")), conn=Depends(get_db)):
 def delete_category(category_id: int, request: Request, user=Depends(require_permission("categories.delete")), conn=Depends(get_db)):
-    existing = conn.execute("SELECT id, name, slug FROM categories WHERE id = ?", (category_id,)).fetchone()
+    # existing = conn.execute("SELECT id, name, slug FROM categories WHERE id = ?", (category_id,)).fetchone()
+    # Gene - Dec, 25, 2026: check audience access before deleting category
+    existing = conn.execute("SELECT id, name, slug, default_audience FROM categories WHERE id = ?", (category_id,)).fetchone()
     if not existing:
         raise HTTPException(status_code=404, detail="Category not found")
+    ensure_can_access_audience(user, existing["default_audience"])
     conn.execute("DELETE FROM categories WHERE id = ?", (category_id,))
     log_audit(
         conn,

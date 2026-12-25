@@ -1,7 +1,9 @@
 <!-- Gene - Dec 12, 2026: Staff Authoring Studio overview dashboard with KPIs, feedback, and unanswered queries -->
 <!-- Gene - Dec, 16, 2026: Added interactive Chart.js analytics charts, dark mode support, and time window controls -->
 <template>
-  <div class="space-y-6">
+  <!-- <div class="space-y-6"> -->
+  <!-- Gene - Dec, 25, 2026: prevent mobile horizontal overflow across dashboard grids -->
+  <div class="min-w-0 space-y-6 overflow-x-hidden">
     <!-- Header -->
     <!--
     <div class="flex flex-wrap items-center justify-between gap-4">
@@ -179,12 +181,24 @@
           <div class="mt-2.5 text-3xl font-extrabold tabular-nums text-emerald-600 dark:text-emerald-400">
             {{ data.status_counts?.published || 0 }}
           </div>
+          <!--
           <div class="mt-2 flex flex-wrap items-center gap-1.5 text-[11px] font-medium">
             <span class="text-teal-700 dark:text-teal-300">Public {{ data.audience_counts?.public || 0 }}</span>
             <span class="text-[#C3D7CC] dark:text-[#284539]">&bull;</span>
             <span class="text-orange-600 dark:text-orange-300">Int {{ data.audience_counts?.internal || 0 }}</span>
             <span class="text-[#C3D7CC] dark:text-[#284539]">&bull;</span>
             <span class="text-indigo-600 dark:text-indigo-300">Dev {{ data.audience_counts?.developer || 0 }}</span>
+          </div>
+          -->
+          <!-- Gene - Dec, 25, 2026: show published-only audience counts so the sub-label matches Published Articles -->
+          <div class="mt-2 flex flex-wrap items-center gap-1.5 text-[11px] font-medium">
+            <span class="text-teal-700 dark:text-teal-300">Public {{ (data.published_audience_counts || data.audience_counts)?.public || 0 }}</span>
+            <span class="text-[#C3D7CC] dark:text-[#284539]">&bull;</span>
+            <span class="text-orange-600 dark:text-orange-300">Int {{ (data.published_audience_counts || data.audience_counts)?.internal || 0 }}</span>
+            <template v-if="auth.user?.audiences?.includes('developer') ?? true">
+              <span class="text-[#C3D7CC] dark:text-[#284539]">&bull;</span>
+              <span class="text-indigo-600 dark:text-indigo-300">Dev {{ (data.published_audience_counts || data.audience_counts)?.developer || 0 }}</span>
+            </template>
           </div>
         </div>
       </RouterLink>
@@ -382,7 +396,8 @@
     -->
     <!-- Gene - Dec, 22, 2026: split search trends and authoring edits into separate charts -->
     <div class="grid gap-6 xl:grid-cols-12">
-      <div class="xl:col-span-8 rounded-2xl border border-[#E2EDE7] bg-white p-5 shadow-sm dark:border-[#1E332B] dark:bg-[#121F1A]">
+      <!-- Gene - Dec, 25, 2026: add min-w-0 to grid cards so charts shrink properly on 375px screens -->
+      <div class="min-w-0 xl:col-span-8 rounded-2xl border border-[#E2EDE7] bg-white p-5 shadow-sm dark:border-[#1E332B] dark:bg-[#121F1A]">
         <div class="mb-4 flex flex-wrap items-start justify-between gap-3">
           <div class="flex items-start gap-2.5">
             <span class="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-cyan-50 text-cyan-600 dark:bg-cyan-950/60 dark:text-cyan-400">
@@ -420,7 +435,7 @@
         />
       </div>
 
-      <div class="xl:col-span-4 rounded-2xl border border-[#E2EDE7] bg-white p-5 shadow-sm dark:border-[#1E332B] dark:bg-[#121F1A]">
+      <div class="min-w-0 xl:col-span-4 rounded-2xl border border-[#E2EDE7] bg-white p-5 shadow-sm dark:border-[#1E332B] dark:bg-[#121F1A]">
         <div class="mb-4 flex flex-wrap items-start justify-between gap-2">
           <div class="flex items-start gap-2.5">
             <span class="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-indigo-50 text-indigo-600 dark:bg-indigo-950/60 dark:text-indigo-400">
@@ -450,7 +465,7 @@
 
     <!-- Gene - Dec, 22, 2026: give Status, Audience, and Doc Type separate charts instead of a tab toggle -->
     <div class="grid gap-6 md:grid-cols-3">
-      <div class="flex flex-col rounded-2xl border border-[#E2EDE7] bg-white p-5 shadow-sm dark:border-[#1E332B] dark:bg-[#121F1A]">
+      <div class="min-w-0 flex flex-col rounded-2xl border border-[#E2EDE7] bg-white p-5 shadow-sm dark:border-[#1E332B] dark:bg-[#121F1A]">
         <div class="mb-3 flex items-center gap-2.5">
           <span class="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-emerald-50 text-emerald-600 dark:bg-emerald-950/60 dark:text-emerald-400">
             <Layers class="h-4 w-4" />
@@ -495,7 +510,7 @@
         </template>
       </div>
 
-      <div class="flex flex-col rounded-2xl border border-[#E2EDE7] bg-white p-5 shadow-sm dark:border-[#1E332B] dark:bg-[#121F1A]">
+      <div class="min-w-0 flex flex-col rounded-2xl border border-[#E2EDE7] bg-white p-5 shadow-sm dark:border-[#1E332B] dark:bg-[#121F1A]">
         <div class="mb-3 flex items-center gap-2.5">
           <span class="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-orange-50 text-orange-600 dark:bg-orange-950/60 dark:text-orange-400">
             <Users class="h-4 w-4" />
@@ -535,7 +550,7 @@
         </template>
       </div>
 
-      <div class="flex flex-col rounded-2xl border border-[#E2EDE7] bg-white p-5 shadow-sm dark:border-[#1E332B] dark:bg-[#121F1A]">
+      <div class="min-w-0 flex flex-col rounded-2xl border border-[#E2EDE7] bg-white p-5 shadow-sm dark:border-[#1E332B] dark:bg-[#121F1A]">
         <div class="mb-3 flex items-center gap-2.5">
           <span class="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-fuchsia-50 text-fuchsia-600 dark:bg-fuchsia-950/60 dark:text-fuchsia-400">
             <FileText class="h-4 w-4" />
@@ -708,7 +723,7 @@
     -->
     <!-- Gene - Dec, 22, 2026: split category articles and category views into two dedicated charts -->
     <div class="grid gap-6 lg:grid-cols-2">
-      <div class="rounded-2xl border border-[#E2EDE7] bg-white p-5 shadow-sm dark:border-[#1E332B] dark:bg-[#121F1A]">
+      <div class="min-w-0 rounded-2xl border border-[#E2EDE7] bg-white p-5 shadow-sm dark:border-[#1E332B] dark:bg-[#121F1A]">
         <div class="mb-4 flex items-start gap-2.5">
           <span class="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-teal-50 text-teal-600 dark:bg-teal-950/60 dark:text-teal-400">
             <FolderKanban class="h-4 w-4" />
@@ -735,7 +750,7 @@
         />
       </div>
 
-      <div class="rounded-2xl border border-[#E2EDE7] bg-white p-5 shadow-sm dark:border-[#1E332B] dark:bg-[#121F1A]">
+      <div class="min-w-0 rounded-2xl border border-[#E2EDE7] bg-white p-5 shadow-sm dark:border-[#1E332B] dark:bg-[#121F1A]">
         <div class="mb-4 flex items-start gap-2.5">
           <span class="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-violet-50 text-violet-600 dark:bg-violet-950/60 dark:text-violet-400">
             <Flame class="h-4 w-4" />
@@ -765,7 +780,7 @@
 
     <!-- Gene - Dec, 22, 2026: give Most Viewed Guides and Reader Ratings separate side-by-side cards -->
     <div class="grid gap-6 lg:grid-cols-2">
-      <div class="rounded-2xl border border-[#E2EDE7] bg-white p-5 shadow-sm dark:border-[#1E332B] dark:bg-[#121F1A]">
+      <div class="min-w-0 rounded-2xl border border-[#E2EDE7] bg-white p-5 shadow-sm dark:border-[#1E332B] dark:bg-[#121F1A]">
         <div class="mb-4 flex items-start gap-2.5">
           <span class="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-sky-50 text-sky-600 dark:bg-sky-950/60 dark:text-sky-400">
             <Eye class="h-4 w-4" />
@@ -790,7 +805,7 @@
         />
       </div>
 
-      <div class="rounded-2xl border border-[#E2EDE7] bg-white p-5 shadow-sm dark:border-[#1E332B] dark:bg-[#121F1A]">
+      <div class="min-w-0 rounded-2xl border border-[#E2EDE7] bg-white p-5 shadow-sm dark:border-[#1E332B] dark:bg-[#121F1A]">
         <div class="mb-4 flex flex-wrap items-start justify-between gap-2">
           <div class="flex items-start gap-2.5">
             <span class="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-amber-50 text-amber-600 dark:bg-amber-950/60 dark:text-amber-400">
@@ -893,7 +908,7 @@
     -->
     <!-- Gene - Dec, 22, 2026: highlight low-rated guides, color-code rating pills, and add gradient gap bars -->
     <div class="grid gap-6 lg:grid-cols-2">
-      <div class="rounded-2xl border border-[#E2EDE7] bg-white p-5 shadow-sm dark:border-[#1E332B] dark:bg-[#121F1A]">
+      <div class="min-w-0 rounded-2xl border border-[#E2EDE7] bg-white p-5 shadow-sm dark:border-[#1E332B] dark:bg-[#121F1A]">
         <div class="mb-3 flex items-center justify-between gap-2">
           <div class="flex items-center gap-2.5">
             <span class="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-rose-50 text-rose-600 dark:bg-rose-950/60 dark:text-rose-400">
@@ -951,7 +966,7 @@
         </div>
       </div>
 
-      <div class="rounded-2xl border border-[#E2EDE7] bg-white p-5 shadow-sm dark:border-[#1E332B] dark:bg-[#121F1A]">
+      <div class="min-w-0 rounded-2xl border border-[#E2EDE7] bg-white p-5 shadow-sm dark:border-[#1E332B] dark:bg-[#121F1A]">
         <div class="mb-3 flex items-center justify-between gap-2">
           <div class="flex items-center gap-2.5">
             <span class="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-amber-50 text-amber-600 dark:bg-amber-950/60 dark:text-amber-400">

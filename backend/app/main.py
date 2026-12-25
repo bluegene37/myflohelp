@@ -9,6 +9,8 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
+# Gene - Dec, 25, 2026: reuse shared HTTPS proxy helper for HSTS consistency
+from .auth import _is_https_request
 from .config import Settings, get_settings
 from .database import get_db
 from .init_db import initialize_database
@@ -69,6 +71,11 @@ async def lifespan(app: FastAPI):
         logging.getLogger(__name__).warning(
             "MYFLO_ALLOWED_ORIGINS includes '*' in production; set explicit origins to allow credentialed CORS."
         )
+    # Gene - Dec, 25, 2026: warn if MYFLO_PUBLIC_BASE_URL is unset in production
+    if settings.is_production and not settings.myflo_public_base_url.strip():
+        logging.getLogger(__name__).warning(
+            "MYFLO_PUBLIC_BASE_URL is unset in production; set it in .env or Studio Settings so email links use the exact canonical origin."
+        )
     initialize_database(seed_welcome=True)
     yield
 
@@ -109,14 +116,23 @@ async def security_headers_and_prod_guards(request: Request, call_next):
 
     if request.url.path.startswith("/media/"):
         response.headers.setdefault("Content-Security-Policy", "default-src 'none'; sandbox")
+    # Gene - Dec, 25, 2026: add a baseline CSP on HTML pages to block external scripts and object embeds
+    elif "text/html" in (response.headers.get("content-type") or "").lower():
+        response.headers.setdefault(
+            "Content-Security-Policy",
+            "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; img-src 'self' data: blob:; font-src 'self' data: https://fonts.gstatic.com; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'",
+        )
     # Gene - Dec, 17, 2026: Cache hashed Vite bundles long-term only on 200 responses
     if request.url.path.startswith("/assets/") and response.status_code == 200:
         response.headers.setdefault("Cache-Control", "public, max-age=31536000, immutable")
     if not request.url.path.startswith("/embed"):
         response.headers.setdefault("X-Frame-Options", "SAMEORIGIN")
 
-    proto = (request.headers.get("x-forwarded-proto") or request.url.scheme).lower()
-    if proto in ("https", "on"):
+    # proto = (request.headers.get("x-forwarded-proto") or request.url.scheme).lower()
+    # if proto in ("https", "on"):
+    #     response.headers.setdefault("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
+    # Gene - Dec, 25, 2026: match auth cookie HTTPS detection across IIS/proxy headers
+    if _is_https_request(request):
         response.headers.setdefault("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
     return response
 

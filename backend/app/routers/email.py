@@ -24,6 +24,8 @@ from ..database import get_db, utc_now_iso
 # )
 # from ..rate_limit import email_send_limiter, password_reset_limiter
 from ..models.schemas import (
+    # Gene - Dec, 25, 2026: enforce 72-byte ceiling on password reset confirmation
+    MAX_PASSWORD_BYTES,
     MIN_PASSWORD_LENGTH,
     EmailArticleRequest,
     ForgotPasswordRequest,
@@ -489,8 +491,11 @@ def confirm_password_reset(
     # Gene - Dec, 17, 2026: Enforce minimum 8-char password on reset confirmation
     if len(new_password) < MIN_PASSWORD_LENGTH or not new_password.strip():
         raise HTTPException(status_code=400, detail=f"Password must be at least {MIN_PASSWORD_LENGTH} characters.")
-    if len(new_password) > 128:
-        raise HTTPException(status_code=400, detail="Password must be 128 characters or fewer.")
+    # if len(new_password) > 128:
+    #     raise HTTPException(status_code=400, detail="Password must be 128 characters or fewer.")
+    # Gene - Dec, 25, 2026: enforce bcrypt 72-byte ceiling on reset confirmation
+    if len(new_password.encode("utf-8")) > MAX_PASSWORD_BYTES:
+        raise HTTPException(status_code=400, detail=f"Password must be {MAX_PASSWORD_BYTES} bytes or fewer.")
 
     row = _lookup_valid_reset_token(conn, raw_token)
     if not row:

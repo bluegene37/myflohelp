@@ -9,6 +9,8 @@ from typing import Any
 from fastapi import APIRouter, Depends, File, HTTPException, Query, Request, UploadFile
 from fastapi.responses import Response
 from pydantic import BaseModel, Field
+# Gene - Dec, 25, 2026: run large snapshot JSON parsing and SQLite ingest in threadpool
+from starlette.concurrency import run_in_threadpool
 
 from ..auth import require_menu, require_permission
 from ..config import get_settings
@@ -3854,14 +3856,27 @@ async def import_schema_json(
     raw = await file.read(MAX_IMPORT_SNAPSHOT_BYTES + 1)
     if len(raw) > MAX_IMPORT_SNAPSHOT_BYTES:
         raise HTTPException(status_code=413, detail="Snapshot exceeds the 250 MB limit")
+    # try:
+    #     payload = json.loads(raw.decode("utf-8"))
+    # except (UnicodeDecodeError, json.JSONDecodeError):
+    #     raise HTTPException(status_code=400, detail="Invalid JSON snapshot file")
+    # if not isinstance(payload, dict) or not isinstance(payload.get("tables"), list):
+    #     raise HTTPException(status_code=400, detail="JSON snapshot must contain a 'tables' array")
+    #
+    # result = ingest_scanner_payload(conn, payload, user_id=user["id"], sql_meta=None, replace_previous=True)
+    # Gene - Dec, 25, 2026: offload JSON decoding and SQLite ingest so large snapshots do not freeze the event loop
+    def _parse_and_ingest(raw_bytes: bytes):
+        parsed = json.loads(raw_bytes.decode("utf-8"))
+        if not isinstance(parsed, dict) or not isinstance(parsed.get("tables"), list):
+            raise ValueError("JSON snapshot must contain a 'tables' array")
+        return ingest_scanner_payload(conn, parsed, user_id=user["id"], sql_meta=None, replace_previous=True)
+
     try:
-        payload = json.loads(raw.decode("utf-8"))
+        result = await run_in_threadpool(_parse_and_ingest, raw)
     except (UnicodeDecodeError, json.JSONDecodeError):
         raise HTTPException(status_code=400, detail="Invalid JSON snapshot file")
-    if not isinstance(payload, dict) or not isinstance(payload.get("tables"), list):
-        raise HTTPException(status_code=400, detail="JSON snapshot must contain a 'tables' array")
-
-    result = ingest_scanner_payload(conn, payload, user_id=user["id"], sql_meta=None, replace_previous=True)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
     log_audit(
         conn,
         action="schema_map.import_json",

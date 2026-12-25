@@ -1,6 +1,32 @@
 // Gene - Dec 12, 2026: Lightweight fetch API client with cookie credentials and JSON error handling
 // Gene - Dec 12, 2026: Lightweight fetch API client with cookie credentials and JSON error handling
 // Gene - Dec, 16, 2026: Add request timeout and clean network/proxy error messages
+// Gene - Dec, 25, 2026: format FastAPI string or Pydantic 422 array details into plain error text
+function formatApiErrorDetail(detail, fallback) {
+  if (typeof detail === 'string' && detail.trim()) {
+    return detail
+  }
+  if (Array.isArray(detail) && detail.length > 0) {
+    const parts = detail
+      .map((item) => {
+        if (typeof item === 'string') return item
+        if (item && typeof item === 'object') {
+          const msg = item.msg || item.message || ''
+          const loc = Array.isArray(item.loc)
+            ? item.loc.filter((part) => part !== 'body').join('.')
+            : ''
+          return loc && msg ? `${loc}: ${msg}` : msg || JSON.stringify(item)
+        }
+        return String(item)
+      })
+      .filter(Boolean)
+    if (parts.length > 0) {
+      return parts.join('; ')
+    }
+  }
+  return fallback
+}
+
 export async function apiRequest(path, options = {}) {
   const { method = 'GET', body, headers = {}, isFormData = false, timeoutMs = 15000 } = options
   const controller = new AbortController()
@@ -46,9 +72,16 @@ export async function apiRequest(path, options = {}) {
   if (!resp.ok) {
     // Gene - Dec, 16, 2026: Keep proxy/gateway HTML pages from showing raw HTML in alerts
     // const message = (data && typeof data === 'object' && data.detail) ? data.detail : `Request failed (${resp.status})`
+    // let message = `Request failed (${resp.status})`
+    // if (data && typeof data === 'object' && data.detail) {
+    //   message = data.detail
+    // } else if (resp.status >= 502 && resp.status <= 504) {
+    //   message = `Server unavailable (${resp.status}). The backend service may be restarting.`
+    // }
+    // Gene - Dec, 25, 2026: convert Pydantic 422 array details instead of passing raw arrays to Error()
     let message = `Request failed (${resp.status})`
     if (data && typeof data === 'object' && data.detail) {
-      message = data.detail
+      message = formatApiErrorDetail(data.detail, message)
     } else if (resp.status >= 502 && resp.status <= 504) {
       message = `Server unavailable (${resp.status}). The backend service may be restarting.`
     }
@@ -115,9 +148,14 @@ export function apiUpload(path, formData, options = {}) {
         resolve(data)
         return
       }
+      // let message = `Request failed (${xhr.status})`
+      // if (data && typeof data === 'object' && data.detail) {
+      //   message = data.detail
+      // } else if (xhr.status === 413) {
+      // Gene - Dec, 25, 2026: format Pydantic 422 array details on upload failures too
       let message = `Request failed (${xhr.status})`
       if (data && typeof data === 'object' && data.detail) {
-        message = data.detail
+        message = formatApiErrorDetail(data.detail, message)
       } else if (xhr.status === 413) {
         message = 'File exceeds the server upload size limit.'
       } else if (xhr.status >= 502 && xhr.status <= 504) {

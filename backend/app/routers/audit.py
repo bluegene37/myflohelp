@@ -228,11 +228,29 @@ def _authorize_record_history(conn, user: dict, entity_type: str, entity_id: str
     if entity_type == "template":
         if not has_menu(user, "templates"):
             raise HTTPException(status_code=403, detail="Missing menu access: templates")
+        # Gene - Dec, 25, 2026: enforce audience visibility on template record history
+        if entity_id.isdigit():
+            trow = conn.execute("SELECT audience FROM article_templates WHERE id = ?", (int(entity_id),)).fetchone()
+            if trow and trow["audience"] not in allowed_audiences_for_user(user):
+                raise HTTPException(status_code=403, detail="Insufficient permissions for this template audience")
         return
 
     if entity_type == "media":
         if not has_menu(user, "media"):
             raise HTTPException(status_code=403, detail="Missing menu access: media")
+        # Gene - Dec, 25, 2026: enforce category audience visibility on media record history
+        if entity_id.isdigit():
+            mrow = conn.execute(
+                """
+                SELECT c.default_audience AS aud
+                FROM media_assets m
+                LEFT JOIN categories c ON c.id = m.category_id
+                WHERE m.id = ?
+                """,
+                (int(entity_id),),
+            ).fetchone()
+            if mrow and mrow["aud"] and mrow["aud"] not in allowed_audiences_for_user(user):
+                raise HTTPException(status_code=403, detail="Insufficient permissions for this media audience")
         return
 
     if entity_type == "release_note":

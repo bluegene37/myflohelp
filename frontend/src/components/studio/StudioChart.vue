@@ -1,6 +1,8 @@
 <!-- Gene - Dec, 16, 2026: Reusable tree-shaken Chart.js wrapper for Authoring Studio dashboard -->
 <template>
-  <div class="relative w-full" :class="heightClass">
+  <!-- <div class="relative w-full" :class="heightClass"> -->
+  <!-- Gene - Dec, 25, 2026: keep Chart.js canvases from forcing horizontal overflow on narrow mobile screens -->
+  <div class="relative w-full min-w-0 overflow-hidden" :class="heightClass">
     <canvas ref="canvasEl" :aria-label="ariaLabel" role="img"></canvas>
     <slot />
   </div>

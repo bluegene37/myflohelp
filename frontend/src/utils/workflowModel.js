@@ -1280,7 +1280,14 @@ export function renderWorkflowSvgElement(spec, { dark = false, padding = 32, inc
     const subLineH = 13
     const totalH = labelLines.length * labelLineH + (subLines.length ? subLines.length * subLineH + 4 : 0)
     const cx = node.x + node.w / 2
-    const cyCenter = node.shape === 'cylinder' ? node.y + node.h / 2 + 5 : node.y + node.h / 2
+    // const cyCenter = node.shape === 'cylinder' ? node.y + node.h / 2 + 5 : node.y + node.h / 2
+    // Gene - Dec, 25, 2026: shift text slightly upward inside wavy-bottom doc nodes so subtitles stay clear of the border
+    const cyCenter =
+      node.shape === 'cylinder'
+        ? node.y + node.h / 2 + 5
+        : node.shape === 'doc'
+          ? node.y + node.h / 2 - Math.min(7, node.h * 0.08)
+          : node.y + node.h / 2
     let curY = cyCenter - totalH / 2 + 12
 
     const textFill = dark ? palette.darkText : palette.text

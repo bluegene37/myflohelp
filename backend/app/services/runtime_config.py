@@ -49,14 +49,25 @@ ENV_CONFIG_SPECS: tuple[EnvConfigSpec, ...] = (
         value_type="path",
         is_dir=True,
     ),
+    # EnvConfigSpec(
+    #     env_key="MYFLO_SCHEMA_SCANNER_BIN",
+    #     db_key="schema_scanner_bin",
+    #     category="File Locations & Database Map",
+    #     label="Rust Scanner Executable",
+    #     description="Full path to unipaas-scanner.exe (leave blank to use bundled tools/unipaas-scanner/target/release binary).",
+    #     value_type="path",
+    #     is_dir=False,
+    # ),
+    # Gene - Dec, 25, 2026: keep scanner binary path read-only (.env only) so web sessions cannot change executables
     EnvConfigSpec(
         env_key="MYFLO_SCHEMA_SCANNER_BIN",
-        db_key="schema_scanner_bin",
         category="File Locations & Database Map",
         label="Rust Scanner Executable",
-        description="Full path to unipaas-scanner.exe (leave blank to use bundled tools/unipaas-scanner/target/release binary).",
+        description="Full path to unipaas-scanner.exe (.env only; leave blank to use bundled binary; restart required).",
         value_type="path",
+        editable=False,
         is_dir=False,
+        restart_required=True,
     ),
     EnvConfigSpec(
         env_key="MYFLO_SCHEMA_SQL_SERVER",
@@ -129,10 +140,12 @@ ENV_CONFIG_SPECS: tuple[EnvConfigSpec, ...] = (
         max_val=168,
     ),
     # Email
+    # Gene - Dec, 25, 2026: rename category from "AI & Email" to "Email" after removing AI features
     EnvConfigSpec(
         env_key="MYFLO_EMAIL_ENABLED",
         db_key="email_enabled",
-        category="AI & Email",
+        # category="AI & Email",
+        category="Email",
         label="Email Sending Enabled",
         description="Master switch for outgoing emails.",
         value_type="bool",
@@ -140,7 +153,8 @@ ENV_CONFIG_SPECS: tuple[EnvConfigSpec, ...] = (
     EnvConfigSpec(
         env_key="MYFLO_EMAIL_PROVIDER",
         db_key="email_provider",
-        category="AI & Email",
+        # category="AI & Email",
+        category="Email",
         label="Active Email Provider",
         description="Provider preset used for outgoing emails (blank = auto-detect).",
         value_type="select",
@@ -149,7 +163,8 @@ ENV_CONFIG_SPECS: tuple[EnvConfigSpec, ...] = (
     EnvConfigSpec(
         env_key="MYFLO_SMTP_HOST",
         db_key="smtp_host",
-        category="AI & Email",
+        # category="AI & Email",
+        category="Email",
         label="SMTP Host",
         description="Outgoing SMTP server hostname.",
         value_type="text",
@@ -157,7 +172,8 @@ ENV_CONFIG_SPECS: tuple[EnvConfigSpec, ...] = (
     EnvConfigSpec(
         env_key="MYFLO_SMTP_PORT",
         db_key="smtp_port",
-        category="AI & Email",
+        # category="AI & Email",
+        category="Email",
         label="SMTP Port",
         description="Outgoing SMTP port (typically 587 for STARTTLS or 465 for SSL).",
         value_type="int",
@@ -167,7 +183,8 @@ ENV_CONFIG_SPECS: tuple[EnvConfigSpec, ...] = (
     EnvConfigSpec(
         env_key="MYFLO_SMTP_USE_TLS",
         db_key="smtp_use_tls",
-        category="AI & Email",
+        # category="AI & Email",
+        category="Email",
         label="SMTP Use STARTTLS",
         description="Enable STARTTLS upgrade on SMTP connections.",
         value_type="bool",
@@ -175,7 +192,8 @@ ENV_CONFIG_SPECS: tuple[EnvConfigSpec, ...] = (
     EnvConfigSpec(
         env_key="MYFLO_SMTP_USE_SSL",
         db_key="smtp_use_ssl",
-        category="AI & Email",
+        # category="AI & Email",
+        category="Email",
         label="SMTP Use SSL/TLS",
         description="Enable implicit SSL/TLS on SMTP connections.",
         value_type="bool",
@@ -183,7 +201,8 @@ ENV_CONFIG_SPECS: tuple[EnvConfigSpec, ...] = (
     EnvConfigSpec(
         env_key="MYFLO_SMTP_FROM_EMAIL",
         db_key="smtp_from_email",
-        category="AI & Email",
+        # category="AI & Email",
+        category="Email",
         label="From Email",
         description="Default sender email address for outgoing emails.",
         value_type="email",
@@ -191,7 +210,8 @@ ENV_CONFIG_SPECS: tuple[EnvConfigSpec, ...] = (
     EnvConfigSpec(
         env_key="MYFLO_SMTP_FROM_NAME",
         db_key="smtp_from_name",
-        category="AI & Email",
+        # category="AI & Email",
+        category="Email",
         label="From Name",
         description="Display name for outgoing emails.",
         value_type="text",
@@ -199,7 +219,8 @@ ENV_CONFIG_SPECS: tuple[EnvConfigSpec, ...] = (
     EnvConfigSpec(
         env_key="MYFLO_MANDRILL_TAGS",
         db_key="mandrill_tags",
-        category="AI & Email",
+        # category="AI & Email",
+        category="Email",
         label="Mandrill Tags",
         description="Comma-separated tags attached to Mandrill emails.",
         value_type="text",
@@ -207,7 +228,8 @@ ENV_CONFIG_SPECS: tuple[EnvConfigSpec, ...] = (
     EnvConfigSpec(
         env_key="MYFLO_MANDRILL_SUBACCOUNT",
         db_key="mandrill_subaccount",
-        category="AI & Email",
+        # category="AI & Email",
+        category="Email",
         label="Mandrill Subaccount",
         description="Optional Mandrill subaccount identifier.",
         value_type="text",
@@ -215,7 +237,8 @@ ENV_CONFIG_SPECS: tuple[EnvConfigSpec, ...] = (
     EnvConfigSpec(
         env_key="MYFLO_MANDRILL_TRACK_OPENS",
         db_key="mandrill_track_opens",
-        category="AI & Email",
+        # category="AI & Email",
+        category="Email",
         label="Mandrill Track Opens",
         description="Track email opens for non-reset emails.",
         value_type="bool",
@@ -223,7 +246,8 @@ ENV_CONFIG_SPECS: tuple[EnvConfigSpec, ...] = (
     EnvConfigSpec(
         env_key="MYFLO_MANDRILL_TRACK_CLICKS",
         db_key="mandrill_track_clicks",
-        category="AI & Email",
+        # category="AI & Email",
+        category="Email",
         label="Mandrill Track Clicks",
         description="Track link clicks for non-reset emails.",
         value_type="bool",
@@ -430,10 +454,11 @@ def resolve_schema_scan_enabled(conn: sqlite3.Connection | None, settings: Setti
 
 
 def resolve_schema_scanner_path(conn: sqlite3.Connection | None, settings: Settings) -> Path:
-    override = get_db_setting(conn, "schema_scanner_bin")
-    if override:
-        p = Path(override)
-        return p if p.is_absolute() else (BASE_DIR / p).resolve()
+    # override = get_db_setting(conn, "schema_scanner_bin")
+    # if override:
+    #     p = Path(override)
+    #     return p if p.is_absolute() else (BASE_DIR / p).resolve()
+    # Gene - Dec, 25, 2026: ignore DB overrides for executable binary path and read .env/default only
     return settings.schema_scanner_path
 
 

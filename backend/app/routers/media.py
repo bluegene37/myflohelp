@@ -67,9 +67,27 @@ def resolve_media_category(conn, user, category_id: int | None) -> int | None:
     return cat["id"]
 
 
-def _collect_usage_map(conn) -> dict[str, list[dict[str, Any]]]:
+# def _collect_usage_map(conn) -> dict[str, list[dict[str, Any]]]:
+#     usage: dict[str, list[dict[str, Any]]] = {}
+#     rows = conn.execute("SELECT id, slug, title, content_md FROM articles ORDER BY updated_at DESC").fetchall()
+#     for art in rows:
+#         refs = set(MEDIA_REF_RE.findall(art["content_md"] or ""))
+#         for storage_path in refs:
+#             usage.setdefault(storage_path, []).append(
+#                 {"id": art["id"], "slug": art["slug"], "title": art["title"]}
+#             )
+#     return usage
+# Gene - Dec, 25, 2026: filter media usage references by allowed audiences so restricted article titles do not leak
+def _collect_usage_map(conn, allowed_audiences: list[str] | None = None) -> dict[str, list[dict[str, Any]]]:
     usage: dict[str, list[dict[str, Any]]] = {}
-    rows = conn.execute("SELECT id, slug, title, content_md FROM articles ORDER BY updated_at DESC").fetchall()
+    if allowed_audiences is not None:
+        ph = ",".join("?" for _ in allowed_audiences)
+        rows = conn.execute(
+            f"SELECT id, slug, title, content_md FROM articles WHERE audience IN ({ph}) ORDER BY updated_at DESC",
+            allowed_audiences,
+        ).fetchall()
+    else:
+        rows = conn.execute("SELECT id, slug, title, content_md FROM articles ORDER BY updated_at DESC").fetchall()
     for art in rows:
         refs = set(MEDIA_REF_RE.findall(art["content_md"] or ""))
         for storage_path in refs:
@@ -95,9 +113,14 @@ def list_media(
 ):
     # rows = conn.execute("SELECT * FROM media_assets ORDER BY id DESC").fetchall()
     rows = conn.execute(f"{_MEDIA_SELECT} ORDER BY m.id DESC").fetchall()
-    usage_map = _collect_usage_map(conn)
+    # usage_map = _collect_usage_map(conn)
+    # needle = (q or "").strip().lower()
+    # allowed = set(allowed_audiences_for_user(user))
+    # Gene - Dec, 25, 2026: scope usage references to the caller's allowed audiences
+    allowed_list = allowed_audiences_for_user(user)
+    usage_map = _collect_usage_map(conn, allowed_list)
     needle = (q or "").strip().lower()
-    allowed = set(allowed_audiences_for_user(user))
+    allowed = set(allowed_list)
     cat_filter = (category or "").strip().lower()
 
     items: list[dict[str, Any]] = []

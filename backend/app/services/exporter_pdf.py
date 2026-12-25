@@ -74,7 +74,14 @@ def _inline_media_uris(body_html: str) -> str:
     return re.sub(r'src="([^"]+)"', _repl, body_html)
 
 
-def build_branded_print_html(article: dict[str, Any], autoprint: bool = False) -> str:
+# def build_branded_print_html(article: dict[str, Any], autoprint: bool = False) -> str:
+# Gene - Dec, 25, 2026: accept configurable support contact values from app_settings for PDF/print footer
+def build_branded_print_html(
+    article: dict[str, Any],
+    autoprint: bool = False,
+    support_email: str = "support@myflo.com.au",
+    support_phone: str = "02 9146 6210",
+) -> str:
     """Build self-contained myFLO-branded print HTML for PDF rendering."""
     settings = get_settings()
     logo_path = settings.assets_dir / "myflo-logo.png"
@@ -87,6 +94,8 @@ def build_branded_print_html(article: dict[str, Any], autoprint: bool = False) -
     version = html.escape(article.get("version_label") or "1.0")
     audience = html.escape((article.get("audience") or "public").title())
     updated = html.escape((article.get("updated_at") or "")[:10])
+    esc_support_email = html.escape((support_email or "support@myflo.com.au").strip())
+    esc_support_phone = html.escape((support_phone or "02 9146 6210").strip())
     screen_keys = [html.escape(sk["screen_key"]) for sk in article.get("screen_keys", []) if sk.get("screen_key")]
     body_html = _inline_media_uris(article.get("content_html") or "")
 
@@ -251,14 +260,21 @@ def build_branded_print_html(article: dict[str, Any], autoprint: bool = False) -
   <div class="content">{body_html}</div>
   <div class="doc-footer">
     <span>Copyright e-Net Solutions &bull; myFLO</span>
-    <span>Support: support@myflo.com.au &bull; 02 9146 6210</span>
+    <!-- <span>Support: support@myflo.com.au &bull; 02 9146 6210</span> -->
+    <span>Support: {esc_support_email} &bull; {esc_support_phone}</span>
   </div>
   {('<script>window.addEventListener("load",function(){setTimeout(function(){window.print();},250);});</script>' if autoprint else '')}
 </body>
 </html>"""
 
 
-def export_article_to_pdf_bytes(article: dict[str, Any]) -> bytes:
+# def export_article_to_pdf_bytes(article: dict[str, Any]) -> bytes:
+# Gene - Dec, 25, 2026: forward configurable support email and phone into PDF HTML footer
+def export_article_to_pdf_bytes(
+    article: dict[str, Any],
+    support_email: str = "support@myflo.com.au",
+    support_phone: str = "02 9146 6210",
+) -> bytes:
     """Render an article to branded PDF bytes using headless Microsoft Edge/Chrome."""
     browsers = find_browser_executables()
     if not browsers:
@@ -267,7 +283,11 @@ def export_article_to_pdf_bytes(article: dict[str, Any]) -> bytes:
         )
 
     settings = get_settings()
-    html_str = build_branded_print_html(article)
+    html_str = build_branded_print_html(
+        article,
+        support_email=support_email,
+        support_phone=support_phone,
+    )
     # Gene - Dec 15, 2026: Use writable app data temp dir and isolated profile env so headless browsers work under SYSTEM Session 0
     base_tmp: str | None = None
     # Gene - Dec, 22, 2026: always use app data temp dir now that Vercel is removed

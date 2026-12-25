@@ -359,3 +359,144 @@ def test_pdf_converter_strips_boilerplate_and_normalizes_bullets(isolated_env):
     assert "\nMarch 2024\n" not in md
     assert "Overview of the customer workflow in Web Admin." in md
     assert "Additional step details for users." in md
+
+
+# Gene - Dec, 25, 2026: regression tests for proxy spoofing, host poisoning, audience leaks, category cycles, and 72-byte passwords
+def test_qa_security_hardening_proxy_spoofing_and_host_poisoning(isolated_env, monkeypatch):
+    client, _ = isolated_env
+    from app.config import get_settings
+
+    # Rotating leftmost X-Forwarded-For while rightmost proxy-appended IP stays constant must still hit 429
+    bad_pw = secrets.token_urlsafe(10)
+    for i in range(15):
+        r = client.post(
+            "/api/v1/auth/login",
+            json={"email": "example_user@example.invalid", "password": bad_pw},
+            headers={"X-Forwarded-For": f"203.0.113.{i}, 198.51.100.77"},
+        )
+        assert r.status_code == 401
+    r_blocked = client.post(
+        "/api/v1/auth/login",
+        json={"email": "example_user@example.invalid", "password": bad_pw},
+        headers={"X-Forwarded-For": "203.0.113.250, 198.51.100.77"},
+    )
+    assert r_blocked.status_code == 429
+
+    # In production, spoofed X-Forwarded-Host cannot poison password reset URLs
+    monkeypatch.setenv("MYFLO_APP_ENV", "production")
+    monkeypatch.setenv("MYFLO_ALLOWED_ORIGINS", "https://help.myflo.com.au")
+    get_settings.cache_clear()
+
+    admin_login = client.post(
+        "/api/v1/auth/login",
+        json={
+            "email": os.environ["MYFLO_DEFAULT_ADMIN_EMAIL"],
+            "password": os.environ["MYFLO_DEFAULT_ADMIN_PASSWORD"],
+        },
+        headers={"X-Forwarded-For": "198.51.100.10"},
+    )
+    assert admin_login.status_code == 200
+    admin_id = admin_login.json()["user"]["id"]
+
+    r_link = client.post(
+        f"/api/v1/users/{admin_id}/create-reset-link",
+        headers={
+            "X-Forwarded-Host": "attacker.example",
+            "X-Forwarded-Proto": "https",
+            "X-Forwarded-For": "198.51.100.10",
+        },
+    )
+    assert r_link.status_code == 200, r_link.text
+    assert r_link.json()["reset_url"].startswith("https://help.myflo.com.au/reset-password?token=")
+
+
+def test_qa_audience_isolation_in_analytics_media_categories_and_exports(isolated_env):
+    client, _ = isolated_env
+    _login_admin(client)
+
+    # Create a developer article with feedback and an uncategorized image reference
+    buf = io.BytesIO()
+    Image.new("RGB", (20, 20), color=(10, 143, 92)).save(buf, format="PNG")
+    media_url = client.post(
+        "/api/v1/media/upload",
+        files={"file": ("qa-dev.png", buf.getvalue(), "image/png")},
+    ).json()["url"]
+
+    dev_art = client.post(
+        "/api/v1/articles",
+        json={
+            "title": "Dev Internal Secrets",
+            "audience": "developer",
+            "doc_type": "dev_doc",
+            "status": "published",
+            "content_md": f"Secret diagram\n\n![Dev]({media_url})\n",
+        },
+    ).json()
+    client.post(
+        f"/api/v1/articles/{dev_art['id']}/feedback",
+        json={"rating": 1, "helpful": False, "comment": "SENSITIVE DEV COMMENT"},
+    )
+
+    # Dynamic support contact renders in print export footer
+    assert client.patch(
+        "/api/v1/settings",
+        json={"support_email": "helpdesk@example.invalid", "support_phone": "02 5555 0100"},
+    ).status_code == 200
+    print_html = client.get("/api/v1/articles/welcome-to-myflo-help-center/export/print").text
+    assert "helpdesk@example.invalid" in print_html
+    assert "02 5555 0100" in print_html
+
+    # Category self-parent cycle is blocked and explicit null clears parent_id
+    c_parent = client.post("/api/v1/categories", json={"name": "QA Parent", "default_audience": "public"}).json()
+    c_child = client.post(
+        "/api/v1/categories",
+        json={"name": "QA Child", "default_audience": "public", "parent_id": c_parent["id"]},
+    ).json()
+    assert client.patch(f"/api/v1/categories/{c_parent['id']}", json={"parent_id": c_parent["id"]}).status_code == 400
+    assert client.patch(f"/api/v1/categories/{c_parent['id']}", json={"parent_id": c_child["id"]}).status_code == 400
+    cleared = client.patch(f"/api/v1/categories/{c_child['id']}", json={"parent_id": None})
+    assert cleared.status_code == 200
+    assert cleared.json()["parent_id"] is None
+
+    # Password over 72 bytes is rejected cleanly instead of silently truncated
+    long_pw = "A" * 73
+    assert client.post(
+        "/api/v1/users",
+        json={"email": "longpw@example.invalid", "full_name": "Long PW", "password": long_pw, "role": "support"},
+    ).status_code in (400, 422)
+
+    # Whitespace-only email or full_name is rejected cleanly on user create
+    assert client.post(
+        "/api/v1/users",
+        json={"email": "   ", "full_name": "Blank Email", "password": "StrongPassword!1", "role": "support"},
+    ).status_code == 400
+    assert client.post(
+        "/api/v1/users",
+        json={"email": "blankname@example.invalid", "full_name": "   ", "password": "StrongPassword!1", "role": "support"},
+    ).status_code == 400
+
+    # Support user cannot see developer article feedback or media used_in
+    sup_pw = f"Sup_{secrets.token_urlsafe(10)}!2"
+    assert client.post(
+        "/api/v1/users",
+        json={"email": "qa_sup_iso@example.invalid", "full_name": "QA Sup", "password": sup_pw, "role": "support"},
+    ).status_code == 201
+    client.post("/api/v1/auth/logout")
+    assert _login(client, "qa_sup_iso@example.invalid", sup_pw).status_code == 200
+
+    sup_analytics = client.get("/api/v1/studio/analytics").json()
+    assert sup_analytics["audience_counts"].get("developer", 0) == 0
+    assert sup_analytics["published_audience_counts"].get("developer", 0) == 0
+    assert all(fb["article_id"] != dev_art["id"] for fb in sup_analytics["feedback"]["recent"])
+    assert all(lr["id"] != dev_art["id"] for lr in sup_analytics["feedback"]["low_rated"])
+
+    sup_media = client.get("/api/v1/media").json()["items"]
+    shot = next(m for m in sup_media if m["url"] == media_url)
+    assert all(u["id"] != dev_art["id"] for u in shot["used_in"])
+
+    # Backup ZIP streams cleanly without .env
+    client.post("/api/v1/auth/logout")
+    _login_admin(client)
+    bak = client.get("/api/v1/studio/backup")
+    assert bak.status_code == 200
+    assert bak.content[:2] == b"PK"

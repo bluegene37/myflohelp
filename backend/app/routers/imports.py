@@ -3,6 +3,8 @@ import os
 from pathlib import Path
 from typing import Any
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Request, UploadFile
+# Gene - Dec, 25, 2026: offload heavy sync ingestion off the asyncio event loop
+from starlette.concurrency import run_in_threadpool
 from ..auth import (
     allowed_audiences_for_user,
     ensure_can_access_audience,
@@ -70,7 +72,17 @@ async def upload_documents(
 
     name = batch_name.strip() or f"Upload ({len(payload)} file{'s' if len(payload) != 1 else ''})"
     try:
-        result = ingest_files_into_triage(
+        # result = ingest_files_into_triage(
+        #     conn=conn,
+        #     files_payload=payload,
+        #     batch_name=name,
+        #     source_type="upload",
+        #     user_id=user["id"],
+        #     fallback_year=fallback_year,
+        # )
+        # Gene - Dec, 25, 2026: run document parsing in threadpool so concurrent requests stay responsive
+        result = await run_in_threadpool(
+            ingest_files_into_triage,
             conn=conn,
             files_payload=payload,
             batch_name=name,
@@ -128,6 +140,8 @@ def scan_local_folder(
 
     iterator = root.rglob("*") if body.include_subfolders else root.glob("*")
     payload: list[tuple[str, bytes]] = []
+    # Gene - Dec, 25, 2026: cap per-file and total folder scan bytes before reading files into RAM
+    total_scan_bytes = 0
     for p in iterator:
         if not p.is_file():
             continue
@@ -135,11 +149,20 @@ def scan_local_folder(
             continue
         if p.suffix.lower() not in SUPPORTED_EXTENSIONS:
             continue
+        try:
+            fsize = p.stat().st_size
+        except OSError:
+            continue
+        if fsize > MAX_IMPORT_FILE_BYTES:
+            continue
+        if total_scan_bytes + fsize > MAX_IMPORT_TOTAL_BYTES:
+            break
         rel = os.path.relpath(p, root)
         # Preserve parent year folder name if scanning a specific year folder like ...\2026
         if root.name.isdigit() and len(root.name) == 4:
             rel = os.path.join(root.name, rel)
         payload.append((rel, p.read_bytes()))
+        total_scan_bytes += fsize
         if len(payload) >= body.limit:
             break
 

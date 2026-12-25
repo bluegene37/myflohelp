@@ -33,6 +33,11 @@
 
     <div v-if="loading" class="py-10 text-center text-sm text-[#4B6359]">Loading help...</div>
 
+    <!-- Gene - Dec, 25, 2026: render inline error state when embed requests fail -->
+    <div v-else-if="errorMsg" class="rounded-xl border border-red-200 bg-red-50 p-4 text-xs text-red-700 dark:border-red-900/60 dark:bg-red-950/40 dark:text-red-300">
+      {{ errorMsg }}
+    </div>
+
     <div v-else-if="searchHits.length > 0" class="space-y-2">
       <div class="flex items-center justify-between text-xs text-[#4B6359] mb-2">
         <span>Search results for "{{ q }}"</span>
@@ -92,6 +97,8 @@ import FeedbackWidget from '@/components/reader/FeedbackWidget.vue'
 const route = useRoute()
 const rootRef = ref(null)
 const loading = ref(true)
+// Gene - Dec, 25, 2026: track embed fetch errors instead of throwing unhandled rejections
+const errorMsg = ref('')
 const article = ref(null)
 const related = ref([])
 const q = ref('')
@@ -107,9 +114,14 @@ function notifyParentHeight() {
 
 async function openSlug(slug) {
   loading.value = true
+  errorMsg.value = ''
   searchHits.value = []
   try {
     article.value = await apiRequest(`/api/v1/articles/${encodeURIComponent(slug)}`)
+  } catch (err) {
+    // Gene - Dec, 25, 2026: surface embed article fetch errors cleanly
+    article.value = null
+    errorMsg.value = err?.message || 'Unable to load this help guide.'
   } finally {
     loading.value = false
     setTimeout(notifyParentHeight, 100)
@@ -118,8 +130,15 @@ async function openSlug(slug) {
 
 async function quickSearch() {
   if (!q.value.trim()) return
-  const res = await apiRequest(`/api/v1/search?q=${encodeURIComponent(q.value.trim())}&limit=10`)
-  searchHits.value = res.items || []
+  errorMsg.value = ''
+  try {
+    const res = await apiRequest(`/api/v1/search?q=${encodeURIComponent(q.value.trim())}&limit=10`)
+    searchHits.value = res.items || []
+  } catch (err) {
+    // Gene - Dec, 25, 2026: catch search failures in embed view
+    searchHits.value = []
+    errorMsg.value = err?.message || 'Unable to search help guides right now.'
+  }
 }
 
 onMounted(async () => {
@@ -134,6 +153,10 @@ onMounted(async () => {
       article.value = res.primaryArticle || null
       related.value = res.relatedArticles || []
     }
+  } catch (err) {
+    // Gene - Dec, 25, 2026: catch initial context lookup errors cleanly
+    article.value = null
+    errorMsg.value = err?.message || 'Unable to load contextual help.'
   } finally {
     loading.value = false
     setTimeout(notifyParentHeight, 120)

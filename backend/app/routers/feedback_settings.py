@@ -3,18 +3,23 @@
 from datetime import datetime, timedelta, timezone
 import io
 import os
+# Gene - Dec, 25, 2026: clean up temp backup zip after streaming response completes
+import shutil
 import sqlite3
 import tempfile
 from urllib.parse import urlsplit
 import zipfile
 # from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
-from fastapi.responses import Response
+# from fastapi.responses import Response
+from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel
+from starlette.background import BackgroundTask
 from ..auth import (
     allowed_audiences_for_user,
     can_view_article,
     get_current_user_optional,
+    has_menu,
     require_permission,
     require_roles,
     require_staff,
@@ -66,31 +71,63 @@ def studio_analytics(
     user=Depends(require_staff),
     conn=Depends(get_db),
 ):
-    # Gene - Dec, 16, 2026: Derive developer audience visibility from user's access level
-    # is_support = user["role"] == "support"
-    is_support = "developer" not in allowed_audiences_for_user(user)
+    # Gene - Dec, 25, 2026: require dashboard or triage menu access and scope all analytics queries by allowed audiences
+    if not (has_menu(user, "dashboard") or has_menu(user, "triage")):
+        raise HTTPException(status_code=403, detail="Missing menu access: dashboard")
+
+    allowed = allowed_audiences_for_user(user)
+    aud_ph = ",".join("?" for _ in allowed)
+    allowed_set = set(allowed)
+
+    # is_support = "developer" not in allowed_audiences_for_user(user)
+    # status_rows = conn.execute(
+    #     "SELECT status, COUNT(*) AS cnt FROM articles GROUP BY status"
+    # ).fetchall()
+    # status_counts = {r["status"]: r["cnt"] for r in status_rows}
+    # aud_rows = conn.execute(
+    #     "SELECT audience, COUNT(*) AS cnt FROM articles WHERE status != 'archived' GROUP BY audience"
+    # ).fetchall()
+    # audience_counts = {r["audience"]: r["cnt"] for r in aud_rows}
+    # doc_type_rows = conn.execute(
+    #     "SELECT doc_type, COUNT(*) AS cnt FROM articles WHERE status != 'archived' GROUP BY doc_type"
+    # ).fetchall()
+    # doc_type_counts = {r["doc_type"]: r["cnt"] for r in doc_type_rows}
+    # views_row = conn.execute(
+    #     "SELECT COALESCE(SUM(view_count), 0) AS total_views FROM articles WHERE status != 'archived'"
+    # ).fetchone()
 
     status_rows = conn.execute(
-        "SELECT status, COUNT(*) AS cnt FROM articles GROUP BY status"
+        f"SELECT status, COUNT(*) AS cnt FROM articles WHERE audience IN ({aud_ph}) GROUP BY status",
+        allowed,
     ).fetchall()
     status_counts = {r["status"]: r["cnt"] for r in status_rows}
 
     aud_rows = conn.execute(
-        "SELECT audience, COUNT(*) AS cnt FROM articles WHERE status != 'archived' GROUP BY audience"
+        f"SELECT audience, COUNT(*) AS cnt FROM articles WHERE status != 'archived' AND audience IN ({aud_ph}) GROUP BY audience",
+        allowed,
     ).fetchall()
     audience_counts = {r["audience"]: r["cnt"] for r in aud_rows}
 
+    # Gene - Dec, 25, 2026: expose published-only audience breakdown so KPI sub-label matches published total
+    pub_aud_rows = conn.execute(
+        f"SELECT audience, COUNT(*) AS cnt FROM articles WHERE status = 'published' AND audience IN ({aud_ph}) GROUP BY audience",
+        allowed,
+    ).fetchall()
+    published_audience_counts = {r["audience"]: r["cnt"] for r in pub_aud_rows}
+
     doc_type_rows = conn.execute(
-        "SELECT doc_type, COUNT(*) AS cnt FROM articles WHERE status != 'archived' GROUP BY doc_type"
+        f"SELECT doc_type, COUNT(*) AS cnt FROM articles WHERE status != 'archived' AND audience IN ({aud_ph}) GROUP BY doc_type",
+        allowed,
     ).fetchall()
     doc_type_counts = {r["doc_type"]: r["cnt"] for r in doc_type_rows}
 
     views_row = conn.execute(
-        "SELECT COALESCE(SUM(view_count), 0) AS total_views FROM articles WHERE status != 'archived'"
+        f"SELECT COALESCE(SUM(view_count), 0) AS total_views FROM articles WHERE status != 'archived' AND audience IN ({aud_ph})",
+        allowed,
     ).fetchone()
 
     cat_rows = conn.execute(
-        """
+        f"""
         SELECT
             c.id,
             c.name,
@@ -102,16 +139,16 @@ def studio_analytics(
         LEFT JOIN articles a
             ON a.category_id = c.id
             AND a.status != 'archived'
-            AND (? = 0 OR a.audience != 'developer')
-        WHERE (? = 0 OR c.default_audience != 'developer')
+            AND a.audience IN ({aud_ph})
+        WHERE c.default_audience IN ({aud_ph})
         GROUP BY c.id
         ORDER BY article_count DESC, views DESC, c.name ASC
         """,
-        (1 if is_support else 0, 1 if is_support else 0),
+        (*allowed, *allowed),
     ).fetchall()
 
     top_article_rows = conn.execute(
-        """
+        f"""
         SELECT
             a.id,
             a.slug,
@@ -123,32 +160,48 @@ def studio_analytics(
         FROM articles a
         LEFT JOIN categories c ON c.id = a.category_id
         WHERE a.status != 'archived'
-          AND (? = 0 OR a.audience != 'developer')
+          AND a.audience IN ({aud_ph})
         ORDER BY a.view_count DESC, a.updated_at DESC
         LIMIT 7
         """,
-        (1 if is_support else 0,),
+        allowed,
     ).fetchall()
 
     media_row = conn.execute(
-        "SELECT COUNT(*) AS unique_files, COALESCE(SUM(size_bytes), 0) AS total_bytes FROM media_assets"
+        f"""
+        SELECT COUNT(*) AS unique_files, COALESCE(SUM(m.size_bytes), 0) AS total_bytes
+        FROM media_assets m
+        LEFT JOIN categories c ON c.id = m.category_id
+        WHERE c.default_audience IS NULL OR c.default_audience IN ({aud_ph})
+        """,
+        allowed,
     ).fetchone()
     img_refs = conn.execute(
         "SELECT COALESCE(SUM(image_count), 0) AS imported_refs FROM import_items"
     ).fetchone()
 
     fb_summary = conn.execute(
-        """
+        f"""
         SELECT
             COUNT(*) AS total_reviews,
-            COALESCE(AVG(rating), 0) AS avg_rating,
-            COALESCE(SUM(helpful), 0) AS helpful_cnt
-        FROM article_feedback
-        """
+            COALESCE(AVG(f.rating), 0) AS avg_rating,
+            COALESCE(SUM(f.helpful), 0) AS helpful_cnt
+        FROM article_feedback f
+        JOIN articles a ON a.id = f.article_id
+        WHERE a.audience IN ({aud_ph})
+        """,
+        allowed,
     ).fetchone()
 
     rating_rows = conn.execute(
-        "SELECT rating, COUNT(*) AS cnt FROM article_feedback GROUP BY rating"
+        f"""
+        SELECT f.rating, COUNT(*) AS cnt
+        FROM article_feedback f
+        JOIN articles a ON a.id = f.article_id
+        WHERE a.audience IN ({aud_ph})
+        GROUP BY f.rating
+        """,
+        allowed,
     ).fetchall()
     rating_distribution = {str(star): 0 for star in range(1, 6)}
     for r in rating_rows:
@@ -157,34 +210,57 @@ def studio_analytics(
             rating_distribution[star_key] = r["cnt"]
 
     recent_feedback = conn.execute(
-        """
+        f"""
         SELECT f.*, a.title AS article_title, a.slug AS article_slug
         FROM article_feedback f
         JOIN articles a ON a.id = f.article_id
+        WHERE a.audience IN ({aud_ph})
         ORDER BY f.id DESC LIMIT 12
-        """
+        """,
+        allowed,
     ).fetchall()
 
     low_rated = conn.execute(
-        """
+        f"""
         SELECT a.id, a.slug, a.title, COUNT(f.id) AS reviews, ROUND(AVG(f.rating), 2) AS avg_rating
         FROM articles a
         JOIN article_feedback f ON f.article_id = a.id
+        WHERE a.audience IN ({aud_ph})
         GROUP BY a.id
         HAVING avg_rating < 3.5
         ORDER BY avg_rating ASC, reviews DESC LIMIT 10
-        """
+        """,
+        allowed,
     ).fetchall()
 
-    zero_searches = conn.execute(
+    # Gene - Dec, 25, 2026: filter zero-result searches so restricted audience scopes stay hidden from lower roles
+    raw_zero_rows = conn.execute(
         """
-        SELECT query, COUNT(*) AS hits, MAX(created_at) AS last_searched
+        SELECT query, audience_scope, created_at
         FROM search_logs
         WHERE result_count = 0
-        GROUP BY LOWER(query)
-        ORDER BY hits DESC LIMIT 12
+        ORDER BY id DESC
+        LIMIT 2000
         """
     ).fetchall()
+    zero_agg: dict[str, dict] = {}
+    for zr in raw_zero_rows:
+        scopes = {s.strip() for s in (zr["audience_scope"] or "public").split(",") if s.strip()}
+        if not scopes.issubset(allowed_set):
+            continue
+        q_key = (zr["query"] or "").lower()
+        entry = zero_agg.get(q_key)
+        if entry is None:
+            zero_agg[q_key] = {
+                "query": zr["query"],
+                "hits": 1,
+                "last_searched": zr["created_at"],
+            }
+        else:
+            entry["hits"] += 1
+            if zr["created_at"] > entry["last_searched"]:
+                entry["last_searched"] = zr["created_at"]
+    zero_searches = sorted(zero_agg.values(), key=lambda x: (-x["hits"], x["last_searched"]))[:12]
 
     today = datetime.now(timezone.utc).date()
     start_date = today - timedelta(days=days - 1)
@@ -206,24 +282,25 @@ def studio_analytics(
     search_map = {r["day"]: (r["total"], r["zero_cnt"]) for r in search_trend_rows}
 
     rev_trend_rows = conn.execute(
-        """
-        SELECT substr(created_at, 1, 10) AS day, COUNT(*) AS cnt
-        FROM article_revisions
-        WHERE created_at >= ?
+        f"""
+        SELECT substr(r.created_at, 1, 10) AS day, COUNT(*) AS cnt
+        FROM article_revisions r
+        JOIN articles a ON a.id = r.article_id
+        WHERE r.created_at >= ? AND a.audience IN ({aud_ph})
         GROUP BY day
         """,
-        (start_iso,),
+        (start_iso, *allowed),
     ).fetchall()
     rev_map = {r["day"]: r["cnt"] for r in rev_trend_rows}
     if sum(rev_map.get(d, 0) for d in date_labels) == 0:
         fallback_rows = conn.execute(
-            """
+            f"""
             SELECT substr(updated_at, 1, 10) AS day, COUNT(*) AS cnt
             FROM articles
-            WHERE updated_at >= ?
+            WHERE updated_at >= ? AND audience IN ({aud_ph})
             GROUP BY day
             """,
-            (start_iso,),
+            (start_iso, *allowed),
         ).fetchall()
         rev_map = {r["day"]: r["cnt"] for r in fallback_rows}
 
@@ -238,6 +315,7 @@ def studio_analytics(
     return {
         "status_counts": status_counts,
         "audience_counts": audience_counts,
+        "published_audience_counts": published_audience_counts,
         "doc_type_counts": doc_type_counts,
         "total_views": views_row["total_views"],
         "category_breakdown": [dict(r) for r in cat_rows],
@@ -255,7 +333,7 @@ def studio_analytics(
             "recent": [dict(r) for r in recent_feedback],
             "low_rated": [dict(r) for r in low_rated],
         },
-        "zero_result_searches": [dict(r) for r in zero_searches],
+        "zero_result_searches": zero_searches,
         "activity_trend": {
             "days": days,
             "dates": date_labels,
@@ -516,16 +594,46 @@ def download_portable_backup(
         user=user,
         request=request,
     )
-    buf = io.BytesIO()
-
-    with tempfile.TemporaryDirectory(prefix="myflo_bak_") as tmpdir:
+    # buf = io.BytesIO()
+    #
+    # with tempfile.TemporaryDirectory(prefix="myflo_bak_") as tmpdir:
+    #     bak_db = os.path.join(tmpdir, "myflo_help.db")
+    #     src_conn = sqlite3.connect(str(settings.db_path), timeout=15.0)
+    #     dst_conn = sqlite3.connect(bak_db)
+    #     try:
+    #         src_conn.backup(dst_conn)
+    #         placeholders = ",".join("?" for _ in ENV_ONLY_SECRET_KEYS)
+    #         dst_conn.execute(
+    #             f"UPDATE app_settings SET value = '' WHERE key IN ({placeholders})",
+    #             ENV_ONLY_SECRET_KEYS,
+    #         )
+    #         dst_conn.execute("DELETE FROM password_reset_tokens")
+    #         dst_conn.commit()
+    #     finally:
+    #         dst_conn.close()
+    #         src_conn.close()
+    #
+    #     with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+    #         zf.write(bak_db, "data/myflo_help.db")
+    #         if settings.media_dir.exists():
+    #             for p in settings.media_dir.rglob("*"):
+    #                 if p.is_file():
+    #                     zf.write(p, f"data/media/{p.relative_to(settings.media_dir).as_posix()}")
+    #
+    # return Response(
+    #     content=buf.getvalue(),
+    #     media_type="application/zip",
+    #     headers={"Content-Disposition": f'attachment; filename="myflo-help-backup-{ts}.zip"'},
+    # )
+    # Gene - Dec, 25, 2026: write backup zip to a temp file and stream via FileResponse to avoid RAM spikes
+    tmpdir = tempfile.mkdtemp(prefix="myflo_bak_")
+    try:
         bak_db = os.path.join(tmpdir, "myflo_help.db")
+        zip_path = os.path.join(tmpdir, f"myflo-help-backup-{ts}.zip")
         src_conn = sqlite3.connect(str(settings.db_path), timeout=15.0)
         dst_conn = sqlite3.connect(bak_db)
         try:
             src_conn.backup(dst_conn)
-            # Gene - Dec, 17, 2026: Strip API keys, passwords, and active reset tokens from downloaded backup copies
-            # Gene - Dec 18, 2026: Scrub all ENV_ONLY_SECRET_KEYS from backup copies via parameterized placeholders
             placeholders = ",".join("?" for _ in ENV_ONLY_SECRET_KEYS)
             dst_conn.execute(
                 f"UPDATE app_settings SET value = '' WHERE key IN ({placeholders})",
@@ -537,15 +645,19 @@ def download_portable_backup(
             dst_conn.close()
             src_conn.close()
 
-        with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        with zipfile.ZipFile(zip_path, "w", compression=zipfile.ZIP_DEFLATED) as zf:
             zf.write(bak_db, "data/myflo_help.db")
             if settings.media_dir.exists():
                 for p in settings.media_dir.rglob("*"):
                     if p.is_file():
                         zf.write(p, f"data/media/{p.relative_to(settings.media_dir).as_posix()}")
+    except Exception:
+        shutil.rmtree(tmpdir, ignore_errors=True)
+        raise
 
-    return Response(
-        content=buf.getvalue(),
+    return FileResponse(
+        path=zip_path,
         media_type="application/zip",
-        headers={"Content-Disposition": f'attachment; filename="myflo-help-backup-{ts}.zip"'},
+        filename=f"myflo-help-backup-{ts}.zip",
+        background=BackgroundTask(shutil.rmtree, tmpdir, True),
     )

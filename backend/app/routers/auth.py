@@ -17,7 +17,9 @@ from ..auth import (
 from ..database import get_db, utc_now_iso
 # from ..models.schemas import LoginRequest, UserCreateRequest, UserUpdateRequest
 # Gene - Dec, 17, 2026: Enforce 8-char password floor and support optional invite link on user create
-from ..models.schemas import MIN_PASSWORD_LENGTH, LoginRequest, UserCreateRequest, UserUpdateRequest
+# from ..models.schemas import MIN_PASSWORD_LENGTH, LoginRequest, UserCreateRequest, UserUpdateRequest
+# Gene - Dec, 25, 2026: validate UTF-8 byte length against bcrypt 72-byte ceiling
+from ..models.schemas import MAX_PASSWORD_BYTES, MIN_PASSWORD_LENGTH, LoginRequest, UserCreateRequest, UserUpdateRequest
 from ..rate_limit import login_limiter
 from ..services.audit_service import compute_field_changes, format_changes_summary, log_audit
 from ..services.email_service import (
@@ -183,6 +185,12 @@ def create_user(
     conn=Depends(get_db),
 ):
     email = body.email.lower().strip()
+    # Gene - Dec, 25, 2026: reject blank or whitespace-only email and full_name on user create
+    full_name = body.full_name.strip()
+    if not email:
+        raise HTTPException(status_code=400, detail="Username or email is required.")
+    if not full_name:
+        raise HTTPException(status_code=400, detail="Full name is required.")
     if conn.execute("SELECT 1 FROM users WHERE email = ?", (email,)).fetchone():
         raise HTTPException(status_code=400, detail="Email already exists")
 
@@ -208,6 +216,12 @@ def create_user(
             raise HTTPException(
                 status_code=400,
                 detail=f"Password must be at least {MIN_PASSWORD_LENGTH} characters.",
+            )
+        # Gene - Dec, 25, 2026: reject passwords over 72 UTF-8 bytes so bcrypt never truncates them
+        if len(raw_pw.encode("utf-8")) > MAX_PASSWORD_BYTES:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Password must be {MAX_PASSWORD_BYTES} bytes or fewer.",
             )
 
     now = utc_now_iso()
@@ -332,10 +346,16 @@ def update_user(
             raise HTTPException(status_code=400, detail="Cannot deactivate or demote your own active admin account")
 
     full_name = body.full_name.strip() if body.full_name is not None else existing["full_name"]
+    # Gene - Dec, 25, 2026: reject clearing full_name to whitespace on user update
+    if not full_name:
+        raise HTTPException(status_code=400, detail="Full name cannot be blank.")
     is_active = int(body.is_active) if body.is_active is not None else existing["is_active"]
     # Gene - Dec, 17, 2026: Reject whitespace-only passwords and bump token_version on password change or disable
     if body.password is not None and not body.password.strip():
         raise HTTPException(status_code=400, detail="Password cannot be blank.")
+    # Gene - Dec, 25, 2026: reject passwords over 72 UTF-8 bytes so bcrypt never truncates them
+    if body.password is not None and len(body.password.encode("utf-8")) > MAX_PASSWORD_BYTES:
+        raise HTTPException(status_code=400, detail=f"Password must be {MAX_PASSWORD_BYTES} bytes or fewer.")
     pw_hash = hash_password(body.password) if body.password else existing["password_hash"]
 
     if existing["current_is_super"] and existing["is_active"] and (not is_active or not next_is_super):

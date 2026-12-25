@@ -1,6 +1,8 @@
 <!-- Gene - Dec 12, 2026: Public myFLO Help Center home page with emerald ribbon hero, categories, and latest guides -->
 <template>
-  <div>
+  <!-- <div> -->
+  <!-- Gene - Dec, 25, 2026: keep home view inside mobile viewport width -->
+  <div class="overflow-x-hidden">
     <!-- Hero Search Banner -->
     <section class="myflo-hero-gradient relative overflow-hidden py-14 text-white">
       <div class="absolute inset-0 opacity-10 bg-[radial-gradient(circle_at_top_right,_white_0%,_transparent_60%)]"></div>
@@ -102,7 +104,8 @@
 
       <!-- Popular & Recent Guides + Release Notes -->
       <section class="grid gap-8 lg:grid-cols-2">
-        <div class="rounded-2xl border border-[#E2EDE7] bg-white p-6 dark:border-[#1E332B] dark:bg-[#121F1A]">
+        <!-- Gene - Dec, 25, 2026: add min-w-0 to home cards and constrain category pills on 375px screens -->
+        <div class="min-w-0 rounded-2xl border border-[#E2EDE7] bg-white p-6 dark:border-[#1E332B] dark:bg-[#121F1A]">
           <div class="mb-4 flex items-center justify-between">
             <h2 class="text-lg font-bold text-[#10221B] dark:text-[#EDF5F0]">Recently Updated Guides</h2>
             <Clock class="h-4 w-4 text-[#0A8F5C]" />
@@ -121,7 +124,7 @@
               :to="`/docs/${art.slug}`"
               class="flex items-start justify-between gap-3 py-3 group"
             >
-              <div class="min-w-0">
+              <div class="min-w-0 flex-1">
                 <div class="text-sm font-semibold text-[#10221B] group-hover:text-[#0A8F5C] dark:text-[#EDF5F0] truncate">
                   {{ art.title }}
                 </div>
@@ -129,14 +132,14 @@
                   {{ art.summary || art.category_name }}
                 </div>
               </div>
-              <span class="shrink-0 rounded-full bg-[#ECF7F1] px-2 py-0.5 text-[11px] font-medium text-[#077349] dark:bg-[#173026] dark:text-[#52B667]">
+              <span class="shrink-0 max-w-[42%] truncate rounded-full bg-[#ECF7F1] px-2 py-0.5 text-[11px] font-medium text-[#077349] dark:bg-[#173026] dark:text-[#52B667]">
                 {{ art.category_name }}
               </span>
             </RouterLink>
           </div>
         </div>
 
-        <div class="rounded-2xl border border-[#E2EDE7] bg-white p-6 dark:border-[#1E332B] dark:bg-[#121F1A]">
+        <div class="min-w-0 rounded-2xl border border-[#E2EDE7] bg-white p-6 dark:border-[#1E332B] dark:bg-[#121F1A]">
           <div class="mb-4 flex items-center justify-between">
             <h2 class="text-lg font-bold text-[#10221B] dark:text-[#EDF5F0]">Popular &amp; Featured Help</h2>
             <TrendingUp class="h-4 w-4 text-[#0A8F5C]" />
@@ -155,7 +158,7 @@
               :to="`/docs/${art.slug}`"
               class="flex items-start justify-between gap-3 py-3 group"
             >
-              <div class="min-w-0">
+              <div class="min-w-0 flex-1">
                 <div class="text-sm font-semibold text-[#10221B] group-hover:text-[#0A8F5C] dark:text-[#EDF5F0] truncate">
                   {{ art.title }}
                 </div>

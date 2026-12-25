@@ -2,6 +2,10 @@
 param(
     [int]$Port = 8088,
     [string]$AdminEmail = "",
+    # Gene - Dec, 25, 2026: support production env defaults on fresh installs instead of leaving development mode
+    [switch]$Production,
+    [string]$PublicBaseUrl = "",
+    [string]$AllowedOrigins = "",
     [switch]$StartNow,
     [switch]$InstallService,
     [switch]$SkipFrontendBuild
@@ -60,6 +64,21 @@ if (-not (Test-Path $EnvFile)) {
     if ($AdminEmail.Trim()) {
         $Content = $Content -replace "MYFLO_DEFAULT_ADMIN_EMAIL=.*", "MYFLO_DEFAULT_ADMIN_EMAIL=$($AdminEmail.Trim().ToLower())"
     }
+    # Gene - Dec, 25, 2026: apply production env flags, staging banner off, public URL, and CORS origin when provided
+    if ($Production) {
+        $Content = $Content -replace "MYFLO_APP_ENV=.*", "MYFLO_APP_ENV=production"
+        $Content = $Content -replace "MYFLO_STAGING_BANNER=.*", "MYFLO_STAGING_BANNER=false"
+    }
+    if ($PublicBaseUrl.Trim()) {
+        $cleanUrl = $PublicBaseUrl.Trim().TrimEnd("/")
+        $Content = $Content -replace "MYFLO_PUBLIC_BASE_URL=.*", "MYFLO_PUBLIC_BASE_URL=$cleanUrl"
+        if (-not $AllowedOrigins.Trim()) {
+            $AllowedOrigins = $cleanUrl
+        }
+    }
+    if ($AllowedOrigins.Trim()) {
+        $Content = $Content -replace "MYFLO_ALLOWED_ORIGINS=.*", "MYFLO_ALLOWED_ORIGINS=$($AllowedOrigins.Trim())"
+    }
     Set-Content -Path $EnvFile -Value $Content -Encoding UTF8
     $FirstInstall = $true
 } else {
@@ -102,10 +121,16 @@ Write-Host ""
 Write-Host "=== Installation Complete ===" -ForegroundColor Green
 Write-Host "URL: http://localhost:$Port"
 if ($FirstInstall) {
+    # if ($AdminEmail.Trim()) {
+    #     Write-Host "Initial Admin Login: $($AdminEmail.Trim().ToLower()) / $AdminPass (change after signing in)" -ForegroundColor Yellow
+    # } else {
+    #     Write-Host "Generated random admin password in .env ($AdminPass). Set MYFLO_DEFAULT_ADMIN_EMAIL in .env and re-run init_db to seed your first admin user." -ForegroundColor Yellow
+    # }
+    # Gene - Dec, 25, 2026: do not echo generated admin password to terminal/install logs
     if ($AdminEmail.Trim()) {
-        Write-Host "Initial Admin Login: $($AdminEmail.Trim().ToLower()) / $AdminPass (change after signing in)" -ForegroundColor Yellow
+        Write-Host "Initial admin account seeded for $($AdminEmail.Trim().ToLower()). Read MYFLO_DEFAULT_ADMIN_PASSWORD from .env, sign in, rotate the password, and remove it from .env." -ForegroundColor Yellow
     } else {
-        Write-Host "Generated random admin password in .env ($AdminPass). Set MYFLO_DEFAULT_ADMIN_EMAIL in .env and re-run init_db to seed your first admin user." -ForegroundColor Yellow
+        Write-Host "Generated random MYFLO_DEFAULT_ADMIN_PASSWORD inside .env. Set MYFLO_DEFAULT_ADMIN_EMAIL in .env and re-run init_db to seed your first admin user." -ForegroundColor Yellow
     }
 }
 Write-Host "Run start.bat to launch myFLO Help Center."

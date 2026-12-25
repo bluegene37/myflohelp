@@ -76,12 +76,17 @@ def test_env_config_masks_secrets_and_rejects_readonly_edits(isolated_env, monke
     assert by_key["MYFLO_SMTP_PASSWORD"]["env_value"] == "...1111"
     assert by_key["MYFLO_JWT_SECRET"]["editable"] is False
     assert by_key["MYFLO_HELP_PORT"]["editable"] is False
+    # Gene - Dec, 25, 2026: confirm scanner executable path is read-only (.env only) and email category renamed
+    assert by_key["MYFLO_SCHEMA_SCANNER_BIN"]["editable"] is False
+    assert by_key["MYFLO_EMAIL_ENABLED"]["category"] == "Email"
+    assert all(item["category"] != "AI & Email" for item in res.json()["items"])
 
     for blocked_key in (
         "RESEND_API_KEY",
         "MYFLO_SMTP_PASSWORD",
         "MYFLO_JWT_SECRET",
         "MYFLO_HELP_PORT",
+        "MYFLO_SCHEMA_SCANNER_BIN",
     ):
         resp = client.patch(
             "/api/v1/settings/env-config",
@@ -109,6 +114,8 @@ def test_env_config_overrides_paths_and_runtime_live_in_production(isolated_env,
     monkeypatch.setenv("MYFLO_SCHEMA_SCAN_ROOT", "")
     monkeypatch.setenv("MYFLO_UNIPAAS_SOURCE_DIR", "")
     monkeypatch.setenv("MYFLO_IMPORT_SCAN_ROOT", "")
+    # Gene - Dec, 25, 2026: configure scanner binary strictly via env var instead of DB override
+    monkeypatch.setenv("MYFLO_SCHEMA_SCANNER_BIN", str(scanner_bin))
     get_settings.cache_clear()
 
     _login_super_admin(client)
@@ -126,7 +133,7 @@ def test_env_config_overrides_paths_and_runtime_live_in_production(isolated_env,
             "overrides": {
                 "MYFLO_SCHEMA_SCAN_ROOT": str(tmp_path),
                 "MYFLO_UNIPAAS_SOURCE_DIR": str(src_dir),
-                "MYFLO_SCHEMA_SCANNER_BIN": str(scanner_bin),
+                # "MYFLO_SCHEMA_SCANNER_BIN": str(scanner_bin),
                 "MYFLO_IMPORT_SCAN_ROOT": str(import_dir),
                 "MYFLO_STAGING_BANNER": "true",
                 "MYFLO_STAGING_BANNER_TEXT": "Custom Live Notice",
@@ -138,6 +145,7 @@ def test_env_config_overrides_paths_and_runtime_live_in_production(isolated_env,
     by_key = {item["env_key"]: item for item in patch_res.json()["items"]}
     assert by_key["MYFLO_SCHEMA_SCAN_ROOT"]["source"] == "db"
     assert by_key["MYFLO_SCHEMA_SCAN_ROOT"]["path_exists"] is True
+    assert by_key["MYFLO_SCHEMA_SCANNER_BIN"]["source"] == "env"
     assert by_key["MYFLO_SCHEMA_SCANNER_BIN"]["path_exists"] is True
 
     rt_after = client.get("/api/v1/runtime").json()

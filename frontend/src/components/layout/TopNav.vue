@@ -2,6 +2,7 @@
 <template>
   <header class="no-print sticky top-[var(--myflo-banner-h,0px)] z-40 border-b border-[#E2EDE7] bg-white/90 backdrop-blur-md dark:border-[#1E332B] dark:bg-[#0B1411]/90">
     <div class="h-1 w-full myflo-hero-gradient"></div>
+    <!--
     <div class="mx-auto flex h-14 max-w-7xl items-center justify-between gap-3 px-4 sm:px-6">
       <div class="flex items-center gap-3">
         <RouterLink to="/" class="flex items-center gap-2.5 group">
@@ -12,7 +13,6 @@
         </RouterLink>
       </div>
 
-      <!-- Ctrl+K Trigger Pill -->
       <button
         type="button"
         @click="search.openPalette()"
@@ -28,6 +28,36 @@
       </button>
 
       <div class="flex items-center gap-2">
+    -->
+    <!-- Gene - Dec, 25, 2026: add min-w-0 and shrink-0 so mobile header stays inside 375px viewports -->
+    <div class="mx-auto flex h-14 max-w-7xl items-center justify-between gap-2 sm:gap-3 px-3 sm:px-6">
+      <div class="flex shrink-0 items-center gap-2 sm:gap-3">
+        <RouterLink to="/" class="flex items-center gap-2.5 group">
+          <img src="/myflo-logo.png" alt="myFLO" class="h-6 sm:h-7 w-auto shrink-0 transition group-hover:opacity-90" />
+          <span class="hidden sm:inline-flex items-center rounded-full bg-[#ECF7F1] px-2.5 py-0.5 text-xs font-semibold text-[#0A8F5C] border border-[#C8E9D7] dark:bg-[#122920] dark:border-[#1E332B] dark:text-[#52B667]">
+            Help Center
+          </span>
+        </RouterLink>
+      </div>
+
+      <!-- Ctrl+K Trigger Pill -->
+      <button
+        type="button"
+        @click="search.openPalette()"
+        aria-label="Open quick search"
+        class="flex min-w-0 flex-1 max-w-md items-center justify-between gap-2 sm:gap-3 rounded-xl border border-[#DCEAE2] bg-[#F6FAF8] px-2.5 sm:px-3.5 py-1.5 text-sm text-[#4B6359] transition hover:border-[#0A8F5C] hover:bg-white dark:border-[#1E332B] dark:bg-[#121F1A] dark:text-[#98B3A7] dark:hover:border-[#52B667]"
+      >
+        <span class="flex min-w-0 items-center gap-2">
+          <Search class="h-4 w-4 shrink-0 text-[#0A8F5C]" />
+          <span class="truncate sm:hidden">Search help...</span>
+          <span class="hidden sm:inline truncate">Search manuals, screens, release notes...</span>
+        </span>
+        <kbd class="hidden sm:inline-flex shrink-0 items-center rounded border border-[#DCEAE2] bg-white px-1.5 py-0.5 font-mono text-[11px] font-medium text-[#4B6359] dark:border-[#2A4238] dark:bg-[#0B1411] dark:text-[#98B3A7]">
+          Ctrl K
+        </kbd>
+      </button>
+
+      <div class="flex shrink-0 items-center gap-1 sm:gap-2">
         <RouterLink
           to="/search"
           class="hidden lg:inline-flex items-center rounded-lg px-2.5 py-1.5 text-sm font-medium text-[#4B6359] hover:bg-[#ECF7F1] hover:text-[#0A8F5C] dark:text-[#98B3A7] dark:hover:bg-[#121F1A]"

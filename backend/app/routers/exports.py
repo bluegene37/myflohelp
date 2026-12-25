@@ -22,6 +22,18 @@ def _load_authorized_article(slug_or_id: str, user, conn):
     return serialize_article(conn, row, user, include_content=True)
 
 
+# Gene - Dec, 25, 2026: read support contact info from app_settings for branded print/PDF footers
+def _load_support_contact(conn) -> tuple[str, str]:
+    rows = conn.execute(
+        "SELECT key, value FROM app_settings WHERE key IN ('support_email', 'support_phone')"
+    ).fetchall()
+    kv = {r["key"]: (r["value"] or "").strip() for r in rows}
+    return (
+        kv.get("support_email") or "support@myflo.com.au",
+        kv.get("support_phone") or "02 9146 6210",
+    )
+
+
 @router.get("/{slug_or_id}/export/docx")
 def export_docx(slug_or_id: str, user=Depends(get_current_user_optional), conn=Depends(get_db)):
     article = _load_authorized_article(slug_or_id, user, conn)
@@ -37,8 +49,15 @@ def export_docx(slug_or_id: str, user=Depends(get_current_user_optional), conn=D
 @router.get("/{slug_or_id}/export/pdf")
 def export_pdf(slug_or_id: str, user=Depends(get_current_user_optional), conn=Depends(get_db)):
     article = _load_authorized_article(slug_or_id, user, conn)
+    support_email, support_phone = _load_support_contact(conn)
     try:
-        data = export_article_to_pdf_bytes(article)
+        # data = export_article_to_pdf_bytes(article)
+        # Gene - Dec, 25, 2026: pass DB support contact info to PDF footer
+        data = export_article_to_pdf_bytes(
+            article,
+            support_email=support_email,
+            support_phone=support_phone,
+        )
     except RuntimeError as exc:
         raise HTTPException(status_code=501, detail=str(exc))
     filename = f"{article['slug']}.pdf"
@@ -58,4 +77,14 @@ def export_print_html(
     conn=Depends(get_db),
 ):
     article = _load_authorized_article(slug_or_id, user, conn)
-    return HTMLResponse(content=build_branded_print_html(article, autoprint=autoprint))
+    support_email, support_phone = _load_support_contact(conn)
+    # return HTMLResponse(content=build_branded_print_html(article, autoprint=autoprint))
+    # Gene - Dec, 25, 2026: pass DB support contact info to print footer
+    return HTMLResponse(
+        content=build_branded_print_html(
+            article,
+            autoprint=autoprint,
+            support_email=support_email,
+            support_phone=support_phone,
+        )
+    )

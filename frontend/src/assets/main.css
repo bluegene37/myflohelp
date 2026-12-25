@@ -42,6 +42,12 @@ html.dark {
   display: none;
 }
 
+/* Gene - Dec, 25, 2026: hide Tailwind Typography literal backticks around inline code */
+.myflo-article-body :not(pre) > code::before,
+.myflo-article-body :not(pre) > code::after {
+  content: none;
+}
+
 .myflo-article-body h2 {
   scroll-margin-top: calc(var(--myflo-banner-h, 0px) + 84px);
   padding-bottom: 0.45rem;

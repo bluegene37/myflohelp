@@ -1,13 +1,17 @@
 # Gene - Dec 12, 2026: Sub-20ms SQLite FTS5 BM25 search + client MiniSearch index endpoints
+from datetime import datetime, timedelta, timezone
 import json
 import re
 import time
 from typing import Any
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, Query, Request
 from ..auth import allowed_audiences_for_user, get_current_user_optional
 from ..database import get_db, utc_now_iso
+# Gene - Dec, 25, 2026: throttle public search_logs writes and prune stale entries periodically
+from ..rate_limit import search_log_limiter
 
 router = APIRouter(prefix="/api/v1/search", tags=["search"])
+_search_log_writes = 0
 
 
 def _build_fts_query(raw_q: str) -> str:
@@ -21,6 +25,7 @@ def _build_fts_query(raw_q: str) -> str:
 
 @router.get("")
 def search_articles(
+    request: Request,
     q: str = Query(default="", max_length=200),
     category: str | None = None,
     doc_type: str | None = None,
@@ -143,11 +148,22 @@ def search_articles(
         )
 
     # Log searches for analytics
-    if q.strip():
+    # if q.strip():
+    #     conn.execute(
+    #         "INSERT INTO search_logs (query, result_count, audience_scope, created_at) VALUES (?, ?, ?, ?)",
+    #         (q.strip()[:200], len(items), ",".join(target_audiences), utc_now_iso()),
+    #     )
+    # Gene - Dec, 25, 2026: throttle search_logs inserts per IP and prune rows older than 180 days
+    global _search_log_writes
+    if q.strip() and search_log_limiter.allow(request):
         conn.execute(
             "INSERT INTO search_logs (query, result_count, audience_scope, created_at) VALUES (?, ?, ?, ?)",
             (q.strip()[:200], len(items), ",".join(target_audiences), utc_now_iso()),
         )
+        _search_log_writes += 1
+        if _search_log_writes % 200 == 0:
+            cutoff = (datetime.now(timezone.utc) - timedelta(days=180)).strftime("%Y-%m-%dT%H:%M:%SZ")
+            conn.execute("DELETE FROM search_logs WHERE created_at < ?", (cutoff,))
 
     took_ms = round((time.perf_counter() - started) * 1000, 2)
     return {

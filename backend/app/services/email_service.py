@@ -615,13 +615,44 @@ def resolve_public_base_url(request: Request, cfg: dict[str, Any]) -> str:
     if configured_url:
         return configured_url
 
+    # scheme = "https" if _is_https_request(request) else "http"
+    # forwarded_host = (request.headers.get("x-forwarded-host") or "").split(",")[0].strip()
+    # host = forwarded_host or (request.headers.get("host") or "").strip() or (request.url.netloc or "").strip()
+    # host = re.sub(r"\s+", "", host)
+    # if not host or not _HOST_RE.match(host):
+    #     host = (request.url.netloc or "localhost").strip()
+    # return f"{scheme}://{host}".rstrip("/")
+    # Gene - Dec, 25, 2026: check proxy trust, use rightmost forwarded host, and lock prod fallback to allowed origins
+    settings = get_settings()
     scheme = "https" if _is_https_request(request) else "http"
-    forwarded_host = (request.headers.get("x-forwarded-host") or "").split(",")[0].strip()
+    forwarded_host = ""
+    if settings.myflo_trust_proxy_headers:
+        xfh_parts = [p.strip() for p in (request.headers.get("x-forwarded-host") or "").split(",") if p.strip()]
+        if xfh_parts:
+            forwarded_host = xfh_parts[-1]
     host = forwarded_host or (request.headers.get("host") or "").strip() or (request.url.netloc or "").strip()
     host = re.sub(r"\s+", "", host)
     if not host or not _HOST_RE.match(host):
         host = (request.url.netloc or "localhost").strip()
-    return f"{scheme}://{host}".rstrip("/")
+    candidate = f"{scheme}://{host}".rstrip("/")
+
+    if settings.is_production:
+        explicit_origins = [
+            o.rstrip("/")
+            for o in settings.allowed_origins_list
+            if o != "*" and (o.startswith("http://") or o.startswith("https://"))
+        ]
+        if explicit_origins:
+            if candidate.lower() in {o.lower() for o in explicit_origins}:
+                return candidate
+            return explicit_origins[0]
+        # Fall back to request socket host instead of untrusted proxy header if no origin allowlist exists
+        req_netloc = re.sub(r"\s+", "", (request.url.netloc or "localhost").strip())
+        if not req_netloc or not _HOST_RE.match(req_netloc):
+            req_netloc = "localhost"
+        return f"{scheme}://{req_netloc}".rstrip("/")
+
+    return candidate
 
 
 def _sanitize_error(exc: Exception, password: str) -> str:

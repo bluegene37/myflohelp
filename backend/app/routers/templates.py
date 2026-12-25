@@ -317,6 +317,8 @@ def delete_template(template_id: int, request: Request, user=Depends(require_per
     existing = conn.execute("SELECT * FROM article_templates WHERE id = ?", (template_id,)).fetchone()
     if not existing:
         raise HTTPException(status_code=404, detail="Template not found")
+    # Gene - Dec, 25, 2026: enforce audience access before deleting custom templates
+    ensure_can_access_audience(user, existing["audience"])
     if existing["is_builtin"]:
         raise HTTPException(
             status_code=400,

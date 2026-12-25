@@ -21,12 +21,16 @@ def get_client_ip(request: Request) -> str:
     if get_settings().myflo_trust_proxy_headers:
         xff = (request.headers.get("x-forwarded-for") or "").strip()
         if xff:
-            first_ip = xff.split(",")[0].strip()
-            if first_ip:
-                return first_ip
-        xri = (request.headers.get("x-real-ip") or "").strip()
-        if xri:
-            return xri
+            # first_ip = xff.split(",")[0].strip()
+            # if first_ip:
+            #     return first_ip
+            # Gene - Dec, 25, 2026: use rightmost X-Forwarded-For IP appended by IIS ARR so clients cannot spoof rate limits
+            parts = [p.strip() for p in xff.split(",") if p.strip()]
+            if parts:
+                return parts[-1]
+        # xri = (request.headers.get("x-real-ip") or "").strip()
+        # if xri:
+        #     return xri
     return request.client.host if request.client and request.client.host else "unknown"
 
 
@@ -65,6 +69,27 @@ class RateLimiter:
                 )
             q.append(now)
 
+    def allow(self, request: Request) -> bool:
+        """Return True and record a hit if under quota, or False when over quota without raising."""
+        # Gene - Dec, 25, 2026: non-raising check for throttling public search_logs writes
+        ip = get_client_ip(request)
+        now = time.monotonic()
+        cutoff = now - self.window_seconds
+
+        with self._lock:
+            self._checks += 1
+            if self._checks % 256 == 0:
+                self._prune_locked(cutoff)
+
+            q = self._hits[ip]
+            while q and q[0] <= cutoff:
+                q.popleft()
+
+            if len(q) >= self.max_requests:
+                return False
+            q.append(now)
+            return True
+
     def _prune_locked(self, cutoff: float) -> None:
         stale = [key for key, q in self._hits.items() if not q or q[-1] <= cutoff]
         for key in stale:
@@ -84,6 +109,8 @@ email_send_limiter = RateLimiter(max_requests=30, window_seconds=300, name="emai
 password_reset_limiter = RateLimiter(max_requests=20, window_seconds=300, name="password_reset")
 # Gene - Dec, 17, 2026: Strict rate limit on public forgot-password requests
 forgot_password_limiter = RateLimiter(max_requests=5, window_seconds=300, name="forgot_password")
+# Gene - Dec, 25, 2026: Throttle per-IP writes to search_logs under burst traffic
+search_log_limiter = RateLimiter(max_requests=60, window_seconds=60, name="search_log")
 
 
 def reset_all_rate_limiters() -> None:
@@ -94,5 +121,6 @@ def reset_all_rate_limiters() -> None:
         email_send_limiter,
         password_reset_limiter,
         forgot_password_limiter,
+        search_log_limiter,
     ):
         limiter.reset()
