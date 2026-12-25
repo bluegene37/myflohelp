@@ -2,6 +2,11 @@
 
 Internal developer and admin release history for myFLO Help Center.
 
+## v1.2.33 (2026-12-25) `9ff6eb7`
+**Fix backup.ps1 PowerShell 5.1 quoting and run staged backup on web20 deploy**
+
+- [fix] Fix backup.ps1 PowerShell 5.1 quoting and run staged backup on web20 deploy
+
 ## v1.2.32 (2026-12-25) `eaccf89`
 **Upgrade public reader/search, Studio editorial safety, Schema Map diff & impact reports, and Dev Playbook FTS5**
 

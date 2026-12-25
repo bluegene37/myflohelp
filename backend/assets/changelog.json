@@ -2,6 +2,22 @@
   "schema_version": 1,
   "releases": [
     {
+      "version": "1.2.33",
+      "title": "Fix backup.ps1 PowerShell 5.1 quoting and run staged backup on web20 deploy",
+      "release_date": "2026-12-25",
+      "commit_sha": "9ff6eb7",
+      "entry_type": "release",
+      "summary": "",
+      "deploy_notes": "",
+      "changes": [
+        {
+          "tag": "fix",
+          "text": "Fix backup.ps1 PowerShell 5.1 quoting and run staged backup on web20 deploy"
+        }
+      ],
+      "build_number": 46
+    },
+    {
       "version": "1.2.32",
       "title": "Upgrade public reader/search, Studio editorial safety, Schema Map diff & impact reports, and Dev Playbook FTS5",
       "release_date": "2026-12-25",
