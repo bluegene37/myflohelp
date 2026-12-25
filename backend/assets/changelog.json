@@ -2,6 +2,22 @@
   "schema_version": 1,
   "releases": [
     {
+      "version": "1.2.31",
+      "title": "Harden CSRF, upload validation, ETag caching, background jobs, system health, and Vitest CI",
+      "release_date": "2026-12-25",
+      "commit_sha": "62d15e2",
+      "entry_type": "release",
+      "summary": "",
+      "deploy_notes": "",
+      "changes": [
+        {
+          "tag": "infra",
+          "text": "Harden CSRF, upload validation, ETag caching, background jobs, system health, and Vitest CI"
+        }
+      ],
+      "build_number": 44
+    },
+    {
       "version": "1.2.30",
       "title": "Harden security, RBAC scoping, mobile layout, and deploy scripts for production QA",
       "release_date": "2026-12-25",

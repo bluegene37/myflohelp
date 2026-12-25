@@ -2,6 +2,11 @@
 
 Internal developer and admin release history for myFLO Help Center.
 
+## v1.2.31 (2026-12-25) `62d15e2`
+**Harden CSRF, upload validation, ETag caching, background jobs, system health, and Vitest CI**
+
+- [infra] Harden CSRF, upload validation, ETag caching, background jobs, system health, and Vitest CI
+
 ## v1.2.30 (2026-12-25) `8fd58f6`
 **Harden security, RBAC scoping, mobile layout, and deploy scripts for production QA**
 
