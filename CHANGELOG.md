@@ -2,6 +2,11 @@
 
 Internal developer and admin release history for myFLO Help Center.
 
+## v1.2.32 (2026-12-25) `eaccf89`
+**Upgrade public reader/search, Studio editorial safety, Schema Map diff & impact reports, and Dev Playbook FTS5**
+
+- [feature] Upgrade public reader/search, Studio editorial safety, Schema Map diff & impact reports, and Dev Playbook FTS5
+
 ## v1.2.31 (2026-12-25) `62d15e2`
 **Harden CSRF, upload validation, ETag caching, background jobs, system health, and Vitest CI**
 

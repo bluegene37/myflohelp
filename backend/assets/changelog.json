@@ -2,6 +2,22 @@
   "schema_version": 1,
   "releases": [
     {
+      "version": "1.2.32",
+      "title": "Upgrade public reader/search, Studio editorial safety, Schema Map diff & impact reports, and Dev Playbook FTS5",
+      "release_date": "2026-12-25",
+      "commit_sha": "eaccf89",
+      "entry_type": "release",
+      "summary": "",
+      "deploy_notes": "",
+      "changes": [
+        {
+          "tag": "feature",
+          "text": "Upgrade public reader/search, Studio editorial safety, Schema Map diff & impact reports, and Dev Playbook FTS5"
+        }
+      ],
+      "build_number": 45
+    },
+    {
       "version": "1.2.31",
       "title": "Harden CSRF, upload validation, ETag caching, background jobs, system health, and Vitest CI",
       "release_date": "2026-12-25",
