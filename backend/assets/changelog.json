@@ -2,6 +2,22 @@
   "schema_version": 1,
   "releases": [
     {
+      "version": "1.2.30",
+      "title": "Harden security, RBAC scoping, mobile layout, and deploy scripts for production QA",
+      "release_date": "2026-12-25",
+      "commit_sha": "8fd58f6",
+      "entry_type": "release",
+      "summary": "",
+      "deploy_notes": "",
+      "changes": [
+        {
+          "tag": "security",
+          "text": "Harden security, RBAC scoping, mobile layout, and deploy scripts for production QA"
+        }
+      ],
+      "build_number": 43
+    },
+    {
       "version": "1.2.29",
       "title": "Add v5 server-discovered runbooks, standards, and tool catalogs to Dev Playbook",
       "release_date": "2026-12-23",

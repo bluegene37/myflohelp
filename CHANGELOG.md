@@ -2,6 +2,11 @@
 
 Internal developer and admin release history for myFLO Help Center.
 
+## v1.2.30 (2026-12-25) `8fd58f6`
+**Harden security, RBAC scoping, mobile layout, and deploy scripts for production QA**
+
+- [security] Harden security, RBAC scoping, mobile layout, and deploy scripts for production QA
+
 ## v1.2.29 (2026-12-23) `8da36cc`
 **Add v5 server-discovered runbooks, standards, and tool catalogs to Dev Playbook**
 
