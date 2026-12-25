@@ -6,7 +6,9 @@ import json
 from pathlib import Path
 from .auth import hash_password
 from .config import ENV_ONLY_SECRET_KEYS, get_settings
-from .database import db_session, init_schema, save_article_content_and_sync, utc_now_iso
+# from .database import db_session, init_schema, save_article_content_and_sync, utc_now_iso
+# Gene - Dec, 25, 2026: rebuild dev_playbook_fts after seeding built-in playbook entries
+from .database import db_session, init_schema, rebuild_dev_playbook_fts, save_article_content_and_sync, utc_now_iso
 from .permissions import DEFAULT_ACCESS_LEVELS, fallback_level_slug_for_role
 from .services.email_service import seed_default_email_templates
 # Gene - Dec, 25, 2026: mark interrupted background jobs as failed on DB startup
@@ -1046,6 +1048,8 @@ def seed_default_dev_playbook(
         "INSERT OR REPLACE INTO app_settings (key, value, updated_at) VALUES (?, ?, ?)",
         (DEV_PLAYBOOK_SEED_VERSION_KEY, str(seed_version), now),
     )
+    # Gene - Dec, 25, 2026: keep dev_playbook_fts populated after seeding/updating built-in playbook entries
+    rebuild_dev_playbook_fts(conn)
     return {"seeded": seeded, "updated": updated, "existing": existing_count, "skipped": False}
 
 

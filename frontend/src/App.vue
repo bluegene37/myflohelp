@@ -36,16 +36,34 @@
     <CommandPalette v-if="!route.meta.chromeless && (search.paletteOpen || paletteActivated)" />
 
     <!-- Toast Container -->
-    <div class="no-print fixed bottom-4 right-4 z-[90] flex flex-col gap-2">
+    <!-- Gene - Dec, 25, 2026: accessible live region with dismissible success/error/warning/info toasts -->
+    <div
+      role="status"
+      aria-live="polite"
+      aria-atomic="false"
+      class="no-print fixed bottom-4 right-4 z-[90] flex max-w-sm flex-col gap-2"
+    >
       <div
         v-for="t in ui.toasts"
         :key="t.id"
-        class="rounded-xl border px-4 py-2.5 text-sm font-medium shadow-lg backdrop-blur transition"
+        class="flex items-start justify-between gap-3 rounded-xl border px-4 py-2.5 text-sm font-medium shadow-lg backdrop-blur transition"
         :class="t.type === 'error'
           ? 'border-red-200 bg-red-50/95 text-red-800 dark:border-red-900 dark:bg-red-950/90 dark:text-red-200'
-          : 'border-[#A9DFC3] bg-white/95 text-[#055C3A] dark:border-[#1E332B] dark:bg-[#121F1A]/95 dark:text-[#72CA9B]'"
+          : t.type === 'warning'
+            ? 'border-amber-300 bg-amber-50/95 text-amber-900 dark:border-amber-800 dark:bg-amber-950/90 dark:text-amber-200'
+            : t.type === 'info'
+              ? 'border-sky-200 bg-sky-50/95 text-sky-900 dark:border-sky-900 dark:bg-sky-950/90 dark:text-sky-200'
+              : 'border-[#A9DFC3] bg-white/95 text-[#055C3A] dark:border-[#1E332B] dark:bg-[#121F1A]/95 dark:text-[#72CA9B]'"
       >
-        {{ t.message }}
+        <span class="min-w-0 break-words">{{ t.message }}</span>
+        <button
+          type="button"
+          @click="ui.dismissToast(t.id)"
+          aria-label="Dismiss notification"
+          class="shrink-0 rounded p-0.5 opacity-70 hover:opacity-100"
+        >
+          &times;
+        </button>
       </div>
     </div>
   </div>

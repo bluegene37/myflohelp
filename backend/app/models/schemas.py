@@ -90,6 +90,9 @@ class ArticleCreateRequest(BaseModel):
     companion_article_id: int | None = None
     superseded_by_id: int | None = None
     screen_keys: list[ScreenKeyItem] = Field(default_factory=list)
+    # Gene - Dec, 25, 2026: support optional review due date and scheduled publish timestamp
+    review_due_at: str | None = None
+    scheduled_publish_at: str | None = None
     change_note: str = "Created article"
 
 
@@ -110,8 +113,21 @@ class ArticleUpdateRequest(BaseModel):
     companion_article_id: int | None = None
     superseded_by_id: int | None = None
     screen_keys: list[ScreenKeyItem] | None = None
+    # Gene - Dec, 25, 2026: optimistic edit lock version, review due date, and scheduled publish timestamp
+    expected_version: int | None = None
+    review_due_at: str | None = None
+    scheduled_publish_at: str | None = None
     change_note: str = "Updated article"
     change_source: Literal["import", "manual", "rollback"] = "manual"
+
+
+# Gene - Dec, 25, 2026: live editor pre-publish health check payload
+class ArticleHealthCheckRequest(BaseModel):
+    article_id: int | None = None
+    title: str = ""
+    summary: str = ""
+    content_md: str = ""
+    review_due_at: str | None = None
 
 
 class ArticleStatusRequest(BaseModel):
@@ -398,6 +414,8 @@ class DevPlaybookUpdateRequest(BaseModel):
     is_pinned: bool | None = None
     sort_order: int | None = None
     subtasks: list[DevPlaybookSubtaskInput] | None = None
+    # Gene - Dec, 25, 2026: optimistic lock version on Dev Playbook updates
+    expected_version: int | None = None
 
 
 class DevPlaybookSubtaskCreateRequest(BaseModel):

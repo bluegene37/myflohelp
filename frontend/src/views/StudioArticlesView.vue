@@ -35,7 +35,7 @@
         class="w-full sm:w-64 rounded-lg border border-[#DCEAE2] bg-[#F6FAF8] px-3 py-1.5 focus:border-[#0A8F5C] focus:outline-none dark:border-[#1E332B] dark:bg-[#0B1411]"
       />
 
-      <select v-model="statusFilter" @change="loadArticles" class="rounded-lg border border-[#DCEAE2] bg-[#F6FAF8] px-3 py-1.5 dark:border-[#1E332B] dark:bg-[#0B1411]">
+      <select v-model="statusFilter" @change="resetAndLoad" class="rounded-lg border border-[#DCEAE2] bg-[#F6FAF8] px-3 py-1.5 dark:border-[#1E332B] dark:bg-[#0B1411]">
         <option value="all">All Statuses</option>
         <option value="published">Published</option>
         <option value="draft">Draft</option>
@@ -44,24 +44,30 @@
         <option value="archived">Archived</option>
       </select>
 
-      <select v-model="audienceFilter" @change="loadArticles" class="rounded-lg border border-[#DCEAE2] bg-[#F6FAF8] px-3 py-1.5 dark:border-[#1E332B] dark:bg-[#0B1411]">
+      <select v-model="audienceFilter" @change="resetAndLoad" class="rounded-lg border border-[#DCEAE2] bg-[#F6FAF8] px-3 py-1.5 dark:border-[#1E332B] dark:bg-[#0B1411]">
         <option value="">All Audiences</option>
         <option value="public">Public</option>
         <option value="internal">Internal</option>
         <option value="developer">Developer</option>
       </select>
 
-      <select v-model="categoryFilter" @change="loadArticles" class="rounded-lg border border-[#DCEAE2] bg-[#F6FAF8] px-3 py-1.5 dark:border-[#1E332B] dark:bg-[#0B1411]">
+      <select v-model="categoryFilter" @change="resetAndLoad" class="rounded-lg border border-[#DCEAE2] bg-[#F6FAF8] px-3 py-1.5 dark:border-[#1E332B] dark:bg-[#0B1411]">
         <option value="">All Categories</option>
         <option v-for="c in categories" :key="c.slug" :value="c.slug">{{ c.name }}</option>
       </select>
 
       <!-- Gene - Dec, 17, 2026: Filter between standard articles and dedicated workflow entries -->
-      <select v-model="workflowFilter" @change="loadArticles" class="rounded-lg border border-[#DCEAE2] bg-[#F6FAF8] px-3 py-1.5 dark:border-[#1E332B] dark:bg-[#0B1411]">
+      <select v-model="workflowFilter" @change="resetAndLoad" class="rounded-lg border border-[#DCEAE2] bg-[#F6FAF8] px-3 py-1.5 dark:border-[#1E332B] dark:bg-[#0B1411]">
         <option value="">All Types</option>
         <option value="false">Articles Only</option>
         <option value="true">Workflows Only</option>
       </select>
+
+      <!-- Gene - Dec, 25, 2026: quick toggle for articles past their review_due_at date -->
+      <label class="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-[#DCEAE2] bg-[#F6FAF8] px-3 py-1.5 font-semibold text-[#10221B] dark:border-[#1E332B] dark:bg-[#0B1411] dark:text-[#EDF5F0]">
+        <input v-model="needsReviewOnly" @change="resetAndLoad" type="checkbox" class="rounded accent-[#0A8F5C]" />
+        Needs Review
+      </label>
     </div>
 
     <!-- Bulk Action Bar -->
@@ -115,12 +121,25 @@
           <thead class="border-b border-[#E2EDE7] bg-[#F6FAF8] text-[#4B6359] dark:border-[#1E332B] dark:bg-[#0F1B17]">
             <tr>
               <th class="p-3 w-8"><input type="checkbox" :checked="allSelected" @change="toggleAll" /></th>
-              <th class="p-3">Title</th>
+              <!-- Gene - Dec, 25, 2026: make Title, Views, and Updated headers sortable -->
+              <th class="p-3">
+                <button type="button" @click="toggleSort('title')" class="inline-flex items-center gap-1 font-bold hover:text-[#0A8F5C]">
+                  Title <span class="text-[10px]">{{ sortIndicator('title') }}</span>
+                </button>
+              </th>
               <th class="p-3">Category</th>
               <th class="p-3">Audience</th>
               <th class="p-3">Status</th>
-              <th class="p-3">Views</th>
-              <th class="p-3">Updated</th>
+              <th class="p-3">
+                <button type="button" @click="toggleSort('views')" class="inline-flex items-center gap-1 font-bold hover:text-[#0A8F5C]">
+                  Views <span class="text-[10px]">{{ sortIndicator('views') }}</span>
+                </button>
+              </th>
+              <th class="p-3">
+                <button type="button" @click="toggleSort('updated')" class="inline-flex items-center gap-1 font-bold hover:text-[#0A8F5C]">
+                  Updated <span class="text-[10px]">{{ sortIndicator('updated') }}</span>
+                </button>
+              </th>
               <th class="p-3 text-right">Actions</th>
             </tr>
           </thead>
@@ -143,6 +162,20 @@
                     class="rounded-full bg-[#ECF7F1] px-2 py-0.5 text-[10px] font-bold text-[#077349] dark:bg-[#173026] dark:text-[#72CA9B]"
                   >
                     Workflow
+                  </span>
+                  <!-- Gene - Dec, 25, 2026: flag overdue review dates and scheduled auto-publish articles -->
+                  <span
+                    v-if="art.review_overdue && art.status !== 'archived'"
+                    class="rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-bold text-amber-800 dark:bg-amber-950/60 dark:text-amber-300"
+                  >
+                    Review due
+                  </span>
+                  <span
+                    v-if="art.scheduled_publish_at && art.status !== 'published'"
+                    class="rounded-full bg-sky-100 px-2 py-0.5 text-[10px] font-bold text-sky-800 dark:bg-sky-950/60 dark:text-sky-300"
+                    :title="`Scheduled for ${art.scheduled_publish_at}`"
+                  >
+                    Scheduled
                   </span>
                 </div>
                 <div class="text-[11px] font-mono text-[#4B6359] truncate">/docs/{{ art.slug }}</div>
@@ -213,6 +246,33 @@
             </tr>
           </tbody>
         </table>
+      </div>
+      <!-- Gene - Dec, 25, 2026: pagination footer for Studio article inventory -->
+      <div
+        v-if="totalCount > pageSize"
+        class="flex flex-wrap items-center justify-between gap-3 border-t border-[#E2EDE7] bg-[#F6FAF8] px-4 py-3 text-xs dark:border-[#1E332B] dark:bg-[#0F1B17]"
+      >
+        <span class="text-[#4B6359] dark:text-[#98B3A7]">
+          Showing <strong>{{ articles.length }}</strong> of <strong>{{ totalCount }}</strong> articles (Page {{ page }} of {{ totalPages }})
+        </span>
+        <div class="flex items-center gap-2">
+          <button
+            type="button"
+            :disabled="page <= 1"
+            @click="changePage(page - 1)"
+            class="myflo-btn-secondary !px-3 !py-1 !text-xs disabled:opacity-40"
+          >
+            &larr; Previous
+          </button>
+          <button
+            type="button"
+            :disabled="page >= totalPages"
+            @click="changePage(page + 1)"
+            class="myflo-btn-secondary !px-3 !py-1 !text-xs disabled:opacity-40"
+          >
+            Next &rarr;
+          </button>
+        </div>
       </div>
     </div>
 
@@ -286,6 +346,13 @@ const audienceFilter = ref('')
 const categoryFilter = ref('')
 // Gene - Dec, 17, 2026: Track workflow filter dropdown in All Articles
 const workflowFilter = ref('')
+// Gene - Dec, 25, 2026: track Needs Review filter, column sorting, and pagination state
+const needsReviewOnly = ref(false)
+const sortKey = ref('updated')
+const page = ref(1)
+const pageSize = 25
+const totalCount = ref(0)
+const totalPages = computed(() => Math.max(1, Math.ceil(totalCount.value / pageSize)))
 const showTemplatePicker = ref(false)
 const emailArticle = ref(null)
 // Gene - Dec 22, 2026: Track article selected for audit history drawer
@@ -322,21 +389,69 @@ function startFromTemplate(tpl) {
   }
 }
 
+function toggleSort(column) {
+  if (column === 'title') {
+    sortKey.value = sortKey.value === 'title' ? 'title_desc' : 'title'
+  } else if (column === 'views') {
+    sortKey.value = sortKey.value === 'views' ? 'views_asc' : 'views'
+  } else {
+    sortKey.value = sortKey.value === 'updated' ? 'updated_asc' : 'updated'
+  }
+  page.value = 1
+  loadArticles()
+}
+
+function sortIndicator(column) {
+  if (column === 'title') return sortKey.value === 'title' ? '▲' : sortKey.value === 'title_desc' ? '▼' : ''
+  if (column === 'views') return sortKey.value === 'views' ? '▼' : sortKey.value === 'views_asc' ? '▲' : ''
+  return sortKey.value === 'updated' ? '▼' : sortKey.value === 'updated_asc' ? '▲' : ''
+}
+
+function resetAndLoad() {
+  page.value = 1
+  loadArticles()
+}
+
+function changePage(nextPage) {
+  const clamped = Math.min(totalPages.value, Math.max(1, nextPage))
+  if (clamped === page.value) return
+  page.value = clamped
+  loadArticles()
+}
+
+// async function loadArticles() {
+//   const qs = new URLSearchParams({ status: statusFilter.value, limit: '200' })
+//   if (audienceFilter.value) qs.set('audience', audienceFilter.value)
+//   if (categoryFilter.value) qs.set('category', categoryFilter.value)
+//   // Gene - Dec, 17, 2026: Pass is_workflow query filter when selected
+//   if (workflowFilter.value !== '') qs.set('is_workflow', workflowFilter.value)
+//   if (qFilter.value.trim()) qs.set('q', qFilter.value.trim())
+//   const res = await apiRequest(`/api/v1/articles?${qs.toString()}`)
+//   articles.value = res.items || []
+//   selectedIds.value = []
+// }
+// Gene - Dec, 25, 2026: pass sort, pagination, and needs_review params to /api/v1/articles
 async function loadArticles() {
-  const qs = new URLSearchParams({ status: statusFilter.value, limit: '200' })
+  const qs = new URLSearchParams({
+    status: statusFilter.value,
+    sort: sortKey.value,
+    page: String(page.value),
+    limit: String(pageSize)
+  })
   if (audienceFilter.value) qs.set('audience', audienceFilter.value)
   if (categoryFilter.value) qs.set('category', categoryFilter.value)
-  // Gene - Dec, 17, 2026: Pass is_workflow query filter when selected
   if (workflowFilter.value !== '') qs.set('is_workflow', workflowFilter.value)
+  if (needsReviewOnly.value) qs.set('needs_review', 'true')
   if (qFilter.value.trim()) qs.set('q', qFilter.value.trim())
   const res = await apiRequest(`/api/v1/articles?${qs.toString()}`)
   articles.value = res.items || []
+  totalCount.value = Number(res.total ?? articles.value.length)
   selectedIds.value = []
 }
 
 function debouncedLoad() {
   clearTimeout(searchTimer)
-  searchTimer = setTimeout(loadArticles, 180)
+  searchTimer = setTimeout(resetAndLoad, 180)
 }
 
 async function runBulk(action) {

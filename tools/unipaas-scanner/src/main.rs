@@ -33,11 +33,22 @@ struct Cli {
     /// Also scan Prg_*.xml files not listed in Progs.xml
     #[arg(long, default_value_t = false)]
     include_orphans: bool,
+
+    // Gene - Dec, 25, 2026: cap Rayon worker threads on shared or constrained servers
+    /// Max worker threads for parallel program scanning (0 = Rayon default)
+    #[arg(long, default_value_t = 0)]
+    jobs: usize,
 }
 
 fn main() {
     let args = Cli::parse();
     let start = Instant::now();
+
+    if args.jobs > 0 {
+        let _ = rayon::ThreadPoolBuilder::new()
+            .num_threads(args.jobs)
+            .build_global();
+    }
 
     if !args.source.is_dir() {
         eprintln!("Error: source directory does not exist: {}", args.source.display());

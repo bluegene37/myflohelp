@@ -46,4 +46,15 @@ describe('stores/ui', () => {
     vi.advanceTimersByTime(2000)
     expect(ui.toasts).toHaveLength(0)
   })
+
+  it('supports manual dismissToast and warning/info types', () => {
+    vi.useFakeTimers()
+    const ui = useUiStore()
+    const id = ui.notify('Check links before publishing', 'warning', 5000)
+    expect(ui.toasts).toHaveLength(1)
+    expect(ui.toasts[0].type).toBe('warning')
+
+    ui.dismissToast(id)
+    expect(ui.toasts).toHaveLength(0)
+  })
 })

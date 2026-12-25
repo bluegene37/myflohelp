@@ -31,6 +31,16 @@
       </div>
 
       <div class="flex flex-wrap items-center gap-2">
+        <!-- Gene - Dec, 25, 2026: open side-by-side schema scan diff modal -->
+        <button
+          v-if="scan"
+          type="button"
+          @click="showDiffModal = true"
+          class="myflo-btn-secondary !text-xs"
+        >
+          <GitCompare class="h-3.5 w-3.5" />
+          Compare Scans
+        </button>
         <button
           v-if="scan"
           type="button"
@@ -1401,6 +1411,16 @@
                     <span v-if="columnDetail.column.is_pk_sql || columnDetail.column.is_pk_xml" class="rounded-full bg-[#ECF7F1] px-2.5 py-0.5 font-bold text-[#077349] border border-[#C8E9D7] dark:bg-[#173026] dark:border-[#1E332B] dark:text-[#72CA9B]">PK</span>
                     <span v-if="columnDetail.column.is_fk_sql" class="rounded-full bg-blue-100 px-2.5 py-0.5 font-bold text-blue-800 dark:bg-blue-950/60 dark:text-blue-300">FK</span>
                     <span v-if="columnDetail.column.nullable" class="rounded-full bg-slate-100 px-2 py-0.5 text-slate-600 dark:bg-slate-800 dark:text-slate-300">NULL</span>
+                    <!-- Gene - Dec, 25, 2026: open blast-radius impact checklist for this column -->
+                    <button
+                      type="button"
+                      @click="impactTarget = { tableId: columnDetail.table.id, columnId: columnDetail.column.id, title: `${columnDetail.table.name}.${columnDetail.column.name}` }"
+                      class="myflo-btn-secondary !py-1 !px-2 !text-[11px]"
+                      title="Open blast-radius impact report for this column"
+                    >
+                      <AlertTriangle class="h-3 w-3 text-amber-600 dark:text-amber-400" />
+                      <span>Impact</span>
+                    </button>
                     <!-- Gene - Dec 22, 2026: Copy column name and shareable deep link -->
                     <button
                       type="button"
@@ -1904,6 +1924,16 @@
                   <span v-else class="rounded-full bg-amber-50 px-2.5 py-0.5 font-semibold text-amber-800 border border-amber-200 dark:bg-amber-950/40 dark:border-amber-900 dark:text-amber-300">
                     No Primary Key
                   </span>
+                  <!-- Gene - Dec, 25, 2026: open blast-radius impact checklist for this table -->
+                  <button
+                    type="button"
+                    @click="impactTarget = { tableId: tableDetail.table.id, columnId: null, title: tableDetail.table.name }"
+                    class="myflo-btn-secondary !py-1 !px-2 !text-[11px]"
+                    title="Open blast-radius impact report for this table"
+                  >
+                    <AlertTriangle class="h-3 w-3 text-amber-600 dark:text-amber-400" />
+                    <span>Impact</span>
+                  </button>
                   <!-- Gene - Dec 22, 2026: Copy table name and shareable deep link -->
                   <button
                     type="button"
@@ -3842,6 +3872,21 @@
       :subtitle="historyFolder?.source_dir || ''"
       @close="historyFolder = null"
     />
+
+    <!-- Gene - Dec, 25, 2026: Lazy-loaded Schema Diff and Impact Report modals -->
+    <SchemaDiffModal
+      v-if="showDiffModal"
+      :open="showDiffModal"
+      @close="showDiffModal = false"
+    />
+    <SchemaImpactModal
+      v-if="impactTarget"
+      :open="Boolean(impactTarget)"
+      :table-id="impactTarget?.tableId"
+      :column-id="impactTarget?.columnId"
+      :title="impactTarget?.title || ''"
+      @close="impactTarget = null"
+    />
   </div>
 </template>
 
@@ -3852,6 +3897,8 @@ import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, reactive, r
 import { useRoute, useRouter } from 'vue-router'
 import {
   AlertCircle,
+  // Gene - Dec, 25, 2026: icons for Compare Scans and Impact Report actions
+  AlertTriangle,
   ArrowLeft,
   Check,
   CheckCircle2,
@@ -3867,6 +3914,7 @@ import {
   FolderOpen,
   FolderPlus,
   FolderSync,
+  GitCompare,
   History,
   LayoutGrid,
   Link,
@@ -3892,6 +3940,9 @@ import ProgramTaskTree from '@/components/studio/ProgramTaskTree.vue'
 import SchemaGraphCanvas from '@/components/studio/SchemaGraphCanvas.vue'
 // Gene - Dec 22, 2026: Inline child column tree and interactive column impact graph components
 const ColumnGraphCanvas = defineAsyncComponent(() => import('@/components/studio/ColumnGraphCanvas.vue'))
+// Gene - Dec, 25, 2026: Lazy-load SchemaDiffModal and SchemaImpactModal to keep Database Map lean
+const SchemaDiffModal = defineAsyncComponent(() => import('@/components/studio/SchemaDiffModal.vue'))
+const SchemaImpactModal = defineAsyncComponent(() => import('@/components/studio/SchemaImpactModal.vue'))
 import TableColumnTree from '@/components/studio/TableColumnTree.vue'
 // Gene - Dec 22, 2026: Reusable per-record audit history drawer
 import RecordHistoryDrawer from '@/components/shared/RecordHistoryDrawer.vue'
@@ -3914,6 +3965,9 @@ const programGridSearchRef = ref(null)
 const programMapSearchRef = ref(null)
 const sqlSearchRef = ref(null)
 const copiedKey = ref('')
+// Gene - Dec, 25, 2026: modal state for Schema Diff and Blast-Radius Impact Report
+const showDiffModal = ref(false)
+const impactTarget = ref(null)
 let copiedTimer = null
 let hydratingFromUrl = false
 let tablesHavePreviews = false

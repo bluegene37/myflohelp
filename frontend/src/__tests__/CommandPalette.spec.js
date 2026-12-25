@@ -64,4 +64,27 @@ describe('components/search/CommandPalette', () => {
     await input.trigger('keydown.esc')
     expect(search.paletteOpen).toBe(false)
   })
+
+  it('shows quick actions and recent searches when query is empty and runs quick action on Enter', async () => {
+    localStorage.clear()
+    const search = useSearchStore()
+    search.recordRecentSearch('invoices')
+    search.paletteOpen = true
+
+    const wrapper = mount(CommandPalette, {
+      global: {
+        stubs: { Teleport: true }
+      }
+    })
+    await flushPromises()
+
+    expect(wrapper.text()).toContain('Recent Searches')
+    expect(wrapper.text()).toContain('invoices')
+    expect(wrapper.text()).toContain('Browse All Guides')
+
+    const input = wrapper.find('input[type="text"]')
+    await input.trigger('keydown.enter')
+    expect(pushMock).toHaveBeenCalledWith('/search')
+    expect(search.paletteOpen).toBe(false)
+  })
 })

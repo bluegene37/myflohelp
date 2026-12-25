@@ -1,4 +1,5 @@
 <!-- Gene - Dec 22, 2026: Instant Ctrl+K Command Palette with MiniSearch fuzzy match and FTS5 snippets -->
+<!-- Gene - Dec, 25, 2026: add recent searches, quick actions, staff audience chips, and ARIA listbox keyboard nav -->
 <template>
   <Teleport to="body">
     <div
@@ -19,6 +20,10 @@
             ref="inputRef"
             v-model="query"
             type="text"
+            role="combobox"
+            aria-expanded="true"
+            aria-controls="cmd-palette-listbox"
+            :aria-activedescendant="activeOptionId"
             placeholder="Type keywords, screen key (e.g. JOBSCHEDULER), or topic..."
             class="w-full bg-transparent text-base text-[#10221B] placeholder-[#7B9288] focus:outline-none dark:text-[#EDF5F0]"
             @keydown.down.prevent="moveSelection(1)"
@@ -27,6 +32,15 @@
             @keydown.esc="search.closePalette()"
           />
           <span v-if="tookMs !== null" class="shrink-0 text-[11px] font-mono text-[#4B6359]">{{ tookMs }}ms</span>
+          <button
+            v-if="query"
+            type="button"
+            @click="query = ''"
+            aria-label="Clear query"
+            class="shrink-0 rounded-md px-1.5 py-0.5 text-[11px] font-medium text-[#4B6359] hover:bg-[#ECF7F1] dark:text-[#98B3A7]"
+          >
+            Clear
+          </button>
           <button
             type="button"
             @click="search.closePalette()"
@@ -37,50 +51,128 @@
           </button>
         </div>
 
-        <div class="max-h-[58vh] overflow-y-auto p-2">
-          <div v-if="!query.trim()" class="p-6 text-center text-sm text-[#4B6359] dark:text-[#98B3A7]">
-            Start typing for instant fuzzy results, or press Enter for full search.
-          </div>
-          <div v-else-if="combinedResults.length === 0 && !loadingDeep" class="p-6 text-center text-sm text-[#4B6359]">
-            No matching articles found for "{{ query }}".
-          </div>
-
+        <!-- Staff Audience Filter Pills -->
+        <div
+          v-if="auth.isAuthenticated && allowedAudiences.length > 1"
+          class="flex flex-wrap items-center gap-1.5 border-b border-[#E2EDE7] bg-[#F6FAF8]/80 px-4 py-2 text-[11px] dark:border-[#1E332B] dark:bg-[#0F1B17]"
+        >
+          <span class="font-semibold text-[#4B6359] dark:text-[#98B3A7] mr-1">Scope:</span>
           <button
-            v-for="(item, idx) in combinedResults"
-            :key="item.slug"
             type="button"
-            @click="navigateToItem(item)"
-            class="flex w-full flex-col gap-1 rounded-xl p-3 text-left transition"
-            :class="idx === activeIndex
-              ? 'bg-[#ECF7F1] ring-1 ring-[#0A8F5C]/40 dark:bg-[#173026]'
-              : 'hover:bg-[#F6FAF8] dark:hover:bg-[#182922]'"
+            @click="selectedAudience = ''"
+            class="rounded-full px-2.5 py-0.5 font-semibold transition"
+            :class="selectedAudience === ''
+              ? 'bg-[#0A8F5C] text-white'
+              : 'bg-white text-[#4B6359] border border-[#DCEAE2] hover:border-[#0A8F5C] dark:bg-[#121F1A] dark:border-[#1E332B] dark:text-[#98B3A7]'"
           >
-            <div class="flex items-center justify-between gap-2">
-              <span class="font-semibold text-sm text-[#10221B] dark:text-[#EDF5F0]">{{ item.title }}</span>
-              <div class="flex items-center gap-1.5 shrink-0">
-                <span
-                  v-if="item.audience !== 'public'"
-                  class="rounded px-1.5 py-0.5 text-[10px] font-bold uppercase bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-300"
+            All
+          </button>
+          <button
+            v-for="aud in allowedAudiences"
+            :key="aud"
+            type="button"
+            @click="selectedAudience = aud"
+            class="rounded-full px-2.5 py-0.5 font-semibold capitalize transition"
+            :class="selectedAudience === aud
+              ? 'bg-[#0A8F5C] text-white'
+              : 'bg-white text-[#4B6359] border border-[#DCEAE2] hover:border-[#0A8F5C] dark:bg-[#121F1A] dark:border-[#1E332B] dark:text-[#98B3A7]'"
+          >
+            {{ aud }}
+          </button>
+        </div>
+
+        <div ref="listRef" id="cmd-palette-listbox" role="listbox" class="max-h-[58vh] overflow-y-auto p-2 space-y-2">
+          <template v-if="!query.trim()">
+            <!-- Recent Searches -->
+            <div v-if="search.recentSearches.length" class="px-2 pt-1">
+              <div class="mb-1.5 flex items-center justify-between text-[10px] font-bold uppercase tracking-wider text-[#4B6359] dark:text-[#98B3A7]">
+                <span class="inline-flex items-center gap-1"><History class="h-3 w-3" /> Recent Searches</span>
+                <button type="button" @click="search.clearRecentSearches()" class="text-[#0A8F5C] hover:underline normal-case font-semibold">
+                  Clear
+                </button>
+              </div>
+              <div class="flex flex-wrap gap-1.5">
+                <button
+                  v-for="term in search.recentSearches"
+                  :key="term"
+                  type="button"
+                  @click="query = term"
+                  class="rounded-full border border-[#DCEAE2] bg-[#F6FAF8] px-2.5 py-1 text-xs font-medium text-[#10221B] hover:border-[#0A8F5C] hover:bg-[#ECF7F1] dark:border-[#1E332B] dark:bg-[#0B1411] dark:text-[#EDF5F0]"
                 >
-                  {{ item.audience }}
-                </span>
-                <span class="rounded-full bg-[#D4EFE0] px-2 py-0.5 text-[11px] font-medium text-[#077349] dark:bg-[#1E332B] dark:text-[#52B667]">
-                  {{ item.category_name }}
-                </span>
+                  {{ term }}
+                </button>
               </div>
             </div>
-            <div
-              v-if="item.snippetHtml"
-              class="text-xs text-[#4B6359] line-clamp-2 dark:text-[#98B3A7]"
-              v-html="item.snippetHtml"
-            ></div>
-            <div v-else-if="item.summary" class="text-xs text-[#4B6359] line-clamp-1 dark:text-[#98B3A7]">
-              {{ item.summary }}
+
+            <!-- Quick Actions -->
+            <div class="px-1 pt-1">
+              <div class="px-2 pb-1 text-[10px] font-bold uppercase tracking-wider text-[#4B6359] dark:text-[#98B3A7]">
+                Quick Actions
+              </div>
+              <button
+                v-for="(act, idx) in quickActions"
+                :key="act.id"
+                :id="`cmd-opt-${idx}`"
+                role="option"
+                :aria-selected="idx === activeIndex"
+                type="button"
+                @click="runQuickAction(act)"
+                class="flex w-full items-center justify-between gap-2 rounded-xl px-3 py-2 text-left text-xs transition"
+                :class="idx === activeIndex
+                  ? 'bg-[#ECF7F1] ring-1 ring-[#0A8F5C]/40 dark:bg-[#173026]'
+                  : 'hover:bg-[#F6FAF8] dark:hover:bg-[#182922]'"
+              >
+                <span class="font-semibold text-[#10221B] dark:text-[#EDF5F0]">{{ act.label }}</span>
+                <span class="text-[11px] text-[#4B6359] dark:text-[#98B3A7]">{{ act.hint }}</span>
+              </button>
             </div>
-            <div v-if="item.matched_section" class="text-[11px] font-medium text-[#0A8F5C]">
-              Jump to section: § {{ item.matched_section.text }}
+          </template>
+
+          <template v-else>
+            <div v-if="combinedResults.length === 0 && !loadingDeep" class="p-6 text-center text-sm text-[#4B6359]">
+              No matching articles found for "{{ query }}".
             </div>
-          </button>
+
+            <button
+              v-for="(item, idx) in combinedResults"
+              :key="item.slug"
+              :id="`cmd-opt-${idx}`"
+              role="option"
+              :aria-selected="idx === activeIndex"
+              type="button"
+              @click="navigateToItem(item)"
+              class="flex w-full flex-col gap-1 rounded-xl p-3 text-left transition"
+              :class="idx === activeIndex
+                ? 'bg-[#ECF7F1] ring-1 ring-[#0A8F5C]/40 dark:bg-[#173026]'
+                : 'hover:bg-[#F6FAF8] dark:hover:bg-[#182922]'"
+            >
+              <div class="flex items-center justify-between gap-2">
+                <span class="font-semibold text-sm text-[#10221B] dark:text-[#EDF5F0]">{{ item.title }}</span>
+                <div class="flex items-center gap-1.5 shrink-0">
+                  <span
+                    v-if="item.audience !== 'public'"
+                    class="rounded px-1.5 py-0.5 text-[10px] font-bold uppercase bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-300"
+                  >
+                    {{ item.audience }}
+                  </span>
+                  <span class="rounded-full bg-[#D4EFE0] px-2 py-0.5 text-[11px] font-medium text-[#077349] dark:bg-[#1E332B] dark:text-[#52B667]">
+                    {{ item.category_name }}
+                  </span>
+                </div>
+              </div>
+              <div
+                v-if="item.snippetHtml"
+                class="text-xs text-[#4B6359] line-clamp-2 dark:text-[#98B3A7]"
+                v-html="item.snippetHtml"
+              ></div>
+              <div v-else-if="item.summary" class="text-xs text-[#4B6359] line-clamp-1 dark:text-[#98B3A7]">
+                {{ item.summary }}
+              </div>
+              <div v-if="item.matched_section" class="text-[11px] font-medium text-[#0A8F5C]">
+                Jump to section: § {{ item.matched_section.text }}
+              </div>
+            </button>
+          </template>
         </div>
 
         <div class="flex items-center justify-between border-t border-[#E2EDE7] bg-[#F6FAF8] px-4 py-2 text-[11px] text-[#4B6359] dark:border-[#1E332B] dark:bg-[#0B1411] dark:text-[#98B3A7]">
@@ -96,17 +188,24 @@
 
 <script setup>
 // Gene - Dec 12, 2026: Hybrid Tier-1 MiniSearch + Tier-2 FTS5 Command Palette
+// Gene - Dec, 25, 2026: add recent searches, quick actions, audience scope pills, and scroll-into-view
 import DOMPurify from 'dompurify'
 import { computed, nextTick, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
-import { Search, X } from 'lucide-vue-next'
+import { History, Search, X } from 'lucide-vue-next'
+import { useAuthStore } from '@/stores/auth'
 import { useSearchStore } from '@/stores/search'
+import { useUiStore } from '@/stores/ui'
 
+const auth = useAuthStore()
 const search = useSearchStore()
+const ui = useUiStore()
 const router = useRouter()
 
 const inputRef = ref(null)
+const listRef = ref(null)
 const query = ref('')
+const selectedAudience = ref('')
 const ftsResults = ref([])
 const fuzzyResults = ref([])
 const tookMs = ref(null)
@@ -114,6 +213,31 @@ const loadingDeep = ref(false)
 const activeIndex = ref(0)
 
 let debounceTimer = null
+
+const allowedAudiences = computed(() => {
+  const list = auth.user?.audiences
+  return Array.isArray(list) && list.length ? list : ['public']
+})
+
+const quickActions = computed(() => {
+  const actions = [
+    { id: 'browse', label: 'Browse All Guides', hint: '/search', run: () => router.push('/search') },
+    { id: 'workflows', label: 'Workflows & Diagrams', hint: '/workflows', run: () => router.push('/workflows') },
+    {
+      id: 'theme',
+      label: ui.dark ? 'Switch to Light Mode' : 'Switch to Dark Mode',
+      hint: 'Appearance',
+      run: () => ui.toggleDark()
+    }
+  ]
+  if (auth.isAuthenticated) {
+    actions.push({ id: 'studio', label: 'Open Authoring Studio', hint: '/studio', run: () => router.push('/studio') })
+    if (auth.canEdit) {
+      actions.push({ id: 'new-guide', label: 'Create New Guide', hint: '/studio/editor', run: () => router.push('/studio/editor') })
+    }
+  }
+  return actions
+})
 
 const combinedResults = computed(() => {
   if (ftsResults.value.length > 0) {
@@ -128,14 +252,12 @@ const combinedResults = computed(() => {
   }))
 })
 
-watch(() => search.paletteOpen, (open) => {
-  if (open) {
-    activeIndex.value = 0
-    nextTick(() => inputRef.value?.focus())
-  }
+const activeOptionId = computed(() => {
+  const len = query.value.trim() ? combinedResults.value.length : quickActions.value.length
+  return len > 0 ? `cmd-opt-${activeIndex.value}` : undefined
 })
 
-watch(query, (val) => {
+function runSearch(val) {
   activeIndex.value = 0
   if (!val.trim()) {
     fuzzyResults.value = []
@@ -143,33 +265,65 @@ watch(query, (val) => {
     tookMs.value = null
     return
   }
-  fuzzyResults.value = search.fuzzySuggest(val, 8)
+  fuzzyResults.value = search.fuzzySuggest(val, 8, selectedAudience.value)
   clearTimeout(debounceTimer)
   debounceTimer = setTimeout(async () => {
     loadingDeep.value = true
     try {
-      const res = await search.deepSearch({ q: val, limit: 10 })
+      const res = await search.deepSearch({
+        q: val,
+        audience: selectedAudience.value || undefined,
+        limit: 10
+      })
       ftsResults.value = res.items || []
       tookMs.value = res.took_ms ?? null
     } finally {
       loadingDeep.value = false
     }
   }, 90)
+}
+
+watch(() => search.paletteOpen, (open) => {
+  if (open) {
+    activeIndex.value = 0
+    nextTick(() => inputRef.value?.focus())
+  }
+})
+
+watch([query, selectedAudience], ([val]) => {
+  runSearch(val)
 })
 
 function moveSelection(delta) {
-  const len = combinedResults.value.length
+  const len = query.value.trim() ? combinedResults.value.length : quickActions.value.length
   if (!len) return
   activeIndex.value = (activeIndex.value + delta + len) % len
+  nextTick(() => {
+    const activeEl = listRef.value?.querySelector(`#cmd-opt-${activeIndex.value}`)
+    activeEl?.scrollIntoView?.({ block: 'nearest' })
+  })
+}
+
+function runQuickAction(act) {
+  search.closePalette()
+  act.run()
 }
 
 function navigateToItem(item) {
+  if (query.value.trim()) {
+    search.recordRecentSearch(query.value)
+  }
   search.closePalette()
   const hash = item.matched_section?.id ? `#${item.matched_section.id}` : ''
   router.push(`/docs/${item.slug}${hash}`)
 }
 
 function openSelected() {
+  if (!query.value.trim()) {
+    const act = quickActions.value[activeIndex.value]
+    if (act) runQuickAction(act)
+    return
+  }
   if (combinedResults.value[activeIndex.value]) {
     navigateToItem(combinedResults.value[activeIndex.value])
   } else if (query.value.trim()) {
@@ -179,7 +333,13 @@ function openSelected() {
 
 function goFullSearch() {
   const qVal = query.value.trim()
+  if (qVal) {
+    search.recordRecentSearch(qVal)
+  }
   search.closePalette()
-  router.push({ path: '/search', query: qVal ? { q: qVal } : {} })
+  const qObj = {}
+  if (qVal) qObj.q = qVal
+  if (selectedAudience.value) qObj.audience = selectedAudience.value
+  router.push({ path: '/search', query: qObj })
 }
 </script>

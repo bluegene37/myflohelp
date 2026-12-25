@@ -576,6 +576,21 @@
           </div>
 
           <div class="flex-1 overflow-y-auto p-5 space-y-4">
+            <!-- Gene - Dec, 25, 2026: optimistic locking conflict banner with reload and force-overwrite actions -->
+            <div
+              v-if="conflictNotice"
+              class="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-300 bg-amber-50 px-3.5 py-2.5 text-amber-900 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-200"
+            >
+              <span>{{ conflictNotice }}</span>
+              <div class="flex items-center gap-2">
+                <button type="button" @click="reloadEditingLatest" class="myflo-btn-secondary !py-1 !px-2.5 !text-[11px]">
+                  Reload Latest
+                </button>
+                <button type="button" @click="saveItem(true)" class="rounded-lg bg-amber-600 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-amber-700">
+                  Overwrite Anyway
+                </button>
+              </div>
+            </div>
             <div class="grid gap-3 sm:grid-cols-2">
               <div>
                 <label class="block font-semibold mb-1">Title</label>
@@ -976,8 +991,11 @@ function openCreateModal() {
 
 function openEditModal(item) {
   editTab.value = 'content'
+  // Gene - Dec, 25, 2026: clear prior conflict notice and track edit_version for optimistic locking
+  conflictNotice.value = ''
   editing.value = {
     id: item.id,
+    edit_version: item.edit_version || 1,
     title: item.title,
     section: item.section,
     subcategory: item.subcategory || '',
@@ -1011,9 +1029,71 @@ function loadStarterDiagram() {
   editing.value.diagram_code = JSON.stringify(STARTER_WORKFLOW, null, 2)
 }
 
-async function saveItem() {
+// async function saveItem() {
+//   if (!editing.value) return
+//   saving.value = true
+//   try {
+//     const payload = {
+//       title: editing.value.title.trim(),
+//       section: editing.value.section,
+//       subcategory: editing.value.subcategory.trim(),
+//       summary: editing.value.summary.trim(),
+//       content_md: editing.value.content_md,
+//       code_snippet: editing.value.code_snippet,
+//       code_language: editing.value.code_language,
+//       diagram_kind: editing.value.diagram_kind,
+//       diagram_code: editing.value.diagram_kind ? editing.value.diagram_code : '',
+//       tags: editing.value.tagsText
+//         .split(',')
+//         .map((t) => t.trim())
+//         .filter(Boolean),
+//       is_pinned: Boolean(editing.value.is_pinned),
+//       subtasks: editing.value.subtasks
+//         .filter((st) => st.title && st.title.trim())
+//         .map((st, idx) => ({
+//           id: st.id || null,
+//           title: st.title.trim(),
+//           details: (st.details || '').trim(),
+//           command_hint: (st.command_hint || '').trim(),
+//           is_done: Boolean(st.is_done),
+//           sort_order: (idx + 1) * 10
+//         }))
+//     }
+//     const saved = editing.value.id
+//       ? await apiRequest(`/api/v1/dev-playbook/${editing.value.id}`, { method: 'PATCH', body: payload })
+//       : await apiRequest('/api/v1/dev-playbook', { method: 'POST', body: payload })
+//
+//     ui.notify(editing.value.id ? 'Playbook item updated' : 'Playbook item created')
+//     editing.value = null
+//     await loadItems()
+//     if (activeItem.value && activeItem.value.id === saved.id) {
+//       activeItem.value = saved
+//     }
+//   } catch (err) {
+//     ui.notify(err?.message || 'Unable to save playbook item', 'error')
+//   } finally {
+//     saving.value = false
+//   }
+// }
+// Gene - Dec, 25, 2026: send expected_version on PATCH and surface 409 conflicts with reload/overwrite
+const conflictNotice = ref('')
+
+async function reloadEditingLatest() {
+  if (!editing.value?.id) return
+  try {
+    const fresh = await apiRequest(`/api/v1/dev-playbook/${editing.value.id}`)
+    openEditModal(fresh)
+    ui.notify('Loaded latest playbook version', 'info')
+  } catch (err) {
+    ui.notify(err?.message || 'Unable to reload latest item', 'error')
+  }
+}
+
+async function saveItem(forceOverwrite = false) {
   if (!editing.value) return
+  const force = forceOverwrite === true
   saving.value = true
+  conflictNotice.value = ''
   try {
     const payload = {
       title: editing.value.title.trim(),
@@ -1041,18 +1121,26 @@ async function saveItem() {
           sort_order: (idx + 1) * 10
         }))
     }
+    if (editing.value.id && !force && editing.value.edit_version) {
+      payload.expected_version = editing.value.edit_version
+    }
     const saved = editing.value.id
       ? await apiRequest(`/api/v1/dev-playbook/${editing.value.id}`, { method: 'PATCH', body: payload })
       : await apiRequest('/api/v1/dev-playbook', { method: 'POST', body: payload })
 
     ui.notify(editing.value.id ? 'Playbook item updated' : 'Playbook item created')
     editing.value = null
+    conflictNotice.value = ''
     await loadItems()
     if (activeItem.value && activeItem.value.id === saved.id) {
       activeItem.value = saved
     }
   } catch (err) {
-    ui.notify(err?.message || 'Unable to save playbook item', 'error')
+    if (err?.status === 409) {
+      conflictNotice.value = err?.message || 'This playbook item was updated in another session.'
+    } else {
+      ui.notify(err?.message || 'Unable to save playbook item', 'error')
+    }
   } finally {
     saving.value = false
   }

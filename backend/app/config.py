@@ -101,6 +101,9 @@ class Settings(BaseSettings):
     myflo_schema_scanner_bin: str = ""
     myflo_schema_sql_server: str = "localhost"
     myflo_schema_sql_database: str = "myFLODemo"
+    # Gene - Dec, 25, 2026: configurable Rust scanner thread cap (0 = auto) and sqlcmd timeout
+    myflo_schema_scanner_jobs: int = 0
+    myflo_schema_sql_timeout_sec: int = 90
 
     _jwt_secret_is_ephemeral: bool = PrivateAttr(default=False)
 

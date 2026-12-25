@@ -103,20 +103,99 @@
             <span class="hidden sm:inline">Staff Login</span>
           </RouterLink>
         </template>
+
+        <!-- Gene - Dec, 25, 2026: mobile menu button exposing Browse All and Workflows on narrow screens -->
+        <button
+          type="button"
+          @click="mobileMenuOpen = !mobileMenuOpen"
+          :aria-expanded="mobileMenuOpen"
+          aria-label="Toggle navigation menu"
+          class="lg:hidden rounded-lg p-2 text-[#4B6359] hover:bg-[#ECF7F1] hover:text-[#0A8F5C] dark:text-[#98B3A7] dark:hover:bg-[#121F1A]"
+        >
+          <X v-if="mobileMenuOpen" class="h-4 w-4" />
+          <Menu v-else class="h-4 w-4" />
+        </button>
       </div>
     </div>
+
+    <!-- Gene - Dec, 25, 2026: responsive mobile navigation dropdown panel -->
+    <nav
+      v-if="mobileMenuOpen"
+      aria-label="Mobile navigation"
+      class="lg:hidden border-t border-[#E2EDE7] bg-white px-4 py-3 space-y-1 text-sm shadow-lg dark:border-[#1E332B] dark:bg-[#0B1411]"
+    >
+      <RouterLink
+        to="/"
+        @click="mobileMenuOpen = false"
+        class="flex items-center gap-2 rounded-lg px-3 py-2 font-medium text-[#10221B] hover:bg-[#ECF7F1] hover:text-[#0A8F5C] dark:text-[#EDF5F0] dark:hover:bg-[#121F1A]"
+      >
+        <Home class="h-4 w-4 text-[#0A8F5C]" />
+        Help Center Home
+      </RouterLink>
+      <RouterLink
+        to="/search"
+        @click="mobileMenuOpen = false"
+        class="flex items-center gap-2 rounded-lg px-3 py-2 font-medium text-[#10221B] hover:bg-[#ECF7F1] hover:text-[#0A8F5C] dark:text-[#EDF5F0] dark:hover:bg-[#121F1A]"
+      >
+        <BookOpen class="h-4 w-4 text-[#0A8F5C]" />
+        Browse All Guides
+      </RouterLink>
+      <RouterLink
+        to="/workflows"
+        @click="mobileMenuOpen = false"
+        class="flex items-center gap-2 rounded-lg px-3 py-2 font-medium text-[#10221B] hover:bg-[#ECF7F1] hover:text-[#0A8F5C] dark:text-[#EDF5F0] dark:hover:bg-[#121F1A]"
+      >
+        <Workflow class="h-4 w-4 text-[#0A8F5C]" />
+        Workflows &amp; Diagrams
+      </RouterLink>
+      <RouterLink
+        v-if="auth.isAuthenticated"
+        to="/studio"
+        @click="mobileMenuOpen = false"
+        class="flex items-center gap-2 rounded-lg px-3 py-2 font-semibold text-[#0A8F5C] hover:bg-[#ECF7F1] dark:text-[#52B667] dark:hover:bg-[#121F1A]"
+      >
+        <LayoutDashboard class="h-4 w-4" />
+        Authoring Studio
+      </RouterLink>
+      <RouterLink
+        v-else
+        to="/login"
+        @click="mobileMenuOpen = false"
+        class="flex items-center gap-2 rounded-lg px-3 py-2 font-medium text-[#10221B] hover:bg-[#ECF7F1] hover:text-[#0A8F5C] dark:text-[#EDF5F0] dark:hover:bg-[#121F1A]"
+      >
+        <LogIn class="h-4 w-4 text-[#0A8F5C]" />
+        Staff Login
+      </RouterLink>
+    </nav>
   </header>
 </template>
 
 <script setup>
 // Gene - Dec 12, 2026: TopNav logic
 // Gene - Dec 22, 2026: Remove unused Sparkles icon after removing Ask AI
-import { LayoutDashboard, LogIn, Moon, Search, Sun, Workflow } from 'lucide-vue-next'
+// import { LayoutDashboard, LogIn, Moon, Search, Sun, Workflow } from 'lucide-vue-next'
+// Gene - Dec, 25, 2026: add mobile menu toggle state and icons
+import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { useRoute } from 'vue-router'
+import { BookOpen, Home, LayoutDashboard, LogIn, Menu, Moon, Search, Sun, Workflow, X } from 'lucide-vue-next'
 import { useAuthStore } from '@/stores/auth'
 import { useSearchStore } from '@/stores/search'
 import { useUiStore } from '@/stores/ui'
 
+const route = useRoute()
 const auth = useAuthStore()
 const search = useSearchStore()
 const ui = useUiStore()
+const mobileMenuOpen = ref(false)
+
+watch(() => route.fullPath, () => {
+  mobileMenuOpen.value = false
+})
+
+function handleKeydown(e) {
+  if (e.key === 'Escape') mobileMenuOpen.value = false
+}
+
+onMounted(() => window.addEventListener('keydown', handleKeydown))
+onBeforeUnmount(() => window.removeEventListener('keydown', handleKeydown))
 </script>

@@ -1,5 +1,6 @@
 # Gene - Dec 12, 2026: Sub-20ms SQLite FTS5 BM25 search + client MiniSearch index endpoints
 from datetime import datetime, timedelta, timezone
+from difflib import SequenceMatcher
 import json
 import re
 import time
@@ -8,7 +9,9 @@ from typing import Any
 # Gene - Dec, 25, 2026: import Response and weak ETag helper for client search index caching
 from fastapi import APIRouter, Depends, Query, Request, Response
 from ..auth import allowed_audiences_for_user, get_current_user_optional
-from ..database import get_db, utc_now_iso
+# from ..database import get_db, utc_now_iso
+# Gene - Dec, 25, 2026: auto-promote due scheduled articles before search queries and index generation
+from ..database import get_db, promote_due_scheduled_articles, utc_now_iso
 from ..http_cache import build_weak_etag, check_not_modified
 # Gene - Dec, 25, 2026: throttle public search_logs writes and prune stale entries periodically
 from ..rate_limit import search_log_limiter
@@ -26,6 +29,94 @@ def _build_fts_query(raw_q: str) -> str:
     return " AND ".join(parts)
 
 
+# Gene - Dec, 25, 2026: fuzzy single-word and typo fallback when FTS5 strict/OR queries return zero rows
+def _fuzzy_fallback_rows(
+    conn,
+    q_tokens: list[str],
+    target_audiences: list[str],
+    extra_sql: str,
+    extra_params: list[Any],
+) -> list[dict[str, Any]]:
+    if not q_tokens:
+        return []
+    aud_placeholders = ",".join("?" for _ in target_audiences)
+    candidates = conn.execute(
+        f"""
+        SELECT a.id, a.slug, a.title, a.summary, a.audience, a.doc_type, a.source_year,
+               a.updated_at, a.view_count, a.toc_json, a.tags_json,
+               c.name AS category_name, c.slug AS category_slug
+        FROM articles a
+        LEFT JOIN categories c ON c.id = a.category_id
+        WHERE a.status = 'published'
+          AND a.audience IN ({aud_placeholders})
+          {extra_sql}
+        ORDER BY a.updated_at DESC
+        LIMIT 500
+        """,
+        (*target_audiences, *extra_params),
+    ).fetchall()
+    if not candidates:
+        return []
+
+    cand_ids = [int(r["id"]) for r in candidates]
+    ph = ",".join("?" for _ in cand_ids)
+    sk_map: dict[int, list[str]] = {}
+    for sr in conn.execute(
+        f"SELECT article_id, screen_key FROM article_screen_keys WHERE article_id IN ({ph})",
+        cand_ids,
+    ).fetchall():
+        sk_map.setdefault(int(sr["article_id"]), []).append(sr["screen_key"])
+
+    scored: list[tuple[float, dict[str, Any]]] = []
+    for r in candidates:
+        try:
+            tags = json.loads(r["tags_json"] or "[]")
+        except json.JSONDecodeError:
+            tags = []
+        hay_words = re.findall(
+            r"[a-z0-9]+",
+            f"{r['title']} {r['summary']} {' '.join(str(t) for t in tags)} {' '.join(sk_map.get(int(r['id']), []))}".lower(),
+        )
+        if not hay_words:
+            continue
+        best_sum = 0.0
+        matched_tokens = 0
+        for tok in q_tokens[:6]:
+            best_tok = 0.0
+            for hw in hay_words:
+                if tok in hw:
+                    best_tok = max(best_tok, 0.95)
+                    break
+                if len(tok) >= 3 and abs(len(tok) - len(hw)) <= 3:
+                    ratio = SequenceMatcher(None, tok, hw).ratio()
+                    if ratio > best_tok:
+                        best_tok = ratio
+            if best_tok >= 0.72:
+                matched_tokens += 1
+                best_sum += best_tok
+        if matched_tokens > 0:
+            row_dict = dict(r)
+            row_dict["body_snippet"] = r["summary"] or ""
+            row_dict["rank_score"] = -best_sum
+            scored.append((best_sum, row_dict))
+
+    scored.sort(key=lambda pair: (-pair[0], pair[1]["updated_at"] or ""), reverse=False)
+    return [pair[1] for pair in scored]
+
+
+# @router.get("")
+# def search_articles(
+#     request: Request,
+#     q: str = Query(default="", max_length=200),
+#     category: str | None = None,
+#     doc_type: str | None = None,
+#     audience: str | None = None,
+#     year: int | None = None,
+#     limit: int = Query(default=25, ge=1, le=100),
+#     user=Depends(get_current_user_optional),
+#     conn=Depends(get_db),
+# ):
+# Gene - Dec, 25, 2026: add page, sort, true total, full facets (including years), and single-word fuzzy fallback
 @router.get("")
 def search_articles(
     request: Request,
@@ -34,21 +125,40 @@ def search_articles(
     doc_type: str | None = None,
     audience: str | None = None,
     year: int | None = None,
+    sort: str = Query(default="relevance"),
+    page: int = Query(default=1, ge=1),
     limit: int = Query(default=25, ge=1, le=100),
     user=Depends(get_current_user_optional),
     conn=Depends(get_db),
 ):
     started = time.perf_counter()
+    promote_due_scheduled_articles(conn)
     allowed = allowed_audiences_for_user(user)
     if audience and audience not in allowed:
-        return {"items": [], "total": 0, "facets": {}, "took_ms": 0.0}
+        return {
+            "items": [],
+            "total": 0,
+            "page": page,
+            "limit": limit,
+            "facets": {"categories": {}, "doc_types": {}, "audiences": {}, "years": {}},
+            "fuzzy_fallback": False,
+            "took_ms": 0.0,
+        }
 
     target_audiences = [audience] if audience else allowed
     aud_placeholders = ",".join("?" for _ in target_audiences)
 
     fts_expr = _build_fts_query(q)
     if not fts_expr:
-        return {"items": [], "total": 0, "facets": {}, "took_ms": 0.0}
+        return {
+            "items": [],
+            "total": 0,
+            "page": page,
+            "limit": limit,
+            "facets": {"categories": {}, "doc_types": {}, "audiences": {}, "years": {}},
+            "fuzzy_fallback": False,
+            "took_ms": 0.0,
+        }
 
     extra_filters = []
     extra_params: list[Any] = []
@@ -63,11 +173,18 @@ def search_articles(
         extra_params.append(year)
 
     extra_sql = (" AND " + " AND ".join(extra_filters)) if extra_filters else ""
+    order_map = {
+        "updated": "a.updated_at DESC, rank_score ASC",
+        "popular": "a.view_count DESC, rank_score ASC",
+        "title": "LOWER(a.title) ASC, rank_score ASC",
+    }
+    order_sql = order_map.get(sort, "rank_score ASC, a.updated_at DESC")
+    candidate_cap = 500
 
-    rows = conn.execute(
+    rows: list[Any] = conn.execute(
         f"""
         SELECT a.id, a.slug, a.title, a.summary, a.audience, a.doc_type, a.source_year,
-               a.updated_at, a.toc_json, a.tags_json,
+               a.updated_at, a.view_count, a.toc_json, a.tags_json,
                c.name AS category_name, c.slug AS category_slug,
                snippet(articles_fts, 6, '<mark>', '</mark>', ' ... ', 28) AS body_snippet,
                snippet(articles_fts, 1, '<mark>', '</mark>', '', 16) AS title_highlight,
@@ -79,19 +196,22 @@ def search_articles(
           AND a.status = 'published'
           AND a.audience IN ({aud_placeholders})
           {extra_sql}
-        ORDER BY rank_score ASC
+        ORDER BY {order_sql}
         LIMIT ?
         """,
-        (fts_expr, *target_audiences, *extra_params, limit),
+        (fts_expr, *target_audiences, *extra_params, candidate_cap),
     ).fetchall()
 
-    # Fallback OR-search if strict AND yields zero matches (handles multi-word typos/synonyms gracefully)
-    if not rows and len(re.findall(r"[a-zA-Z0-9]+", q)) > 1:
-        or_expr = " OR ".join(f'"{t}"*' for t in re.findall(r"[a-zA-Z0-9]+", q)[:8])
+    q_tokens = [t.lower() for t in re.findall(r"[a-zA-Z0-9]+", q)]
+    fuzzy_fallback = False
+
+    # Fallback OR-search if strict AND yields zero matches (handles multi-word typos/synonyms)
+    if not rows and len(q_tokens) > 1:
+        or_expr = " OR ".join(f'"{t}"*' for t in q_tokens[:8])
         rows = conn.execute(
             f"""
             SELECT a.id, a.slug, a.title, a.summary, a.audience, a.doc_type, a.source_year,
-                   a.updated_at, a.toc_json, a.tags_json,
+                   a.updated_at, a.view_count, a.toc_json, a.tags_json,
                    c.name AS category_name, c.slug AS category_slug,
                    snippet(articles_fts, 6, '<mark>', '</mark>', ' ... ', 28) AS body_snippet,
                    -- Gene - Dec 15, 2026: Match primary query column indices and 7 bm25 weights (article_id is col 0)
@@ -104,19 +224,45 @@ def search_articles(
               AND a.status = 'published'
               AND a.audience IN ({aud_placeholders})
               {extra_sql}
-            ORDER BY rank_score ASC
+            ORDER BY {order_sql}
             LIMIT ?
             """,
-            (or_expr, *target_audiences, *extra_params, limit),
+            (or_expr, *target_audiences, *extra_params, candidate_cap),
         ).fetchall()
 
-    q_tokens = [t.lower() for t in re.findall(r"[a-zA-Z0-9]+", q)]
-    items: list[dict[str, Any]] = []
+    # Single-word or zero-hit fuzzy similarity fallback
+    if not rows and q_tokens:
+        fuzzy_rows = _fuzzy_fallback_rows(conn, q_tokens, target_audiences, extra_sql, extra_params)
+        if fuzzy_rows:
+            fuzzy_fallback = True
+            if sort == "updated":
+                fuzzy_rows.sort(key=lambda r: r.get("updated_at") or "", reverse=True)
+            elif sort == "popular":
+                fuzzy_rows.sort(key=lambda r: int(r.get("view_count") or 0), reverse=True)
+            elif sort == "title":
+                fuzzy_rows.sort(key=lambda r: (r.get("title") or "").lower())
+            rows = fuzzy_rows
+
     facet_categories: dict[str, int] = {}
     facet_doc_types: dict[str, int] = {}
     facet_audiences: dict[str, int] = {}
+    facet_years: dict[str, int] = {}
 
     for r in rows:
+        cat_slug = r["category_slug"] or "general"
+        facet_categories[cat_slug] = facet_categories.get(cat_slug, 0) + 1
+        facet_doc_types[r["doc_type"]] = facet_doc_types.get(r["doc_type"], 0) + 1
+        facet_audiences[r["audience"]] = facet_audiences.get(r["audience"], 0) + 1
+        if r["source_year"]:
+            yr_key = str(r["source_year"])
+            facet_years[yr_key] = facet_years.get(yr_key, 0) + 1
+
+    total = len(rows)
+    offset = (page - 1) * limit
+    paged_rows = rows[offset : offset + limit]
+
+    items: list[dict[str, Any]] = []
+    for r in paged_rows:
         try:
             toc = json.loads(r["toc_json"] or "[]")
         except json.JSONDecodeError:
@@ -129,10 +275,6 @@ def search_articles(
                 break
 
         cat_slug = r["category_slug"] or "general"
-        facet_categories[cat_slug] = facet_categories.get(cat_slug, 0) + 1
-        facet_doc_types[r["doc_type"]] = facet_doc_types.get(r["doc_type"], 0) + 1
-        facet_audiences[r["audience"]] = facet_audiences.get(r["audience"], 0) + 1
-
         items.append(
             {
                 "id": r["id"],
@@ -158,10 +300,10 @@ def search_articles(
     #     )
     # Gene - Dec, 25, 2026: throttle search_logs inserts per IP and prune rows older than 180 days
     global _search_log_writes
-    if q.strip() and search_log_limiter.allow(request):
+    if q.strip() and page == 1 and search_log_limiter.allow(request):
         conn.execute(
             "INSERT INTO search_logs (query, result_count, audience_scope, created_at) VALUES (?, ?, ?, ?)",
-            (q.strip()[:200], len(items), ",".join(target_audiences), utc_now_iso()),
+            (q.strip()[:200], total, ",".join(target_audiences), utc_now_iso()),
         )
         _search_log_writes += 1
         if _search_log_writes % 200 == 0:
@@ -171,12 +313,16 @@ def search_articles(
     took_ms = round((time.perf_counter() - started) * 1000, 2)
     return {
         "items": items,
-        "total": len(items),
+        "total": total,
+        "page": page,
+        "limit": limit,
         "facets": {
             "categories": facet_categories,
             "doc_types": facet_doc_types,
             "audiences": facet_audiences,
+            "years": facet_years,
         },
+        "fuzzy_fallback": fuzzy_fallback,
         "took_ms": took_ms,
     }
 
@@ -192,6 +338,7 @@ def client_search_index(
     conn=Depends(get_db),
 ):
     """Compact audience-scoped index payload for instant client-side MiniSearch autocomplete."""
+    promote_due_scheduled_articles(conn)
     allowed = allowed_audiences_for_user(user)
     placeholders = ",".join("?" for _ in allowed)
 

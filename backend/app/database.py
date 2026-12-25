@@ -168,7 +168,11 @@ CREATE TABLE IF NOT EXISTS articles (
     published_at TEXT,
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL,
-    view_count INTEGER NOT NULL DEFAULT 0
+    view_count INTEGER NOT NULL DEFAULT 0,
+    -- Gene - Dec, 25, 2026: optimistic edit version, review cycle due date, and scheduled auto-publish timestamp
+    edit_version INTEGER NOT NULL DEFAULT 1,
+    review_due_at TEXT,
+    scheduled_publish_at TEXT
 );
 
 CREATE INDEX IF NOT EXISTS idx_articles_status_audience ON articles(status, audience);
@@ -735,8 +739,40 @@ CREATE TABLE IF NOT EXISTS dev_playbook_items (
     updated_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
     updated_by_name TEXT NOT NULL DEFAULT '',
     created_at TEXT NOT NULL,
-    updated_at TEXT NOT NULL
+    updated_at TEXT NOT NULL,
+    -- Gene - Dec, 25, 2026: optimistic edit lock version for Dev Playbook items
+    edit_version INTEGER NOT NULL DEFAULT 1
 );
+
+-- Gene - Dec, 25, 2026: FTS5 index for ranked full-text search across Dev Playbook items and subtasks
+CREATE VIRTUAL TABLE IF NOT EXISTS dev_playbook_fts USING fts5(
+    item_id UNINDEXED,
+    title,
+    subcategory,
+    summary,
+    content_md,
+    code_snippet,
+    tags,
+    subtasks,
+    tokenize='porter unicode61'
+);
+
+-- Gene - Dec, 25, 2026: compact zlib-compressed scan digests for side-by-side schema diffing without bloating SQLite
+CREATE TABLE IF NOT EXISTS schema_scan_digests (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    scan_id INTEGER,
+    label TEXT NOT NULL DEFAULT '',
+    source_dir TEXT NOT NULL DEFAULT '',
+    sql_server TEXT NOT NULL DEFAULT '',
+    sql_database TEXT NOT NULL DEFAULT '',
+    tables_count INTEGER NOT NULL DEFAULT 0,
+    programs_count INTEGER NOT NULL DEFAULT 0,
+    links_count INTEGER NOT NULL DEFAULT 0,
+    digest_zlib BLOB NOT NULL,
+    created_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_schema_scan_digests_created ON schema_scan_digests(id DESC);
 
 CREATE TABLE IF NOT EXISTS dev_playbook_subtasks (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -801,7 +837,16 @@ def init_schema(conn: sqlite3.Connection) -> None:
     article_cols = {r["name"] for r in conn.execute("PRAGMA table_info(articles)").fetchall()}
     if "is_workflow" not in article_cols:
         conn.execute("ALTER TABLE articles ADD COLUMN is_workflow INTEGER NOT NULL DEFAULT 0")
+    # Gene - Dec, 25, 2026: add edit_version, review_due_at, and scheduled_publish_at on existing DBs
+    if "edit_version" not in article_cols:
+        conn.execute("ALTER TABLE articles ADD COLUMN edit_version INTEGER NOT NULL DEFAULT 1")
+    if "review_due_at" not in article_cols:
+        conn.execute("ALTER TABLE articles ADD COLUMN review_due_at TEXT")
+    if "scheduled_publish_at" not in article_cols:
+        conn.execute("ALTER TABLE articles ADD COLUMN scheduled_publish_at TEXT")
     conn.execute("CREATE INDEX IF NOT EXISTS idx_articles_workflow ON articles(is_workflow, status, updated_at)")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_articles_scheduled ON articles(scheduled_publish_at)")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_articles_review_due ON articles(review_due_at)")
     # Gene - Dec, 19, 2026: add category_id column and index on existing databases
     media_cols = {r["name"] for r in conn.execute("PRAGMA table_info(media_assets)").fetchall()}
     if "category_id" not in media_cols:
@@ -870,6 +915,64 @@ def init_schema(conn: sqlite3.Connection) -> None:
         )
 
 
+    # Gene - Dec, 25, 2026: add edit_version on existing dev_playbook_items DBs and backfill FTS5 if empty
+    pb_cols = {r["name"] for r in conn.execute("PRAGMA table_info(dev_playbook_items)").fetchall()}
+    if "edit_version" not in pb_cols:
+        conn.execute("ALTER TABLE dev_playbook_items ADD COLUMN edit_version INTEGER NOT NULL DEFAULT 1")
+    pb_count = conn.execute("SELECT COUNT(*) FROM dev_playbook_items").fetchone()[0]
+    pb_fts_count = conn.execute("SELECT COUNT(*) FROM dev_playbook_fts").fetchone()[0]
+    if pb_count > 0 and pb_fts_count == 0:
+        rebuild_dev_playbook_fts(conn)
+
+
+def sync_dev_playbook_fts(conn: sqlite3.Connection, item_id: int) -> None:
+    """Refresh FTS5 search entry for a single Dev Playbook item including its subtask text."""
+    conn.execute("DELETE FROM dev_playbook_fts WHERE item_id = ?", (str(item_id),))
+    row = conn.execute(
+        """
+        SELECT id, title, subcategory, summary, content_md, code_snippet, tags_json
+        FROM dev_playbook_items WHERE id = ?
+        """,
+        (item_id,),
+    ).fetchone()
+    if not row:
+        return
+    try:
+        tags = json.loads(row["tags_json"] or "[]")
+    except json.JSONDecodeError:
+        tags = []
+    sub_rows = conn.execute(
+        "SELECT title, details, command_hint FROM dev_playbook_subtasks WHERE item_id = ?",
+        (item_id,),
+    ).fetchall()
+    subtasks_text = " ".join(
+        f"{sr['title']} {sr['details']} {sr['command_hint']}" for sr in sub_rows
+    )
+    conn.execute(
+        """
+        INSERT INTO dev_playbook_fts (item_id, title, subcategory, summary, content_md, code_snippet, tags, subtasks)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        """,
+        (
+            str(item_id),
+            row["title"] or "",
+            row["subcategory"] or "",
+            row["summary"] or "",
+            row["content_md"] or "",
+            row["code_snippet"] or "",
+            " ".join(str(t) for t in tags),
+            subtasks_text,
+        ),
+    )
+
+
+def rebuild_dev_playbook_fts(conn: sqlite3.Connection) -> None:
+    """Rebuild dev_playbook_fts for all existing playbook items."""
+    conn.execute("DELETE FROM dev_playbook_fts")
+    for r in conn.execute("SELECT id FROM dev_playbook_items").fetchall():
+        sync_dev_playbook_fts(conn, int(r["id"]))
+
+
 def sync_article_fts(conn: sqlite3.Connection, article_id: int) -> None:
     """Refresh FTS5 search entry for an article from its current content, tags, and screen keys."""
     row = conn.execute(
@@ -936,3 +1039,36 @@ def save_article_content_and_sync(
     )
     sync_article_fts(conn, article_id)
     return html, toc
+
+
+# Gene - Dec, 25, 2026: auto-publish draft/in_review guides whose scheduled_publish_at timestamp has passed
+def promote_due_scheduled_articles(conn: sqlite3.Connection) -> int:
+    """Publish any draft or in_review articles whose scheduled_publish_at <= current UTC time."""
+    now = utc_now_iso()
+    due_rows = conn.execute(
+        """
+        SELECT id FROM articles
+        WHERE status IN ('draft', 'in_review')
+          AND scheduled_publish_at IS NOT NULL
+          AND scheduled_publish_at != ''
+          AND scheduled_publish_at <= ?
+        """,
+        (now,),
+    ).fetchall()
+    if not due_rows:
+        return 0
+    for r in due_rows:
+        aid = int(r["id"])
+        conn.execute(
+            """
+            UPDATE articles
+            SET status = 'published',
+                published_at = COALESCE(published_at, ?),
+                scheduled_publish_at = NULL,
+                updated_at = ?
+            WHERE id = ?
+            """,
+            (now, now, aid),
+        )
+        sync_article_fts(conn, aid)
+    return len(due_rows)

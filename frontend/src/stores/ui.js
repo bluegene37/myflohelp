@@ -24,15 +24,39 @@ export const useUiStore = defineStore('ui', () => {
     localStorage.setItem('myflo_help_sidebar_collapsed', sidebarCollapsed.value ? '1' : '0')
   }
 
+  // function notify(message, type = 'success', timeoutMs = 3800) {
+  //   const id = Date.now() + Math.random()
+  //   toasts.value.push({ id, message, type })
+  //   setTimeout(() => {
+  //     toasts.value = toasts.value.filter((t) => t.id !== id)
+  //   }, timeoutMs)
+  // }
+  // Gene - Dec, 25, 2026: support manual toast dismissal and warning/info toast types
+  const toastTimers = new Map()
+
+  function dismissToast(id) {
+    const timer = toastTimers.get(id)
+    if (timer) {
+      clearTimeout(timer)
+      toastTimers.delete(id)
+    }
+    toasts.value = toasts.value.filter((t) => t.id !== id)
+  }
+
   function notify(message, type = 'success', timeoutMs = 3800) {
     const id = Date.now() + Math.random()
     toasts.value.push({ id, message, type })
-    setTimeout(() => {
-      toasts.value = toasts.value.filter((t) => t.id !== id)
-    }, timeoutMs)
+    if (timeoutMs > 0) {
+      const timer = setTimeout(() => {
+        toastTimers.delete(id)
+        toasts.value = toasts.value.filter((t) => t.id !== id)
+      }, timeoutMs)
+      toastTimers.set(id, timer)
+    }
+    return id
   }
 
   applyTheme()
 
-  return { dark, toasts, mobileSidebarOpen, sidebarCollapsed, toggleDark, toggleSidebarCollapsed, notify }
+  return { dark, toasts, mobileSidebarOpen, sidebarCollapsed, toggleDark, toggleSidebarCollapsed, notify, dismissToast }
 })

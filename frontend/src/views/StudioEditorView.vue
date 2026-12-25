@@ -3,11 +3,24 @@
   <div class="space-y-5">
     <!-- Top Action Bar -->
     <div class="flex flex-wrap items-center justify-between gap-3">
-      <div class="flex items-center gap-3">
+      <div class="flex flex-wrap items-center gap-3">
         <RouterLink to="/studio/articles" class="myflo-btn-secondary !px-2.5 !py-1.5 !text-xs">&larr; Back</RouterLink>
         <h1 class="text-xl font-extrabold text-[#10221B] dark:text-[#EDF5F0]">
           {{ isEdit ? 'Edit Guide' : 'Create New Guide' }}
         </h1>
+        <!-- Gene - Dec, 25, 2026: show unsaved dirty badge and local autosave status -->
+        <span
+          v-if="isDirty"
+          class="rounded-full bg-amber-100 px-2.5 py-0.5 text-[11px] font-bold text-amber-800 dark:bg-amber-950/60 dark:text-amber-300"
+        >
+          Unsaved changes
+        </span>
+        <span
+          v-if="lastAutosavedAt"
+          class="text-[11px] text-[#4B6359] dark:text-[#98B3A7]"
+        >
+          Draft backed up locally at {{ lastAutosavedAt }}
+        </span>
       </div>
 
       <div class="flex flex-wrap items-center gap-2">
@@ -160,6 +173,47 @@
       </div>
     </div>
 
+    <!-- Gene - Dec, 25, 2026: local unsaved draft recovery banner -->
+    <div
+      v-if="recoverableDraft"
+      role="status"
+      class="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-sky-200 bg-sky-50 px-4 py-3 text-xs text-sky-900 dark:border-sky-900/60 dark:bg-sky-950/40 dark:text-sky-100"
+    >
+      <div>
+        <strong>Unsaved local draft found</strong>
+        <span v-if="recoverableDraft.savedAt"> (saved {{ recoverableDraft.savedAt }})</span>.
+        Restore it into the editor or discard it.
+      </div>
+      <div class="flex items-center gap-2">
+        <button type="button" @click="restoreLocalDraft" class="myflo-btn-primary !px-3 !py-1 !text-xs">Restore Draft</button>
+        <button type="button" @click="discardLocalDraft" class="myflo-btn-secondary !px-3 !py-1 !text-xs">Discard</button>
+      </div>
+    </div>
+
+    <!-- Gene - Dec, 25, 2026: 409 optimistic edit conflict banner with reload or explicit overwrite -->
+    <div
+      v-if="conflictError"
+      role="alert"
+      class="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-red-300 bg-red-50 px-4 py-3 text-xs text-red-900 dark:border-red-900/60 dark:bg-red-950/40 dark:text-red-200"
+    >
+      <div class="min-w-0 flex-1">
+        <strong>Save conflict detected:</strong> {{ conflictError }}
+      </div>
+      <div class="flex items-center gap-2 shrink-0">
+        <button type="button" @click="reloadLatestFromServer" class="myflo-btn-secondary !px-3 !py-1 !text-xs">
+          Reload Latest
+        </button>
+        <button
+          type="button"
+          :disabled="saving"
+          @click="saveArticle(pendingConflictStatus, { forceOverwrite: true })"
+          class="rounded-lg bg-red-600 px-3 py-1 text-xs font-semibold text-white hover:bg-red-700 disabled:opacity-50"
+        >
+          Overwrite Server Version
+        </button>
+      </div>
+    </div>
+
     <div class="grid gap-6 xl:grid-cols-12 items-start">
       <!-- Main Editor Column -->
       <div :class="showInspector ? 'xl:col-span-8' : 'xl:col-span-12'" class="space-y-4">
@@ -271,9 +325,67 @@
             <span class="font-semibold">Show in Workflows menu</span>
           </label>
 
+          <!-- Gene - Dec, 25, 2026: review due date and optional scheduled publish date -->
+          <div class="grid grid-cols-1 gap-3 border-t border-[#E2EDE7] pt-3 dark:border-[#1E332B]">
+            <div>
+              <label class="block font-semibold mb-1">Next Review Due Date</label>
+              <input
+                v-model="form.review_due_at"
+                type="date"
+                class="w-full rounded-lg border border-[#DCEAE2] bg-[#F6FAF8] px-2.5 py-2 dark:border-[#1E332B] dark:bg-[#0B1411]"
+              />
+            </div>
+            <div v-if="form.status !== 'published' && form.status !== 'archived'">
+              <label class="block font-semibold mb-1">Scheduled Auto-Publish (UTC)</label>
+              <input
+                v-model="scheduledPublishInput"
+                type="datetime-local"
+                class="w-full rounded-lg border border-[#DCEAE2] bg-[#F6FAF8] px-2.5 py-2 dark:border-[#1E332B] dark:bg-[#0B1411]"
+              />
+              <p class="mt-1 text-[10px] text-[#4B6359] dark:text-[#98B3A7]">
+                Draft or In Review guides publish automatically once this UTC time arrives.
+              </p>
+            </div>
+          </div>
+
           <div>
             <label class="block font-semibold mb-1">Revision Change Note</label>
             <input v-model="form.change_note" type="text" placeholder="What changed in this edit?" class="w-full rounded-lg border border-[#DCEAE2] bg-[#F6FAF8] px-2.5 py-2 dark:border-[#1E332B] dark:bg-[#0B1411]" />
+          </div>
+
+          <!-- Gene - Dec, 25, 2026: live pre-publish content health check panel -->
+          <div class="border-t border-[#E2EDE7] pt-3 space-y-2 dark:border-[#1E332B]">
+            <div class="flex items-center justify-between gap-2">
+              <span class="font-semibold text-[#10221B] dark:text-[#EDF5F0]">Pre-Publish Health Check</span>
+              <button
+                type="button"
+                :disabled="checkingHealth"
+                @click="runHealthCheck"
+                class="text-[11px] font-bold text-[#0A8F5C] hover:underline disabled:opacity-50"
+              >
+                {{ checkingHealth ? 'Checking...' : 'Run Check' }}
+              </button>
+            </div>
+            <div v-if="healthReport" class="space-y-1.5">
+              <div
+                v-if="healthReport.issue_count === 0"
+                class="rounded-lg border border-[#A9DFC3] bg-[#ECF7F1] px-2.5 py-2 text-[11px] font-semibold text-[#055C3A] dark:border-[#1E332B] dark:bg-[#173026] dark:text-[#72CA9B]"
+              >
+                All checks passed: no broken doc links or missing media found.
+              </div>
+              <ul v-else class="space-y-1">
+                <li
+                  v-for="(issue, idx) in healthReport.issues"
+                  :key="idx"
+                  class="rounded-lg px-2.5 py-1.5 text-[11px]"
+                  :class="issue.severity === 'error'
+                    ? 'bg-red-50 text-red-800 border border-red-200 dark:bg-red-950/40 dark:border-red-900/60 dark:text-red-300'
+                    : 'bg-amber-50 text-amber-900 border border-amber-200 dark:bg-amber-950/30 dark:border-amber-900/60 dark:text-amber-200'"
+                >
+                  {{ issue.message }}
+                </li>
+              </ul>
+            </div>
           </div>
         </div>
       </div>
@@ -358,8 +470,11 @@
 <script setup>
 // Gene - Dec 22, 2026: Article editor state and revision rollback
 // Gene - Dec, 16, 2026: Add template loading/saving, collapsible metadata inspector, Ctrl+S save, and PDF fallback
-import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
-import { useRoute, useRouter } from 'vue-router'
+// import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
+// import { useRoute, useRouter } from 'vue-router'
+// Gene - Dec, 25, 2026: add watch and onBeforeRouteLeave for dirty tracking, local draft autosave, and leave guards
+import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
+import { onBeforeRouteLeave, useRoute, useRouter } from 'vue-router'
 // Gene - Dec, 22, 2026: Add icons and tooltip button for editor toolbar and modals
 import {
   BookmarkPlus,
@@ -407,6 +522,17 @@ const showEmailModal = ref(false)
 const savingTemplate = ref(false)
 const editorRef = ref(null)
 const tagsText = ref('')
+// Gene - Dec, 25, 2026: track optimistic edit version, dirty state, local draft recovery, conflict banner, and health check
+const editVersion = ref(1)
+const lastSavedSnapshot = ref('')
+const lastAutosavedAt = ref('')
+const recoverableDraft = ref(null)
+const conflictError = ref('')
+const pendingConflictStatus = ref(undefined)
+const scheduledPublishInput = ref('')
+const checkingHealth = ref(false)
+const healthReport = ref(null)
+let autosaveTimer = null
 
 const tplForm = reactive({
   name: '',
@@ -428,8 +554,143 @@ const form = reactive({
   version_label: '1.0',
   content_md: '',
   screen_keys: [],
+  review_due_at: '',
   change_note: ''
 })
+
+function draftStorageKey() {
+  return `myflo_help_draft_${route.params.id || 'new'}`
+}
+
+function serializeEditableState() {
+  return JSON.stringify({
+    title: form.title,
+    slug: form.slug,
+    summary: form.summary,
+    category_id: form.category_id,
+    audience: form.audience,
+    doc_type: form.doc_type,
+    status: form.status,
+    is_workflow: form.is_workflow,
+    superseded_by_id: form.superseded_by_id,
+    version_label: form.version_label,
+    content_md: form.content_md,
+    screen_keys: form.screen_keys,
+    review_due_at: form.review_due_at,
+    scheduled_publish_at: scheduledPublishInput.value,
+    tags: tagsText.value
+  })
+}
+
+const isDirty = computed(() => Boolean(lastSavedSnapshot.value) && serializeEditableState() !== lastSavedSnapshot.value)
+
+function markCleanSnapshot() {
+  lastSavedSnapshot.value = serializeEditableState()
+}
+
+function clearLocalDraft() {
+  try {
+    localStorage.removeItem(draftStorageKey())
+  } catch {
+    // Ignore storage errors
+  }
+  recoverableDraft.value = null
+  lastAutosavedAt.value = ''
+}
+
+function saveLocalDraftNow() {
+  if (!isDirty.value) return
+  try {
+    const savedAt = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+    localStorage.setItem(
+      draftStorageKey(),
+      JSON.stringify({
+        savedAt,
+        title: form.title,
+        summary: form.summary,
+        content_md: form.content_md,
+        tagsText: tagsText.value,
+        review_due_at: form.review_due_at,
+        scheduledPublishInput: scheduledPublishInput.value
+      })
+    )
+    lastAutosavedAt.value = savedAt
+  } catch {
+    // Storage might be full or blocked
+  }
+}
+
+function checkRecoverableDraft() {
+  try {
+    const raw = localStorage.getItem(draftStorageKey())
+    if (!raw) return
+    const parsed = JSON.parse(raw)
+    if (!parsed || typeof parsed !== 'object') return
+    const differs =
+      parsed.title !== form.title ||
+      parsed.summary !== form.summary ||
+      parsed.content_md !== form.content_md ||
+      (parsed.tagsText || '') !== tagsText.value
+    if (differs && (parsed.title || parsed.content_md)) {
+      recoverableDraft.value = parsed
+    }
+  } catch {
+    // Ignore invalid JSON
+  }
+}
+
+function restoreLocalDraft() {
+  if (!recoverableDraft.value) return
+  form.title = recoverableDraft.value.title ?? form.title
+  form.summary = recoverableDraft.value.summary ?? form.summary
+  form.content_md = recoverableDraft.value.content_md ?? form.content_md
+  tagsText.value = recoverableDraft.value.tagsText ?? tagsText.value
+  if (recoverableDraft.value.review_due_at !== undefined) {
+    form.review_due_at = recoverableDraft.value.review_due_at
+  }
+  if (recoverableDraft.value.scheduledPublishInput !== undefined) {
+    scheduledPublishInput.value = recoverableDraft.value.scheduledPublishInput
+  }
+  recoverableDraft.value = null
+  ui.notify('Restored unsaved local draft', 'info')
+}
+
+function discardLocalDraft() {
+  clearLocalDraft()
+  ui.notify('Discarded local draft', 'info')
+}
+
+function formatIsoToDatetimeLocal(iso) {
+  if (!iso) return ''
+  return String(iso).slice(0, 16)
+}
+
+function formatDatetimeLocalToIso(localVal) {
+  const s = String(localVal || '').trim()
+  if (!s) return null
+  return s.length === 16 ? `${s}:00Z` : (s.endsWith('Z') ? s : `${s}Z`)
+}
+
+async function runHealthCheck() {
+  editorRef.value?.flush()
+  checkingHealth.value = true
+  try {
+    healthReport.value = await apiRequest('/api/v1/articles/check-health', {
+      method: 'POST',
+      body: {
+        article_id: isEdit.value ? Number(route.params.id) : null,
+        title: form.title,
+        summary: form.summary,
+        content_md: form.content_md,
+        review_due_at: form.review_due_at || null
+      }
+    })
+  } catch (err) {
+    ui.notify(err?.message || 'Unable to run health check', 'error')
+  } finally {
+    checkingHealth.value = false
+  }
+}
 
 const emailArticlePayload = computed(() => ({
   id: Number(route.params.id),
@@ -510,37 +771,97 @@ async function submitSaveTemplate() {
   }
 }
 
-async function saveArticle(overrideStatus) {
+// async function saveArticle(overrideStatus) {
+// Gene - Dec, 25, 2026: send optimistic expected_version, handle 409 conflicts, persist schedule/review date, and clear local draft
+async function saveArticle(overrideStatus, options = {}) {
+  const { forceOverwrite = false } = options
   editorRef.value?.flush()
   if (!form.title.trim()) {
     ui.notify('Title is required', 'error')
     return
   }
   saving.value = true
+  conflictError.value = ''
   try {
+    const nextStatus = overrideStatus || form.status
     const payload = {
       ...form,
-      status: overrideStatus || form.status,
+      status: nextStatus,
       tags: tagsText.value.split(',').map((t) => t.trim()).filter(Boolean),
-      slug: form.slug.trim() || null
+      slug: form.slug.trim() || null,
+      review_due_at: form.review_due_at ? form.review_due_at.trim() : null,
+      scheduled_publish_at:
+        nextStatus === 'published' || nextStatus === 'archived'
+          ? null
+          : formatDatetimeLocalToIso(scheduledPublishInput.value)
+    }
+    if (isEdit.value && !forceOverwrite) {
+      payload.expected_version = editVersion.value
     }
     let res
     if (isEdit.value) {
       res = await apiRequest(`/api/v1/articles/${route.params.id}`, { method: 'PATCH', body: payload })
     } else {
       res = await apiRequest('/api/v1/articles', { method: 'POST', body: payload })
+      clearLocalDraft()
       router.replace(`/studio/editor/${res.id}`)
     }
     form.slug = res.slug
     form.status = res.status
+    form.review_due_at = (res.review_due_at || '').slice(0, 10)
+    scheduledPublishInput.value = formatIsoToDatetimeLocal(res.scheduled_publish_at)
+    editVersion.value = Number(res.edit_version || editVersion.value + 1)
     form.change_note = ''
+    pendingConflictStatus.value = undefined
+    clearLocalDraft()
+    markCleanSnapshot()
     ui.notify(overrideStatus === 'published' ? 'Guide saved & published!' : 'Changes saved')
     emit('refresh-counts')
     searchStore.loadSearchIndex(true)
   } catch (err) {
-    ui.notify(err.message, 'error')
+    if (err?.status === 409) {
+      conflictError.value = err.message
+      pendingConflictStatus.value = overrideStatus
+      ui.notify('Save conflict detected. Reload or overwrite to resolve.', 'warning')
+    } else {
+      ui.notify(err.message, 'error')
+    }
   } finally {
     saving.value = false
+  }
+}
+
+async function loadArticleFromServer() {
+  const art = await apiRequest(`/api/v1/articles/${route.params.id}?track_view=false`)
+  form.title = art.title
+  form.slug = art.slug
+  form.summary = art.summary || ''
+  form.category_id = art.category_id
+  form.audience = art.audience
+  form.doc_type = art.doc_type
+  form.status = art.status
+  // Gene - Dec, 17, 2026: Populate workflow menu checkbox from article record
+  form.is_workflow = Boolean(art.is_workflow)
+  form.superseded_by_id = art.superseded_by_id
+  form.version_label = art.version_label
+  form.content_md = art.content_md || ''
+  form.screen_keys = art.screen_keys || []
+  form.review_due_at = (art.review_due_at || '').slice(0, 10)
+  scheduledPublishInput.value = formatIsoToDatetimeLocal(art.scheduled_publish_at)
+  editVersion.value = Number(art.edit_version || 1)
+  tagsText.value = (art.tags || []).join(', ')
+  conflictError.value = ''
+  markCleanSnapshot()
+}
+
+async function reloadLatestFromServer() {
+  if (!isEdit.value) return
+  try {
+    await loadArticleFromServer()
+    clearLocalDraft()
+    ui.notify('Reloaded latest version from server', 'info')
+  } catch (err) {
+    ui.notify(err?.message || 'Unable to reload guide', 'error')
   }
 }
 
@@ -561,40 +882,64 @@ function handleSaveShortcut(e) {
   }
 }
 
+function handleBeforeUnload(e) {
+  if (!isDirty.value) return
+  e.preventDefault()
+  e.returnValue = ''
+}
+
+watch(
+  [
+    () => form.title,
+    () => form.summary,
+    () => form.content_md,
+    () => form.review_due_at,
+    scheduledPublishInput,
+    tagsText
+  ],
+  () => {
+    if (!lastSavedSnapshot.value) return
+    clearTimeout(autosaveTimer)
+    if (isDirty.value) {
+      autosaveTimer = setTimeout(saveLocalDraftNow, 1500)
+    }
+  }
+)
+
+onBeforeRouteLeave(() => {
+  if (isDirty.value) {
+    return window.confirm('You have unsaved changes. Leave this editor anyway?')
+  }
+  return true
+})
+
 onMounted(async () => {
   window.addEventListener('keydown', handleSaveShortcut)
+  window.addEventListener('beforeunload', handleBeforeUnload)
   const catRes = await apiRequest('/api/v1/categories')
   categories.value = catRes.items || []
   if (!isEdit.value && categories.value.length) {
     form.category_id = categories.value[0].id
   }
   if (isEdit.value) {
-    const art = await apiRequest(`/api/v1/articles/${route.params.id}?track_view=false`)
-    form.title = art.title
-    form.slug = art.slug
-    form.summary = art.summary || ''
-    form.category_id = art.category_id
-    form.audience = art.audience
-    form.doc_type = art.doc_type
-    form.status = art.status
-    // Gene - Dec, 17, 2026: Populate workflow menu checkbox from article record
-    form.is_workflow = Boolean(art.is_workflow)
-    form.superseded_by_id = art.superseded_by_id
-    form.version_label = art.version_label
-    form.content_md = art.content_md || ''
-    form.screen_keys = art.screen_keys || []
-    tagsText.value = (art.tags || []).join(', ')
-  } else if (route.query.template) {
-    try {
-      const tpl = await apiRequest(`/api/v1/templates/${encodeURIComponent(String(route.query.template))}`)
-      applyTemplate(tpl)
-    } catch {
-      // Ignore invalid template ID
+    await loadArticleFromServer()
+  } else {
+    if (route.query.template) {
+      try {
+        const tpl = await apiRequest(`/api/v1/templates/${encodeURIComponent(String(route.query.template))}`)
+        applyTemplate(tpl)
+      } catch {
+        // Ignore invalid template ID
+      }
     }
+    markCleanSnapshot()
   }
+  checkRecoverableDraft()
 })
 
 onBeforeUnmount(() => {
+  clearTimeout(autosaveTimer)
   window.removeEventListener('keydown', handleSaveShortcut)
+  window.removeEventListener('beforeunload', handleBeforeUnload)
 })
 </script>

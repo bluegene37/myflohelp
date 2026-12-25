@@ -691,13 +691,16 @@ fn parse_prg_xml(xml: &str) -> Result<Vec<RawTask>, String> {
                     }
                     b"Header" if !stack.is_empty() && !in_info && !in_resource && !in_logic_unit => {
                         in_header = true;
-                        let t = stack.last_mut().unwrap();
-                        if let Some(d) = attr_val(e, b"Description") {
-                            if !d.is_empty() {
-                                t.name = d;
+                        // let t = stack.last_mut().unwrap();
+                        // Gene - Dec, 25, 2026: guard task stack lookup without panicking
+                        if let Some(t) = stack.last_mut() {
+                            if let Some(d) = attr_val(e, b"Description") {
+                                if !d.is_empty() {
+                                    t.name = d;
+                                }
                             }
+                            t.isn2 = attr_val(e, b"ISN_2").and_then(|s| s.parse().ok()).unwrap_or(0);
                         }
-                        t.isn2 = attr_val(e, b"ISN_2").and_then(|s| s.parse().ok()).unwrap_or(0);
                     }
                     b"Information" if !stack.is_empty() => in_info = true,
                     b"Resource" if !stack.is_empty() => in_resource = true,
@@ -855,13 +858,16 @@ fn parse_prg_xml(xml: &str) -> Result<Vec<RawTask>, String> {
                 match tag.as_ref() {
                     // Gene - Dec 19, 2026: Handle self-closing <Header Description="..." ISN_2="..."/> elements on tasks
                     b"Header" if !stack.is_empty() && !in_info && !in_resource && !in_logic_unit => {
-                        let t = stack.last_mut().unwrap();
-                        if let Some(d) = attr_val(e, b"Description") {
-                            if !d.is_empty() {
-                                t.name = d;
+                        // let t = stack.last_mut().unwrap();
+                        // Gene - Dec, 25, 2026: guard empty Header task stack lookup without panicking
+                        if let Some(t) = stack.last_mut() {
+                            if let Some(d) = attr_val(e, b"Description") {
+                                if !d.is_empty() {
+                                    t.name = d;
+                                }
                             }
+                            t.isn2 = attr_val(e, b"ISN_2").and_then(|s| s.parse().ok()).unwrap_or(0);
                         }
-                        t.isn2 = attr_val(e, b"ISN_2").and_then(|s| s.parse().ok()).unwrap_or(0);
                     }
                     b"END_LINK" if in_logic_unit && lu_level == "R" && lu_type == "M" => {
                         link_stack.pop();

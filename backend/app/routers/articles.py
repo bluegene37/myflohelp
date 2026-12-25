@@ -1,6 +1,7 @@
 # Gene - Dec 12, 2026: Article CRUD, workflow status transitions, revisions, diff, and media uploads
 import io
 import json
+import re
 import sqlite3
 from typing import Any
 # from fastapi import APIRouter, Depends, File, HTTPException, Query, Request, UploadFile, status
@@ -20,11 +21,15 @@ from ..auth import (
     require_roles,
     require_staff,
 )
-from ..database import get_db, save_article_content_and_sync, sync_article_fts, utc_now_iso
+# from ..database import get_db, save_article_content_and_sync, sync_article_fts, utc_now_iso
+# Gene - Dec, 25, 2026: import config, scheduled-publish promoter, and health check schema
+from ..config import get_settings
+from ..database import get_db, promote_due_scheduled_articles, save_article_content_and_sync, sync_article_fts, utc_now_iso
 from ..markdown_utils import slugify
 from ..models.schemas import (
     ArticleBulkActionRequest,
     ArticleCreateRequest,
+    ArticleHealthCheckRequest,
     ArticleStatusRequest,
     ArticleUpdateRequest,
     ScreenKeyItem,
@@ -149,6 +154,11 @@ def serialize_article(
         "created_at": row["created_at"],
         "updated_at": row["updated_at"],
         "view_count": row["view_count"],
+        # Gene - Dec, 25, 2026: expose optimistic lock version, review date, overdue flag, and schedule
+        "edit_version": int(row["edit_version"] if "edit_version" in row.keys() and row["edit_version"] else 1),
+        "review_due_at": row["review_due_at"] if "review_due_at" in row.keys() else None,
+        "review_overdue": _is_review_overdue(row["review_due_at"] if "review_due_at" in row.keys() else None),
+        "scheduled_publish_at": row["scheduled_publish_at"] if "scheduled_publish_at" in row.keys() else None,
         "screen_keys": [dict(s) for s in sk_rows],
         "superseded_by_id": row["superseded_by_id"],
         "superseded_by": superseded_by,
@@ -246,6 +256,76 @@ def get_article_row(conn: sqlite3.Connection, slug_or_id: str) -> sqlite3.Row | 
     ).fetchone()
 
 
+# Gene - Dec, 25, 2026: normalize review/schedule dates and evaluate broken doc/media links
+_DOC_LINK_RE = re.compile(r"/docs/([A-Za-z0-9][A-Za-z0-9\-_]*)")
+_MEDIA_LINK_RE = re.compile(r"/media/([A-Za-z0-9._-]+)")
+
+
+def _clean_optional_date(val: str | None) -> str | None:
+    if val is None:
+        return None
+    s = str(val).strip()
+    return s or None
+
+
+def _is_review_overdue(review_due_at: str | None) -> bool:
+    if not review_due_at:
+        return False
+    today = utc_now_iso()[:10]
+    return str(review_due_at)[:10] <= today
+
+
+def _evaluate_article_health(
+    conn: sqlite3.Connection,
+    *,
+    title: str,
+    summary: str,
+    content_md: str,
+    review_due_at: str | None,
+    existing_slugs: set[str] | None = None,
+    existing_media: set[str] | None = None,
+) -> dict[str, Any]:
+    settings = get_settings()
+    if existing_slugs is None:
+        existing_slugs = {str(r["slug"]) for r in conn.execute("SELECT slug FROM articles").fetchall()}
+    if existing_media is None:
+        existing_media = {str(r["storage_path"]) for r in conn.execute("SELECT storage_path FROM media_assets").fetchall()}
+
+    referenced_docs = sorted(set(_DOC_LINK_RE.findall(content_md or "")))
+    broken_doc_links = [slug for slug in referenced_docs if slug not in existing_slugs]
+
+    referenced_media = sorted(set(_MEDIA_LINK_RE.findall(content_md or "")))
+    missing_media: list[str] = []
+    for rel in referenced_media:
+        on_disk = (settings.media_dir / rel).is_file()
+        if rel not in existing_media and not on_disk:
+            missing_media.append(rel)
+
+    missing_summary = not bool((summary or "").strip())
+    review_overdue = _is_review_overdue(review_due_at)
+    issues: list[dict[str, str]] = []
+    for slug in broken_doc_links:
+        issues.append({"kind": "broken_link", "severity": "error", "message": f"Broken internal link: /docs/{slug}"})
+    for rel in missing_media:
+        issues.append({"kind": "missing_media", "severity": "error", "message": f"Missing media file: /media/{rel}"})
+    if missing_summary:
+        issues.append({"kind": "missing_summary", "severity": "warning", "message": "Summary is empty (shown on search cards)."})
+    if review_overdue:
+        issues.append({"kind": "review_overdue", "severity": "warning", "message": f"Guide review was due on {str(review_due_at)[:10]}."})
+    if not (content_md or "").strip():
+        issues.append({"kind": "empty_body", "severity": "warning", "message": "Guide body is empty."})
+
+    return {
+        "ok": len(broken_doc_links) == 0 and len(missing_media) == 0,
+        "broken_doc_links": broken_doc_links,
+        "missing_media": missing_media,
+        "missing_summary": missing_summary,
+        "review_overdue": review_overdue,
+        "issue_count": len(issues),
+        "issues": issues,
+    }
+
+
 @router.get("/articles")
 def list_articles(
     category: str | None = None,
@@ -259,6 +339,8 @@ def list_articles(
     include_content: bool = False,
     status_filter: str | None = Query(default=None, alias="status"),
     year: int | None = None,
+    # Gene - Dec, 25, 2026: allow filtering guides with overdue review_due_at dates
+    needs_review: bool | None = None,
     # Gene - Dec, 16, 2026: Add optional keyword filter for Studio All Articles search
     q: str | None = None,
     sort: str = "updated",
@@ -267,6 +349,7 @@ def list_articles(
     user=Depends(get_current_user_optional),
     conn=Depends(get_db),
 ):
+    promote_due_scheduled_articles(conn)
     allowed = allowed_audiences_for_user(user)
     where_clauses = [f"a.audience IN ({','.join('?' for _ in allowed)})"]
     params: list[Any] = [*allowed]
@@ -301,6 +384,12 @@ def list_articles(
         where_clauses.append("a.source_year = ?")
         params.append(year)
 
+    # Gene - Dec, 25, 2026: filter overdue review articles when needs_review=true
+    if needs_review is True:
+        today = utc_now_iso()[:10]
+        where_clauses.append("a.review_due_at IS NOT NULL AND a.review_due_at != '' AND substr(a.review_due_at, 1, 10) <= ? AND a.status != 'archived'")
+        params.append(today)
+
     # Gene - Dec, 16, 2026: Filter article list by title, slug, summary, or tags
     if q and q.strip():
         like = f"%{q.strip().lower()}%"
@@ -310,7 +399,17 @@ def list_articles(
         params.extend([like, like, like, like])
 
     where_sql = " AND ".join(where_clauses)
-    order_sql = "a.view_count DESC, a.updated_at DESC" if sort == "popular" else "a.updated_at DESC, a.id DESC"
+    # order_sql = "a.view_count DESC, a.updated_at DESC" if sort == "popular" else "a.updated_at DESC, a.id DESC"
+    # Gene - Dec, 25, 2026: support ascending/descending sorting for Studio inventory table headers
+    order_map = {
+        "popular": "a.view_count DESC, a.updated_at DESC",
+        "views": "a.view_count DESC, a.updated_at DESC",
+        "views_asc": "a.view_count ASC, a.updated_at DESC",
+        "title": "LOWER(a.title) ASC, a.id ASC",
+        "title_desc": "LOWER(a.title) DESC, a.id DESC",
+        "updated_asc": "a.updated_at ASC, a.id ASC",
+    }
+    order_sql = order_map.get(sort, "a.updated_at DESC, a.id DESC")
 
     total = conn.execute(
         f"SELECT COUNT(*) FROM articles a LEFT JOIN categories c ON c.id = a.category_id WHERE {where_sql}",
@@ -378,6 +477,220 @@ def list_articles(
 #         conn.execute("UPDATE articles SET view_count = view_count + 1 WHERE id = ?", (row["id"],))
 #         row = get_article_row(conn, str(row["id"]))
 #     return serialize_article(conn, row, user, include_content=True)
+# Gene - Dec, 25, 2026: compute reading time, category prev/next siblings, and audience-scoped related guides
+def _estimate_reading_time_minutes(content_md: str) -> int:
+    cleaned = re.sub(r"```[\s\S]*?```", " ", content_md or "")
+    words = re.findall(r"[A-Za-z0-9']+", cleaned)
+    return max(1, int(round(len(words) / 200.0)))
+
+
+def _fetch_prev_next_articles(
+    conn: sqlite3.Connection,
+    row: sqlite3.Row,
+    allowed_audiences: list[str],
+) -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
+    if not row["category_id"] or not allowed_audiences:
+        return None, None
+    ph = ",".join("?" for _ in allowed_audiences)
+    siblings = conn.execute(
+        f"""
+        SELECT a.id, a.slug, a.title, c.name AS category_name
+        FROM articles a
+        LEFT JOIN categories c ON c.id = a.category_id
+        WHERE a.category_id = ?
+          AND a.status = 'published'
+          AND a.audience IN ({ph})
+        ORDER BY a.updated_at DESC, a.id DESC
+        """,
+        (row["category_id"], *allowed_audiences),
+    ).fetchall()
+    idx = next((i for i, s in enumerate(siblings) if int(s["id"]) == int(row["id"])), -1)
+    if idx < 0:
+        return None, None
+    prev_art = dict(siblings[idx - 1]) if idx > 0 else None
+    next_art = dict(siblings[idx + 1]) if idx + 1 < len(siblings) else None
+    return prev_art, next_art
+
+
+def _fetch_related_articles(
+    conn: sqlite3.Connection,
+    row: sqlite3.Row,
+    allowed_audiences: list[str],
+    current_tags: list[str],
+    current_screen_keys: list[str],
+    limit: int = 4,
+) -> list[dict[str, Any]]:
+    if not allowed_audiences:
+        return []
+    ph = ",".join("?" for _ in allowed_audiences)
+    exclude_ids = {int(row["id"])}
+    if row["companion_article_id"]:
+        exclude_ids.add(int(row["companion_article_id"]))
+
+    candidates = conn.execute(
+        f"""
+        SELECT a.id, a.slug, a.title, a.summary, a.category_id, a.audience, a.doc_type,
+               a.tags_json, a.updated_at, a.view_count,
+               COALESCE(c.name, 'General') AS category_name,
+               COALESCE(c.slug, 'general') AS category_slug
+        FROM articles a
+        LEFT JOIN categories c ON c.id = a.category_id
+        WHERE a.status = 'published'
+          AND a.audience IN ({ph})
+          AND a.id != ?
+        ORDER BY a.updated_at DESC
+        LIMIT 200
+        """,
+        (*allowed_audiences, int(row["id"])),
+    ).fetchall()
+    if not candidates:
+        return []
+
+    cand_ids = [int(c["id"]) for c in candidates]
+    cph = ",".join("?" for _ in cand_ids)
+    sk_map: dict[int, set[str]] = {}
+    for sr in conn.execute(
+        f"SELECT article_id, screen_key FROM article_screen_keys WHERE article_id IN ({cph})",
+        cand_ids,
+    ).fetchall():
+        sk_map.setdefault(int(sr["article_id"]), set()).add((sr["screen_key"] or "").upper())
+
+    tag_set = {str(t).strip().lower() for t in current_tags if str(t).strip()}
+    sk_set = {str(sk).strip().upper() for sk in current_screen_keys if str(sk).strip()}
+
+    scored: list[tuple[int, int, str, dict[str, Any]]] = []
+    for c in candidates:
+        cid = int(c["id"])
+        if cid in exclude_ids:
+            continue
+        try:
+            ctags = {str(t).strip().lower() for t in json.loads(c["tags_json"] or "[]") if str(t).strip()}
+        except json.JSONDecodeError:
+            ctags = set()
+        score = 0
+        if sk_set:
+            score += 4 * len(sk_set & sk_map.get(cid, set()))
+        if tag_set:
+            score += 3 * len(tag_set & ctags)
+        if row["category_id"] and c["category_id"] == row["category_id"]:
+            score += 2
+        if c["doc_type"] == row["doc_type"]:
+            score += 1
+        if score <= 0:
+            continue
+        scored.append(
+            (
+                score,
+                int(c["view_count"] or 0),
+                c["updated_at"] or "",
+                {
+                    "id": cid,
+                    "slug": c["slug"],
+                    "title": c["title"],
+                    "summary": c["summary"],
+                    "category_name": c["category_name"],
+                    "category_slug": c["category_slug"],
+                    "audience": c["audience"],
+                    "doc_type": c["doc_type"],
+                },
+            )
+        )
+
+    scored.sort(key=lambda item: (item[0], item[1], item[2]), reverse=True)
+    return [item[3] for item in scored[:limit]]
+
+
+# Gene - Dec, 25, 2026: live editor pre-publish health check and studio-wide content health report
+@router.post("/articles/check-health")
+def check_article_health(
+    body: ArticleHealthCheckRequest,
+    user=Depends(require_staff),
+    conn=Depends(get_db),
+):
+    return _evaluate_article_health(
+        conn,
+        title=body.title,
+        summary=body.summary,
+        content_md=body.content_md,
+        review_due_at=_clean_optional_date(body.review_due_at),
+    )
+
+
+@router.get("/studio/content-health")
+def studio_content_health(
+    user=Depends(require_staff),
+    conn=Depends(get_db),
+):
+    promote_due_scheduled_articles(conn)
+    allowed = allowed_audiences_for_user(user)
+    ph = ",".join("?" for _ in allowed)
+    rows = conn.execute(
+        f"""
+        SELECT a.id, a.slug, a.title, a.summary, a.status, a.audience, a.content_md,
+               a.review_due_at, a.scheduled_publish_at, a.updated_at,
+               COALESCE(c.name, 'General') AS category_name
+        FROM articles a
+        LEFT JOIN categories c ON c.id = a.category_id
+        WHERE a.audience IN ({ph}) AND a.status != 'archived'
+        ORDER BY a.updated_at DESC
+        """,
+        (*allowed,),
+    ).fetchall()
+    existing_slugs = {str(r["slug"]) for r in conn.execute("SELECT slug FROM articles").fetchall()}
+    existing_media = {str(r["storage_path"]) for r in conn.execute("SELECT storage_path FROM media_assets").fetchall()}
+
+    broken_links_articles = 0
+    missing_media_articles = 0
+    overdue_review_articles = 0
+    missing_summary_articles = 0
+    flagged: list[dict[str, Any]] = []
+
+    for r in rows:
+        res = _evaluate_article_health(
+            conn,
+            title=r["title"],
+            summary=r["summary"],
+            content_md=r["content_md"],
+            review_due_at=r["review_due_at"],
+            existing_slugs=existing_slugs,
+            existing_media=existing_media,
+        )
+        if res["broken_doc_links"]:
+            broken_links_articles += 1
+        if res["missing_media"]:
+            missing_media_articles += 1
+        if res["review_overdue"]:
+            overdue_review_articles += 1
+        if res["missing_summary"]:
+            missing_summary_articles += 1
+        if res["issue_count"] > 0:
+            flagged.append(
+                {
+                    "id": r["id"],
+                    "slug": r["slug"],
+                    "title": r["title"],
+                    "status": r["status"],
+                    "audience": r["audience"],
+                    "category_name": r["category_name"],
+                    "review_due_at": r["review_due_at"],
+                    "updated_at": r["updated_at"],
+                    **res,
+                }
+            )
+
+    return {
+        "summary": {
+            "total_scanned": len(rows),
+            "flagged_articles": len(flagged),
+            "broken_links_articles": broken_links_articles,
+            "missing_media_articles": missing_media_articles,
+            "overdue_review_articles": overdue_review_articles,
+            "missing_summary_articles": missing_summary_articles,
+        },
+        "items": flagged[:100],
+    }
+
+
 # Gene - Dec, 25, 2026: emit weak ETag (excluding view_count) and return 304 when unchanged
 @router.get("/articles/{slug_or_id}")
 def get_article(
@@ -388,6 +701,7 @@ def get_article(
     user=Depends(get_current_user_optional),
     conn=Depends(get_db),
 ):
+    promote_due_scheduled_articles(conn)
     row = get_article_row(conn, slug_or_id)
     if not row:
         raise HTTPException(status_code=404, detail="Article not found")
@@ -400,8 +714,21 @@ def get_article(
         conn.execute("UPDATE articles SET view_count = view_count + 1 WHERE id = ?", (row["id"],))
         row = get_article_row(conn, str(row["id"]))
     payload = serialize_article(conn, row, user, include_content=True)
+    # Gene - Dec, 25, 2026: attach reading time, prev/next sibling links, and related guides
+    allowed = allowed_audiences_for_user(user)
+    prev_art, next_art = _fetch_prev_next_articles(conn, row, allowed)
+    payload["reading_time_minutes"] = _estimate_reading_time_minutes(payload.get("content_md") or "")
+    payload["prev_article"] = prev_art
+    payload["next_article"] = next_art
+    payload["related_articles"] = _fetch_related_articles(
+        conn,
+        row,
+        allowed,
+        payload.get("tags") or [],
+        [sk.get("screen_key", "") for sk in (payload.get("screen_keys") or [])],
+    )
     etag_fields = {k: v for k, v in payload.items() if k != "view_count"}
-    etag = build_weak_etag("article", sorted(allowed_audiences_for_user(user)), bool(user), etag_fields)
+    etag = build_weak_etag("article", sorted(allowed), bool(user), etag_fields)
     not_modified = check_not_modified(request, response, etag)
     if not_modified is not None:
         return not_modified
@@ -418,37 +745,23 @@ def create_article(body: ArticleCreateRequest, request: Request, user=Depends(re
     now = utc_now_iso()
     slug = _unique_slug(conn, body.slug or body.title)
     pub_at = now if body.status == "published" else None
+    review_due = _clean_optional_date(body.review_due_at)
+    sched_pub = None if body.status in ("published", "archived") else _clean_optional_date(body.scheduled_publish_at)
+    if sched_pub and not has_permission(user, "articles.publish"):
+        raise HTTPException(status_code=403, detail="Missing required permission: articles.publish")
 
     # Gene - Dec, 17, 2026: Persist is_workflow when creating an article or workflow
+    # Gene - Dec, 25, 2026: persist review_due_at and scheduled_publish_at on create
     # cur = conn.execute(
     #     """
     #     INSERT INTO articles (
-    #         slug, title, summary, category_id, audience, doc_type, status,
+    #         slug, title, summary, category_id, audience, doc_type, status, is_workflow,
     #         superseded_by_id, companion_article_id, content_md, tags_json,
     #         version_label, source_year, author_id, updated_by_id,
     #         published_at, created_at, updated_at
-    #     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    #     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     #     """,
-    #     (
-    #         slug,
-    #         body.title.strip(),
-    #         body.summary.strip(),
-    #         body.category_id,
-    #         body.audience,
-    #         body.doc_type,
-    #         body.status,
-    #         body.superseded_by_id,
-    #         body.companion_article_id,
-    #         body.content_md,
-    #         json.dumps(body.tags),
-    #         body.version_label,
-    #         body.source_year,
-    #         user["id"],
-    #         user["id"],
-    #         pub_at,
-    #         now,
-    #         now,
-    #     ),
+    #     (...)
     # )
     cur = conn.execute(
         """
@@ -456,8 +769,8 @@ def create_article(body: ArticleCreateRequest, request: Request, user=Depends(re
             slug, title, summary, category_id, audience, doc_type, status, is_workflow,
             superseded_by_id, companion_article_id, content_md, tags_json,
             version_label, source_year, author_id, updated_by_id,
-            published_at, created_at, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            published_at, created_at, updated_at, edit_version, review_due_at, scheduled_publish_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)
         """,
         (
             slug,
@@ -479,6 +792,8 @@ def create_article(body: ArticleCreateRequest, request: Request, user=Depends(re
             pub_at,
             now,
             now,
+            review_due,
+            sched_pub,
         ),
     )
     art_id = cur.lastrowid
@@ -568,6 +883,17 @@ def update_article(article_id: int, body: ArticleUpdateRequest, request: Request
         if not has_permission(user, "articles.publish"):
             raise HTTPException(status_code=403, detail="Missing required permission: articles.publish")
 
+    # Gene - Dec, 25, 2026: enforce optimistic edit version check to prevent silent overwrites
+    current_edit_version = int(existing["edit_version"] if "edit_version" in existing.keys() and existing["edit_version"] else 1)
+    if body.expected_version is not None and int(body.expected_version) != current_edit_version:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=(
+                f"Edit conflict: this guide was updated by another session (server version {current_edit_version}, "
+                f"your draft is based on version {body.expected_version}). Reload or overwrite to continue."
+            ),
+        )
+
     now = utc_now_iso()
     title = body.title.strip() if body.title is not None else existing["title"]
     slug = _unique_slug(conn, body.slug, exclude_id=article_id) if body.slug else existing["slug"]
@@ -583,38 +909,52 @@ def update_article(article_id: int, body: ArticleUpdateRequest, request: Request
     companion_id = body.companion_article_id if body.companion_article_id is not None else existing["companion_article_id"]
     superseded_id = body.superseded_by_id if body.superseded_by_id is not None else existing["superseded_by_id"]
 
+    if "review_due_at" in body.model_fields_set:
+        review_due = _clean_optional_date(body.review_due_at)
+    else:
+        review_due = existing["review_due_at"] if "review_due_at" in existing.keys() else None
+
+    if new_status in ("published", "archived"):
+        sched_pub = None
+    elif "scheduled_publish_at" in body.model_fields_set:
+        sched_pub = _clean_optional_date(body.scheduled_publish_at)
+        if sched_pub and not has_permission(user, "articles.publish"):
+            raise HTTPException(status_code=403, detail="Missing required permission: articles.publish")
+    else:
+        sched_pub = existing["scheduled_publish_at"] if "scheduled_publish_at" in existing.keys() else None
+
     pub_at = existing["published_at"]
     if new_status == "published" and not pub_at:
         pub_at = now
 
     # Gene - Dec, 17, 2026: Preserve or update is_workflow on article edit
+    # Gene - Dec, 25, 2026: increment edit_version and persist review_due_at and scheduled_publish_at
     # conn.execute(
     #     """
     #     UPDATE articles
     #     SET slug = ?, title = ?, summary = ?, category_id = ?, audience = ?, doc_type = ?,
-    #         status = ?, superseded_by_id = ?, companion_article_id = ?, tags_json = ?,
+    #         status = ?, is_workflow = ?, superseded_by_id = ?, companion_article_id = ?, tags_json = ?,
     #         version_label = ?, source_year = ?, updated_by_id = ?, published_at = ?, updated_at = ?
     #     WHERE id = ?
     #     """,
-    #     (
-    #         slug, title, summary, category_id, audience, doc_type,
-    #         new_status, superseded_id, companion_id, tags_json,
-    #         version_label, source_year, user["id"], pub_at, now, article_id,
-    #     ),
+    #     (...)
     # )
     is_workflow_val = int(body.is_workflow) if body.is_workflow is not None else int(existing["is_workflow"] or 0)
+    next_edit_version = current_edit_version + 1
     conn.execute(
         """
         UPDATE articles
         SET slug = ?, title = ?, summary = ?, category_id = ?, audience = ?, doc_type = ?,
             status = ?, is_workflow = ?, superseded_by_id = ?, companion_article_id = ?, tags_json = ?,
-            version_label = ?, source_year = ?, updated_by_id = ?, published_at = ?, updated_at = ?
+            version_label = ?, source_year = ?, updated_by_id = ?, published_at = ?, updated_at = ?,
+            edit_version = ?, review_due_at = ?, scheduled_publish_at = ?
         WHERE id = ?
         """,
         (
             slug, title, summary, category_id, audience, doc_type,
             new_status, is_workflow_val, superseded_id, companion_id, tags_json,
-            version_label, source_year, user["id"], pub_at, now, article_id,
+            version_label, source_year, user["id"], pub_at, now,
+            next_edit_version, review_due, sched_pub, article_id,
         ),
     )
 

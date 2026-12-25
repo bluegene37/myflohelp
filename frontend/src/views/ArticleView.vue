@@ -3,7 +3,36 @@
   <!-- Gene - Dec, 16, 2026: Widen reader container and remove fixed right-rail TOC -->
   <!-- <div class="mx-auto max-w-7xl px-4 py-8 sm:px-6"> -->
   <div class="mx-auto max-w-[1440px] px-4 py-8 sm:px-6">
-    <div v-if="loading" class="py-16 text-center text-sm text-[#4B6359]">Loading guide...</div>
+    <!-- Gene - Dec, 25, 2026: subtle top reading progress bar while reading an article -->
+    <div
+      v-if="article && !loading"
+      aria-hidden="true"
+      class="no-print fixed left-0 right-0 top-[calc(var(--myflo-banner-h,0px)+3.75rem)] z-30 h-[3px] bg-transparent pointer-events-none"
+    >
+      <div
+        class="h-full origin-left bg-gradient-to-r from-[#0A8F5C] to-[#52B667] transition-transform duration-100"
+        :style="{ transform: `scaleX(${readProgress})` }"
+      ></div>
+    </div>
+
+    <!-- <div v-if="loading" class="py-16 text-center text-sm text-[#4B6359]">Loading guide...</div> -->
+    <!-- Gene - Dec, 25, 2026: skeleton loader matching reader layout while article loads -->
+    <div v-if="loading" class="flex gap-6 items-start animate-pulse" aria-label="Loading guide">
+      <div class="hidden lg:block w-64 shrink-0 space-y-2.5">
+        <div v-for="n in 6" :key="`nav-skel-${n}`" class="h-8 rounded-lg bg-[#E2EDE7] dark:bg-[#1E332B]"></div>
+      </div>
+      <div class="min-w-0 flex-1 rounded-2xl border border-[#E2EDE7] bg-white p-6 sm:p-9 space-y-4 dark:border-[#1E332B] dark:bg-[#121F1A]">
+        <div class="h-4 w-48 rounded bg-[#ECF7F1] dark:bg-[#173026]"></div>
+        <div class="h-8 w-3/4 rounded bg-[#E2EDE7] dark:bg-[#1E332B]"></div>
+        <div class="h-4 w-2/3 rounded bg-[#EFF5F2] dark:bg-[#172821]"></div>
+        <div class="pt-4 space-y-3">
+          <div class="h-3.5 w-full rounded bg-[#EFF5F2] dark:bg-[#172821]"></div>
+          <div class="h-3.5 w-11/12 rounded bg-[#EFF5F2] dark:bg-[#172821]"></div>
+          <div class="h-3.5 w-4/5 rounded bg-[#EFF5F2] dark:bg-[#172821]"></div>
+          <div class="h-44 w-full rounded-xl bg-[#ECF7F1]/70 dark:bg-[#173026]/50"></div>
+        </div>
+      </div>
+    </div>
 
     <div v-else-if="errorMsg" class="mx-auto max-w-lg rounded-2xl border border-[#DCEAE2] bg-white p-8 text-center shadow-sm dark:border-[#1E332B] dark:bg-[#121F1A]">
       <Lock class="mx-auto h-10 w-10 text-[#0A8F5C]" />
@@ -58,7 +87,7 @@
       </Teleport>
 
       <!-- Center Article Content (Full-width when right rail is removed) -->
-      <article class="min-w-0 flex-1 rounded-2xl border border-[#E2EDE7] bg-white p-6 shadow-sm sm:p-9 dark:border-[#1E332B] dark:bg-[#121F1A]">
+      <article ref="articleRef" class="min-w-0 flex-1 rounded-2xl border border-[#E2EDE7] bg-white p-6 shadow-sm sm:p-9 dark:border-[#1E332B] dark:bg-[#121F1A]">
         <!-- Superseded / Archived Banner -->
         <div
           v-if="article.status === 'archived'"
@@ -135,7 +164,14 @@
                   type="button"
                   @click="jumpToSection(item.id)"
                   class="block w-full rounded-lg px-2.5 py-1.5 text-left text-xs transition hover:bg-[#ECF7F1] hover:text-[#0A8F5C] dark:hover:bg-[#172821]"
-                  :class="item.level === 3 ? 'pl-5 text-[#4B6359] dark:text-[#98B3A7]' : 'font-semibold text-[#10221B] dark:text-[#EDF5F0]'"
+                  :class="[
+                    item.level === 3 ? 'pl-5' : 'font-semibold',
+                    activeSectionId === item.id
+                      ? 'bg-[#ECF7F1] text-[#0A8F5C] dark:bg-[#173026] dark:text-[#72CA9B]'
+                      : item.level === 3
+                        ? 'text-[#4B6359] dark:text-[#98B3A7]'
+                        : 'text-[#10221B] dark:text-[#EDF5F0]'
+                  ]"
                 >
                   {{ item.text }}
                 </button>
@@ -216,6 +252,14 @@
             <span class="text-xs text-[#4B6359] dark:text-[#98B3A7]">
               v{{ article.version_label }} &bull; Updated {{ (article.updated_at || '').slice(0, 10) }}
             </span>
+            <!-- Gene - Dec, 25, 2026: display estimated reading time in article metadata -->
+            <span
+              v-if="article.reading_time_minutes"
+              class="inline-flex items-center gap-1 text-xs text-[#4B6359] dark:text-[#98B3A7]"
+            >
+              <Clock class="h-3.5 w-3.5 text-[#0A8F5C]" />
+              {{ article.reading_time_minutes }} min read
+            </span>
           </div>
 
           <h1 class="text-2xl font-extrabold tracking-tight text-[#10221B] sm:text-3xl dark:text-[#EDF5F0]">
@@ -250,6 +294,76 @@
         <!-- Body -->
         <ArticleRenderer :html="article.content_html" />
 
+        <!-- Gene - Dec, 25, 2026: category Previous / Next sibling navigation -->
+        <nav
+          v-if="article.prev_article || article.next_article"
+          aria-label="Guide navigation"
+          class="no-print mt-10 grid gap-3 border-t border-[#E2EDE7] pt-6 sm:grid-cols-2 dark:border-[#1E332B]"
+        >
+          <RouterLink
+            v-if="article.prev_article"
+            :to="`/docs/${article.prev_article.slug}`"
+            class="group flex items-center gap-3 rounded-xl border border-[#DCEAE2] bg-[#F6FAF8] p-4 transition hover:border-[#0A8F5C] hover:bg-white dark:border-[#1E332B] dark:bg-[#0F1B17] dark:hover:border-[#52B667]"
+          >
+            <ArrowLeft class="h-4 w-4 shrink-0 text-[#0A8F5C] transition-transform group-hover:-translate-x-0.5" />
+            <div class="min-w-0">
+              <div class="text-[10px] font-bold uppercase tracking-wider text-[#4B6359] dark:text-[#98B3A7]">Previous in {{ article.category_name || 'Category' }}</div>
+              <div class="truncate text-sm font-bold text-[#10221B] group-hover:text-[#0A8F5C] dark:text-[#EDF5F0]">
+                {{ article.prev_article.title }}
+              </div>
+            </div>
+          </RouterLink>
+          <div v-else class="hidden sm:block"></div>
+
+          <RouterLink
+            v-if="article.next_article"
+            :to="`/docs/${article.next_article.slug}`"
+            class="group flex items-center justify-end gap-3 rounded-xl border border-[#DCEAE2] bg-[#F6FAF8] p-4 text-right transition hover:border-[#0A8F5C] hover:bg-white dark:border-[#1E332B] dark:bg-[#0F1B17] dark:hover:border-[#52B667]"
+          >
+            <div class="min-w-0">
+              <div class="text-[10px] font-bold uppercase tracking-wider text-[#4B6359] dark:text-[#98B3A7]">Next in {{ article.category_name || 'Category' }}</div>
+              <div class="truncate text-sm font-bold text-[#10221B] group-hover:text-[#0A8F5C] dark:text-[#EDF5F0]">
+                {{ article.next_article.title }}
+              </div>
+            </div>
+            <ArrowRight class="h-4 w-4 shrink-0 text-[#0A8F5C] transition-transform group-hover:translate-x-0.5" />
+          </RouterLink>
+        </nav>
+
+        <!-- Gene - Dec, 25, 2026: related guides ranked by shared tags, screen keys, and category -->
+        <section
+          v-if="article.related_articles?.length"
+          class="no-print mt-8 border-t border-[#E2EDE7] pt-6 dark:border-[#1E332B]"
+        >
+          <h2 class="mb-3 text-sm font-bold uppercase tracking-wider text-[#4B6359] dark:text-[#98B3A7]">
+            Related Guides
+          </h2>
+          <div class="grid gap-3 sm:grid-cols-2">
+            <RouterLink
+              v-for="rel in article.related_articles"
+              :key="rel.id"
+              :to="`/docs/${rel.slug}`"
+              class="group rounded-xl border border-[#E2EDE7] bg-[#F6FAF8]/70 p-4 transition hover:border-[#0A8F5C] hover:bg-white dark:border-[#1E332B] dark:bg-[#0F1B17]"
+            >
+              <div class="flex items-center justify-between gap-2">
+                <span class="truncate text-xs font-semibold text-[#0A8F5C] dark:text-[#52B667]">{{ rel.category_name }}</span>
+                <span
+                  v-if="rel.audience !== 'public'"
+                  class="shrink-0 rounded px-1.5 py-0.5 text-[9px] font-bold uppercase bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-300"
+                >
+                  {{ rel.audience }}
+                </span>
+              </div>
+              <div class="mt-1 text-sm font-bold text-[#10221B] group-hover:text-[#0A8F5C] dark:text-[#EDF5F0] line-clamp-1">
+                {{ rel.title }}
+              </div>
+              <p v-if="rel.summary" class="mt-0.5 text-xs text-[#4B6359] dark:text-[#98B3A7] line-clamp-2">
+                {{ rel.summary }}
+              </p>
+            </RouterLink>
+          </div>
+        </section>
+
         <!-- Feedback -->
         <FeedbackWidget :article-id="article.id" />
       </article>
@@ -273,7 +387,9 @@ import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 // import { ChevronDown, Edit3, FileDown, FileText, List, Lock, Menu, PanelLeftClose, PanelLeftOpen, Printer, X } from 'lucide-vue-next'
 // Gene - Dec, 17, 2026: Import Mail icon and document email popup modal
-import { ChevronDown, Edit3, FileDown, FileText, List, Lock, Mail, Menu, PanelLeftClose, PanelLeftOpen, Printer, X } from 'lucide-vue-next'
+// import { ChevronDown, Edit3, FileDown, FileText, List, Lock, Mail, Menu, PanelLeftClose, PanelLeftOpen, Printer, X } from 'lucide-vue-next'
+// Gene - Dec, 25, 2026: add ArrowLeft, ArrowRight, and Clock icons for reading time and prev/next cards
+import { ArrowLeft, ArrowRight, ChevronDown, Clock, Edit3, FileDown, FileText, List, Lock, Mail, Menu, PanelLeftClose, PanelLeftOpen, Printer, X } from 'lucide-vue-next'
 import EmailDocumentModal from '@/components/shared/EmailDocumentModal.vue'
 import { apiRequest } from '@/services/api'
 import { useAuthStore } from '@/stores/auth'
@@ -295,6 +411,28 @@ const errorMsg = ref('')
 const tocMenuOpen = ref(false)
 const tocMenuRef = ref(null)
 const showEmailModal = ref(false)
+// Gene - Dec, 25, 2026: track scroll progress bar and active TOC section on scroll
+const articleRef = ref(null)
+const readProgress = ref(0)
+const activeSectionId = ref('')
+
+function updateScrollSpy() {
+  if (!articleRef.value) return
+  const rect = articleRef.value.getBoundingClientRect()
+  const scrollable = Math.max(1, articleRef.value.offsetHeight - window.innerHeight * 0.65)
+  const traveled = Math.max(0, -rect.top + 80)
+  readProgress.value = Math.min(1, Math.max(0, traveled / scrollable))
+
+  const tocItems = article.value?.toc || []
+  let current = tocItems[0]?.id || ''
+  for (const item of tocItems) {
+    const heading = document.getElementById(item.id)
+    if (heading && heading.getBoundingClientRect().top <= 140) {
+      current = item.id
+    }
+  }
+  activeSectionId.value = current
+}
 
 function printPage() {
   window.print()
@@ -331,6 +469,8 @@ async function loadArticle() {
   try {
     article.value = await apiRequest(`/api/v1/articles/${encodeURIComponent(route.params.slug)}`)
     document.title = `${article.value.title} — myFLO Help Center`
+    readProgress.value = 0
+    activeSectionId.value = article.value.toc?.[0]?.id || ''
   } catch (err) {
     article.value = null
     errorMsg.value = err.message || 'Unable to load article'
@@ -344,9 +484,11 @@ onMounted(() => {
   loadArticle()
   document.addEventListener('click', handleDocumentClick)
   window.addEventListener('keydown', handleEscape)
+  window.addEventListener('scroll', updateScrollSpy, { passive: true })
 })
 onBeforeUnmount(() => {
   document.removeEventListener('click', handleDocumentClick)
   window.removeEventListener('keydown', handleEscape)
+  window.removeEventListener('scroll', updateScrollSpy)
 })
 </script>

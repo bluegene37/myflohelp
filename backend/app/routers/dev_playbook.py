@@ -1,9 +1,12 @@
 # Gene - Dec, 23, 2026: Developer and admin only Dev Playbook API with sub-tasks and visual flows
 import json
+import re
 from typing import Any
-from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from ..auth import has_permission, require_menu, require_permission
-from ..database import get_db, utc_now_iso
+# from ..database import get_db, utc_now_iso
+# Gene - Dec, 25, 2026: sync dev_playbook_fts on every playbook write/subtask mutation
+from ..database import get_db, rebuild_dev_playbook_fts, sync_dev_playbook_fts, utc_now_iso
 from ..init_db import seed_default_dev_playbook
 from ..markdown_utils import render_markdown_to_html_and_toc, slugify
 from ..models.schemas import (
@@ -67,6 +70,25 @@ def _validate_diagram(diagram_kind: str, diagram_code: str) -> tuple[str, str]:
                 status_code=400,
                 detail="Workflow diagram JSON must be an object containing a nodes list.",
             )
+        # Gene - Dec, 25, 2026: reject workflow edges pointing to non-existent node IDs
+        node_ids = {
+            str(n.get("id") or "").strip()
+            for n in parsed.get("nodes") or []
+            if isinstance(n, dict) and str(n.get("id") or "").strip()
+        }
+        edges = parsed.get("edges") or []
+        if not isinstance(edges, list):
+            raise HTTPException(status_code=400, detail="Workflow diagram edges must be a list.")
+        for edge in edges:
+            if not isinstance(edge, dict):
+                continue
+            src = str(edge.get("from") or "").strip()
+            dst = str(edge.get("to") or "").strip()
+            if src not in node_ids or dst not in node_ids:
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"Workflow edge references missing node id (from='{src}', to='{dst}').",
+                )
     return kind, code
 
 
@@ -162,6 +184,8 @@ def _serialize_item(row: Any, subtasks: list[dict[str, Any]]) -> dict[str, Any]:
         "updated_by_name": str(row["updated_by_name"] or ""),
         "created_at": str(row["created_at"] or ""),
         "updated_at": str(row["updated_at"] or ""),
+        # Gene - Dec, 25, 2026: expose optimistic lock version on Dev Playbook items
+        "edit_version": int(row["edit_version"] if "edit_version" in row.keys() and row["edit_version"] else 1),
     }
 
 
@@ -261,6 +285,28 @@ def list_playbook_items(
     sec_filter = section.strip().lower()
     lang_filter = language.strip().lower()
 
+    # Gene - Dec, 25, 2026: rank Dev Playbook queries via SQLite FTS5 BM25 with substring fallback for symbols
+    fts_rank_map: dict[int, float] = {}
+    if term:
+        tokens = re.findall(r"[a-zA-Z0-9_]+", term)
+        if tokens:
+            fts_expr = " AND ".join(f'"{t}"*' for t in tokens[:8])
+            try:
+                fts_rows = conn.execute(
+                    """
+                    SELECT CAST(item_id AS INTEGER) AS iid,
+                           bm25(dev_playbook_fts, 0.0, 8.0, 4.0, 5.0, 2.0, 3.0, 6.0, 3.0) AS score
+                    FROM dev_playbook_fts
+                    WHERE dev_playbook_fts MATCH ?
+                    ORDER BY score ASC
+                    """,
+                    (fts_expr,),
+                ).fetchall()
+                for fr in fts_rows:
+                    fts_rank_map[int(fr["iid"])] = float(fr["score"])
+            except Exception:
+                fts_rank_map = {}
+
     filtered: list[dict[str, Any]] = []
     for item in all_items:
         if sec_filter != "all" and item["section"] != sec_filter:
@@ -274,22 +320,27 @@ def list_playbook_items(
         if has_subtasks and item["subtask_total"] == 0:
             continue
         if term:
-            hay = " ".join(
-                [
-                    item["title"],
-                    item["section"],
-                    item["subcategory"],
-                    item["summary"],
-                    item["content_md"],
-                    item["code_snippet"],
-                    item["code_language"],
-                    " ".join(item["tags"]),
-                    " ".join(st["title"] + " " + st["details"] + " " + st["command_hint"] for st in item["subtasks"]),
-                ]
-            ).lower()
-            if term not in hay:
-                continue
+            in_fts = item["id"] in fts_rank_map
+            if not in_fts:
+                hay = " ".join(
+                    [
+                        item["title"],
+                        item["section"],
+                        item["subcategory"],
+                        item["summary"],
+                        item["content_md"],
+                        item["code_snippet"],
+                        item["code_language"],
+                        " ".join(item["tags"]),
+                        " ".join(st["title"] + " " + st["details"] + " " + st["command_hint"] for st in item["subtasks"]),
+                    ]
+                ).lower()
+                if term not in hay:
+                    continue
         filtered.append(item)
+
+    if term and fts_rank_map:
+        filtered.sort(key=lambda it: (0 if it["id"] in fts_rank_map else 1, fts_rank_map.get(it["id"], 9999.0)))
 
     return {
         "items": filtered,
@@ -364,6 +415,8 @@ def create_playbook_item(
     item_id = int(cur.lastrowid)
     if body.subtasks:
         _sync_subtasks(conn, item_id, body.subtasks, now)
+    # Gene - Dec, 25, 2026: keep dev_playbook_fts synced on create
+    sync_dev_playbook_fts(conn, item_id)
 
     changes = compute_field_changes(
         None,
@@ -413,6 +466,17 @@ def update_playbook_item(
     if not existing:
         raise HTTPException(status_code=404, detail="Playbook item not found")
 
+    # Gene - Dec, 25, 2026: enforce optimistic edit version lock on Dev Playbook edits
+    current_version = int(existing["edit_version"] if "edit_version" in existing.keys() and existing["edit_version"] else 1)
+    if body.expected_version is not None and int(body.expected_version) != current_version:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=(
+                f"Edit conflict: this playbook item was updated by another session "
+                f"(server version {current_version}, your copy is version {body.expected_version})."
+            ),
+        )
+
     next_diagram_kind = body.diagram_kind if body.diagram_kind is not None else str(existing["diagram_kind"] or "")
     next_diagram_code = body.diagram_code if body.diagram_code is not None else str(existing["diagram_code"] or "")
     diagram_kind, diagram_code = _validate_diagram(next_diagram_kind, next_diagram_code)
@@ -439,13 +503,26 @@ def update_playbook_item(
     actor_name = str(user.get("full_name") or user.get("email") or "").strip()
     now = utc_now_iso()
 
+    # conn.execute(
+    #     """
+    #     UPDATE dev_playbook_items
+    #     SET slug = ?, title = ?, section = ?, subcategory = ?, summary = ?,
+    #         content_md = ?, code_snippet = ?, code_language = ?,
+    #         diagram_kind = ?, diagram_code = ?, tags_json = ?,
+    #         is_pinned = ?, sort_order = ?, updated_by = ?, updated_by_name = ?, updated_at = ?
+    #     WHERE id = ?
+    #     """,
+    #     (...)
+    # )
+    # Gene - Dec, 25, 2026: bump edit_version and refresh FTS5 index on playbook update
     conn.execute(
         """
         UPDATE dev_playbook_items
         SET slug = ?, title = ?, section = ?, subcategory = ?, summary = ?,
             content_md = ?, code_snippet = ?, code_language = ?,
             diagram_kind = ?, diagram_code = ?, tags_json = ?,
-            is_pinned = ?, sort_order = ?, updated_by = ?, updated_by_name = ?, updated_at = ?
+            is_pinned = ?, sort_order = ?, updated_by = ?, updated_by_name = ?, updated_at = ?,
+            edit_version = ?
         WHERE id = ?
         """,
         (
@@ -465,12 +542,14 @@ def update_playbook_item(
             user.get("id"),
             actor_name,
             now,
+            current_version + 1,
             item_id,
         ),
     )
 
     if body.subtasks is not None:
         _sync_subtasks(conn, item_id, body.subtasks, now)
+    sync_dev_playbook_fts(conn, item_id)
 
     field_changes = compute_field_changes(
         {
@@ -532,7 +611,10 @@ def delete_playbook_item(
     existing = conn.execute("SELECT * FROM dev_playbook_items WHERE id = ?", (item_id,)).fetchone()
     if not existing:
         raise HTTPException(status_code=404, detail="Playbook item not found")
+
     conn.execute("DELETE FROM dev_playbook_items WHERE id = ?", (item_id,))
+    # Gene - Dec, 25, 2026: remove deleted playbook item from FTS5 index
+    sync_dev_playbook_fts(conn, item_id)
     log_audit(
         conn,
         action="dev_playbook.delete",
@@ -580,6 +662,7 @@ def create_subtask(
         (item_id, title, body.details.strip(), body.command_hint.strip(), 1 if body.is_done else 0, sort_order, now, now),
     )
     conn.execute("UPDATE dev_playbook_items SET updated_at = ? WHERE id = ?", (now, item_id))
+    sync_dev_playbook_fts(conn, item_id)
     row = conn.execute("SELECT * FROM dev_playbook_subtasks WHERE id = ?", (cur.lastrowid,)).fetchone()
     log_audit(
         conn,
@@ -635,6 +718,7 @@ def update_subtask(
         (title, details, command_hint, is_done, sort_order, now, subtask_id, item_id),
     )
     conn.execute("UPDATE dev_playbook_items SET updated_at = ? WHERE id = ?", (now, item_id))
+    sync_dev_playbook_fts(conn, item_id)
     row = conn.execute("SELECT * FROM dev_playbook_subtasks WHERE id = ?", (subtask_id,)).fetchone()
     log_audit(
         conn,
@@ -671,6 +755,7 @@ def delete_subtask(
     now = utc_now_iso()
     conn.execute("DELETE FROM dev_playbook_subtasks WHERE id = ? AND item_id = ?", (subtask_id, item_id))
     conn.execute("UPDATE dev_playbook_items SET updated_at = ? WHERE id = ?", (now, item_id))
+    sync_dev_playbook_fts(conn, item_id)
     log_audit(
         conn,
         action="dev_playbook.subtask_delete",
@@ -725,6 +810,7 @@ def reseed_missing_defaults(
 ):
     now = utc_now_iso()
     res = seed_default_dev_playbook(conn, now, admin_id=user.get("id"), only_missing=True)
+    rebuild_dev_playbook_fts(conn)
     added = int(res.get("seeded") or 0)
     skipped = int(res.get("existing") or 0)
     log_audit(

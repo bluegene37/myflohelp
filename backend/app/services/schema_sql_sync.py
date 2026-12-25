@@ -10,6 +10,7 @@ import sqlite3
 import subprocess
 from typing import Any
 
+from ..config import get_settings
 from ..database import utc_now_iso
 
 _SAFE_SERVER_RE = re.compile(r"^[A-Za-z0-9_.\-\\,:=()]+$")
@@ -53,9 +54,12 @@ def _run_sqlcmd_query(
     auth_mode: str = "windows",
     sql_user: str = "",
     sql_password: str = "",
-    timeout_sec: int = 45,
+    # timeout_sec: int = 45,
+    # Gene - Dec, 25, 2026: default to configurable myflo_schema_sql_timeout_sec instead of hardcoded 45s
+    timeout_sec: int | None = None,
 ) -> list[list[str]]:
     """Run a read-only SQL query using sqlcmd and parse pipe-delimited rows."""
+    effective_timeout = max(10, int(timeout_sec or get_settings().myflo_schema_sql_timeout_sec or 90))
     cmd = [
         sqlcmd_exe,
         "-S",
@@ -88,7 +92,8 @@ def _run_sqlcmd_query(
         text=True,
         encoding="utf-8",
         errors="replace",
-        timeout=timeout_sec,
+        # timeout=timeout_sec,
+        timeout=effective_timeout,
         env=env,
     )
     if proc.returncode != 0:

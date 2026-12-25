@@ -11,6 +11,8 @@ from typing import Any
 
 from ..config import get_settings
 from ..database import utc_now_iso
+# Gene - Dec, 25, 2026: persist compact structural digest after each scan ingest for side-by-side diffing
+from .schema_diff import save_scan_digest
 from .schema_sql_sync import merge_sql_metadata_into_scan, recompute_scan_counters
 
 
@@ -52,6 +54,9 @@ def run_rust_scanner(
             cmd.append("--include-unused")
         if include_orphans:
             cmd.append("--include-orphans")
+        # Gene - Dec, 25, 2026: forward optional --jobs worker cap when configured
+        if int(settings.myflo_schema_scanner_jobs or 0) > 0:
+            cmd.extend(["--jobs", str(int(settings.myflo_schema_scanner_jobs))])
 
         proc = subprocess.run(
             cmd,
@@ -553,6 +558,9 @@ def ingest_scanner_payload(
     if replace_previous:
         # Gene - Dec 19, 2026: Cascade-remove superseded scans to keep portable SQLite DB compact
         conn.execute("DELETE FROM schema_scans WHERE id != ?", (scan_id,))
+
+    # Gene - Dec, 25, 2026: capture compact zlib digest (retains last 10 scans) before returning
+    save_scan_digest(conn, scan_id)
 
     row = conn.execute("SELECT * FROM schema_scans WHERE id = ?", (scan_id,)).fetchone()
     return {

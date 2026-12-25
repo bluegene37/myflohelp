@@ -330,15 +330,19 @@ pub fn parse_datasources_str(
                     cur_table = Some(t);
                 }
                 b"Column" if cur_table.is_some() && cur_index.is_none() && cur_fk.is_none() => {
-                    let ordinal = cur_table.as_ref().unwrap().columns.len() as i64 + 1;
-                    cur_col = Some(TempCol {
-                        xml_col_id: attr_val(e, b"id").and_then(|s| s.parse().ok()).unwrap_or(ordinal),
-                        ordinal,
-                        name: attr_val(e, b"name").unwrap_or_default(),
-                        ..Default::default()
-                    });
-                    in_col_prop = false;
-                    prop_depth = 0;
+                    // let ordinal = cur_table.as_ref().unwrap().columns.len() as i64 + 1;
+                    // Gene - Dec, 25, 2026: avoid unwrap panic on unexpected XML nesting
+                    if let Some(ref t) = cur_table {
+                        let ordinal = t.columns.len() as i64 + 1;
+                        cur_col = Some(TempCol {
+                            xml_col_id: attr_val(e, b"id").and_then(|s| s.parse().ok()).unwrap_or(ordinal),
+                            ordinal,
+                            name: attr_val(e, b"name").unwrap_or_default(),
+                            ..Default::default()
+                        });
+                        in_col_prop = false;
+                        prop_depth = 0;
+                    }
                 }
                 b"PropertyList" if cur_col.is_some() => {
                     prop_depth += 1;
@@ -385,14 +389,17 @@ pub fn parse_datasources_str(
                 }
                 // Gene - Dec 19, 2026: Support self-closing <Column id="..." name="..."/> entries
                 b"Column" if cur_table.is_some() && cur_index.is_none() && cur_fk.is_none() => {
-                    let t = cur_table.as_mut().unwrap();
-                    let ordinal = t.columns.len() as i64 + 1;
-                    t.columns.push(TempCol {
-                        xml_col_id: attr_val(e, b"id").and_then(|s| s.parse().ok()).unwrap_or(ordinal),
-                        ordinal,
-                        name: attr_val(e, b"name").unwrap_or_default(),
-                        ..Default::default()
-                    });
+                    // let t = cur_table.as_mut().unwrap();
+                    // Gene - Dec, 25, 2026: use safe if-let guard instead of unwrap on empty Column elements
+                    if let Some(ref mut t) = cur_table {
+                        let ordinal = t.columns.len() as i64 + 1;
+                        t.columns.push(TempCol {
+                            xml_col_id: attr_val(e, b"id").and_then(|s| s.parse().ok()).unwrap_or(ordinal),
+                            ordinal,
+                            name: attr_val(e, b"name").unwrap_or_default(),
+                            ..Default::default()
+                        });
+                    }
                 }
                 b"ForeignKey" if cur_table.is_some() => {
                     if let Some(ref mut t) = cur_table {
@@ -878,5 +885,29 @@ mod tests {
         assert_eq!(t.indexes[1].columns[0].xml_col_id, Some(87));
         assert_eq!(t.indexes[1].columns[0].order, "DESC");
         assert_eq!(t.indexes[2].columns.len(), 0);
+    }
+
+    // Gene - Dec, 25, 2026: verify unexpected or truncated XML elements never panic the parser
+    #[test]
+    fn handles_unexpected_empty_column_and_truncated_tags_safely() {
+        let xml = r#"
+        <Application>
+          <DataSourceRepository>
+            <DataObjects>
+              <Column id="1" name="StrayOutsideTable"/>
+              <DataObject id="5" name="SafeTable">
+                <Columns>
+                  <Column id="1" name="SelfClosingCol"/>
+                </Columns>
+              </DataObject>
+            </DataObjects>
+          </DataSourceRepository>
+        </Application>
+        "#;
+        let models = HashMap::new();
+        let cat = parse_datasources_str(xml, &models).unwrap();
+        assert_eq!(cat.tables.len(), 1);
+        assert_eq!(cat.tables[0].columns.len(), 1);
+        assert_eq!(cat.tables[0].columns[0].name, "SelfClosingCol");
     }
 }

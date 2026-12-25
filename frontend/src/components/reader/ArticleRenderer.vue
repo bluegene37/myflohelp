@@ -285,6 +285,35 @@ async function enhanceArticleDom() {
     }
     pre.appendChild(btn)
   })
+
+  // Gene - Dec, 25, 2026: add hover/focus deep-link copy buttons on h2 and h3 section headings
+  el.querySelectorAll('h2[id], h3[id]').forEach((heading) => {
+    if (heading.dataset.anchorEnhanced) return
+    heading.dataset.anchorEnhanced = '1'
+    heading.classList.add('group', 'scroll-mt-24')
+    const anchorBtn = document.createElement('button')
+    anchorBtn.type = 'button'
+    anchorBtn.textContent = '#'
+    anchorBtn.setAttribute('aria-label', `Copy link to section ${heading.textContent?.trim() || heading.id}`)
+    anchorBtn.title = 'Copy section link'
+    anchorBtn.className = 'no-print ml-2 inline-flex items-center rounded px-1 text-sm font-mono font-semibold text-[#0A8F5C] opacity-0 transition group-hover:opacity-100 focus:opacity-100 hover:bg-[#ECF7F1] dark:text-[#52B667] dark:hover:bg-[#173026]'
+    anchorBtn.onclick = async (ev) => {
+      ev.stopPropagation()
+      const url = `${window.location.origin}${window.location.pathname}#${heading.id}`
+      try {
+        window.history.replaceState(null, '', `#${heading.id}`)
+      } catch {
+        // Ignore history restrictions
+      }
+      try {
+        await navigator.clipboard.writeText(url)
+        ui.notify('Section link copied')
+      } catch {
+        ui.notify('Copy failed. Copy the URL from the address bar.', 'error')
+      }
+    }
+    heading.appendChild(anchorBtn)
+  })
 }
 
 function handleContainerClick(e) {

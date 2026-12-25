@@ -28,6 +28,16 @@ from ..services.runtime_config import (
     resolve_schema_source_dir,
 )
 from ..services.schema_scanner import export_scan_snapshot, ingest_scanner_payload, run_rust_scanner
+# Gene - Dec, 25, 2026: import modular scan diff and change blast-radius services
+from ..services.schema_diff import (
+    build_digest_from_payload,
+    build_digest_from_scan,
+    compute_schema_diff,
+    list_scan_digests,
+    load_scan_digest,
+    save_scan_digest,
+)
+from ..services.schema_impact import compute_column_impact, compute_table_impact
 from ..services.schema_sql_sync import (
     fetch_sql_server_metadata,
     find_sqlcmd_executable,
@@ -3876,6 +3886,8 @@ def sync_sql_metadata(
         if report_fn:
             report_fn(75, "saving", "Merging SQL tables, indexes, and foreign keys...")
         sql_summary = merge_sql_metadata_into_scan(work_conn, scan_id, sql_meta)
+        # Gene - Dec, 25, 2026: record updated scan digest after SQL metadata merge
+        save_scan_digest(work_conn, scan_id, label=f"SQL Sync: {body.sql_database}")
         _save_setting(work_conn, "schema_sql_server", body.sql_server)
         _save_setting(work_conn, "schema_sql_database", body.sql_database)
 
@@ -3974,3 +3986,94 @@ async def import_schema_json(
         request=request,
     )
     return result
+
+
+# Gene - Dec, 25, 2026: compact scan history, side-by-side snapshot diffing, and table/column blast-radius impact endpoints
+@router.get("/history")
+def list_schema_history(
+    limit: int = Query(default=10, ge=1, le=25),
+    user=Depends(require_menu("schema_map")),
+    conn=Depends(get_db),
+):
+    return {"items": list_scan_digests(conn, limit=limit)}
+
+
+@router.get("/diff")
+def diff_schema_digests(
+    from_id: int = Query(..., ge=1),
+    to_id: int = Query(..., ge=1),
+    user=Depends(require_menu("schema_map")),
+    conn=Depends(get_db),
+):
+    left = load_scan_digest(conn, from_id)
+    right = load_scan_digest(conn, to_id)
+    if not left or not right:
+        raise HTTPException(status_code=404, detail="One or both scan digests were not found")
+    diff = compute_schema_diff(left[1], right[1])
+    return {"from": left[0], "to": right[0], **diff}
+
+
+@router.post("/diff-upload")
+async def diff_active_against_upload(
+    file: UploadFile = File(...),
+    user=Depends(require_menu("schema_map")),
+    conn=Depends(get_db),
+):
+    scan = _get_latest_scan(conn)
+    if not scan:
+        raise HTTPException(status_code=404, detail="No active schema scan available to compare against")
+    raw = await file.read(MAX_IMPORT_SNAPSHOT_BYTES + 1)
+    if len(raw) > MAX_IMPORT_SNAPSHOT_BYTES:
+        raise HTTPException(status_code=413, detail="Snapshot exceeds the 250 MB limit")
+
+    def _compute(raw_bytes: bytes):
+        parsed = json.loads(raw_bytes.decode("utf-8"))
+        if not isinstance(parsed, dict) or not isinstance(parsed.get("tables"), list):
+            raise ValueError("JSON snapshot must contain a 'tables' array")
+        base_digest = build_digest_from_payload(parsed, label=file.filename or "Uploaded Baseline")
+        active_digest = build_digest_from_scan(conn, int(scan["id"]))
+        return base_digest, active_digest, compute_schema_diff(base_digest, active_digest)
+
+    try:
+        base_digest, active_digest, diff = await run_in_threadpool(_compute, raw)
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        raise HTTPException(status_code=400, detail="Invalid JSON snapshot file")
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+    return {
+        "from": base_digest["meta"],
+        "to": active_digest["meta"],
+        **diff,
+    }
+
+
+@router.get("/tables/{table_id}/impact")
+def get_table_impact(
+    table_id: int,
+    user=Depends(require_menu("schema_map")),
+    conn=Depends(get_db),
+):
+    scan = _get_latest_scan(conn)
+    if not scan:
+        raise HTTPException(status_code=404, detail="No schema scan available")
+    try:
+        return compute_table_impact(conn, int(scan["id"]), table_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+
+
+@router.get("/tables/{table_id}/columns/{column_id}/impact")
+def get_column_impact(
+    table_id: int,
+    column_id: int,
+    user=Depends(require_menu("schema_map")),
+    conn=Depends(get_db),
+):
+    scan = _get_latest_scan(conn)
+    if not scan:
+        raise HTTPException(status_code=404, detail="No schema scan available")
+    try:
+        return compute_column_impact(conn, int(scan["id"]), table_id, column_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
