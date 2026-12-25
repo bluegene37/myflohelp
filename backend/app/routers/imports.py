@@ -3,6 +3,8 @@ import os
 from pathlib import Path
 from typing import Any
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Request, UploadFile
+# Gene - Dec, 25, 2026: return 202 JSONResponse when async_mode=true queues a background job
+from fastapi.responses import JSONResponse
 # Gene - Dec, 25, 2026: offload heavy sync ingestion off the asyncio event loop
 from starlette.concurrency import run_in_threadpool
 from ..auth import (
@@ -18,7 +20,10 @@ from ..config import get_settings
 from ..database import get_db, sync_article_fts, utc_now_iso
 from ..models.schemas import ScanFolderRequest, TriageBulkActionRequest
 from ..services.audit_service import log_audit
-from ..services.import_pipeline import SUPPORTED_EXTENSIONS, ingest_files_into_triage
+# from ..services.import_pipeline import SUPPORTED_EXTENSIONS, ingest_files_into_triage
+# Gene - Dec, 25, 2026: import magic-byte validator and background job runner
+from ..services.import_pipeline import SUPPORTED_EXTENSIONS, ingest_files_into_triage, validate_document_magic
+from ..services.job_runner import submit_background_job
 # Gene - Dec 21, 2026: support DB-overridden import scan root from Super Admin settings
 from ..services.runtime_config import resolve_folder_scan_enabled, resolve_import_scan_root
 
@@ -28,13 +33,23 @@ MAX_IMPORT_FILE_BYTES = 50 * 1024 * 1024
 MAX_IMPORT_TOTAL_BYTES = 150 * 1024 * 1024
 
 
+# @router.post("/upload")
+# async def upload_documents(
+#     request: Request,
+#     files: list[UploadFile] = File(...),
+#     batch_name: str = Form(default=""),
+#     fallback_year: int | None = Form(default=None),
+#     user=Depends(require_permission("imports.upload")),
+#     conn=Depends(get_db),
+# ):
+# Gene - Dec, 25, 2026: support opt-in async_mode=true for large upload batches behind IIS ARR
 @router.post("/upload")
 async def upload_documents(
     request: Request,
     files: list[UploadFile] = File(...),
     batch_name: str = Form(default=""),
     fallback_year: int | None = Form(default=None),
-    # user=Depends(require_staff),
+    async_mode: bool = Query(default=False),
     user=Depends(require_permission("imports.upload")),
     conn=Depends(get_db),
 ):
@@ -66,11 +81,46 @@ async def upload_documents(
         if total_bytes > MAX_IMPORT_TOTAL_BYTES:
             raise HTTPException(status_code=413, detail="Total upload batch exceeds the 150 MB limit")
         if raw and f.filename:
+            # Gene - Dec, 25, 2026: reject spoofed file signatures upfront before ingestion
+            try:
+                validate_document_magic(f.filename, raw)
+            except ValueError as exc:
+                raise HTTPException(status_code=400, detail=str(exc))
             payload.append((f.filename, raw))
     if not payload:
         raise HTTPException(status_code=400, detail="No valid files uploaded")
 
     name = batch_name.strip() or f"Upload ({len(payload)} file{'s' if len(payload) != 1 else ''})"
+    # Gene - Dec, 25, 2026: run document upload ingestion on background job queue when async_mode=true
+    if async_mode:
+        user_snapshot = dict(user)
+
+        def _upload_worker(job_conn, report):
+            report(15, "parsing", f"Converting and importing {len(payload)} uploaded file(s)...")
+            job_res = ingest_files_into_triage(
+                conn=job_conn,
+                files_payload=payload,
+                batch_name=name,
+                source_type="upload",
+                user_id=user_snapshot["id"],
+                fallback_year=fallback_year,
+            )
+            log_audit(
+                job_conn,
+                action="import.upload",
+                entity_type="import",
+                entity_id=job_res.get("batch_id", ""),
+                target_label=name,
+                summary=f"Uploaded '{name}' ({job_res.get('processed_files', 0)} processed, {job_res.get('failed_files', 0)} failed)",
+                user=user_snapshot,
+                request=None,
+                details={"processed_files": job_res.get("processed_files", 0), "failed_files": job_res.get("failed_files", 0)},
+            )
+            return job_res
+
+        job = submit_background_job("import_upload", name, user["id"], _upload_worker)
+        return JSONResponse({"job_id": job["id"], "status": job["status"], "job": job}, status_code=202)
+
     try:
         # result = ingest_files_into_triage(
         #     conn=conn,
@@ -91,7 +141,11 @@ async def upload_documents(
             fallback_year=fallback_year,
         )
     except ValueError as exc:
-        raise HTTPException(status_code=413, detail=str(exc))
+        # raise HTTPException(status_code=413, detail=str(exc))
+        # Gene - Dec, 25, 2026: return 413 for size/count limits and 400 for invalid archive/file signatures
+        msg = str(exc)
+        code = 413 if "exceeds" in msg.lower() else 400
+        raise HTTPException(status_code=code, detail=msg)
     # Gene - Dec 17, 2026: Record document import and triage actions in audit trail
     log_audit(
         conn,
@@ -107,11 +161,19 @@ async def upload_documents(
     return result
 
 
+# @router.post("/scan-folder")
+# def scan_local_folder(
+#     body: ScanFolderRequest,
+#     request: Request,
+#     user=Depends(require_permission("imports.scan_folder")),
+#     conn=Depends(get_db),
+# ):
+# Gene - Dec, 25, 2026: support opt-in async_mode=true for folder archive scans
 @router.post("/scan-folder")
 def scan_local_folder(
     body: ScanFolderRequest,
     request: Request,
-    # user=Depends(require_roles("admin", "editor")),
+    async_mode: bool = Query(default=False),
     user=Depends(require_permission("imports.scan_folder")),
     conn=Depends(get_db),
 ):
@@ -170,6 +232,35 @@ def scan_local_folder(
         raise HTTPException(status_code=400, detail="No supported documents (.docx, .md, .pdf, .html) found in folder")
 
     batch_name = (body.batch_name or "").strip() or f"Folder Scan: {root.name}"
+    # Gene - Dec, 25, 2026: run folder ingestion via background job when async_mode=true
+    if async_mode:
+        user_snapshot = dict(user)
+
+        def _folder_worker(job_conn, report):
+            report(20, "parsing", f"Importing {len(payload)} file(s) from {root.name}...")
+            job_res = ingest_files_into_triage(
+                conn=job_conn,
+                files_payload=payload,
+                batch_name=batch_name,
+                source_type="folder_scan",
+                user_id=user_snapshot["id"],
+            )
+            log_audit(
+                job_conn,
+                action="import.scan_folder",
+                entity_type="import",
+                entity_id=job_res.get("batch_id", ""),
+                target_label=batch_name,
+                summary=f"Scanned folder '{root.name}' ({job_res.get('processed_files', 0)} processed)",
+                user=user_snapshot,
+                request=None,
+                details={"folder": str(root), "processed_files": job_res.get("processed_files", 0)},
+            )
+            return job_res
+
+        job = submit_background_job("import_folder_scan", batch_name, user["id"], _folder_worker)
+        return JSONResponse({"job_id": job["id"], "status": job["status"], "job": job}, status_code=202)
+
     result = ingest_files_into_triage(
         conn=conn,
         files_payload=payload,

@@ -1,8 +1,12 @@
 # Gene - Dec 12, 2026: Authentication, password hashing (bcrypt), JWT cookies, and RBAC dependencies
 # Gene - Dec, 16, 2026: Resolve per-user access levels, menu flags, and granular permissions
 from datetime import datetime, timedelta, timezone
+import hmac
 import json
+import re
+import secrets
 from typing import Any, Callable
+from urllib.parse import urlsplit
 import bcrypt
 from fastapi import Depends, HTTPException, Request, Response, status
 import jwt
@@ -94,6 +98,109 @@ def _is_https_request(request: Request | None) -> bool:
     return False
 
 
+# Gene - Dec, 25, 2026: helpers for double-submit CSRF cookie and origin checks
+_CSRF_MUTATING_METHODS = {"POST", "PUT", "PATCH", "DELETE"}
+_CSRF_EXEMPT_EXACT_PATHS = {
+    "/api/v1/auth/login",
+    "/api/v1/auth/forgot-password",
+    "/api/v1/auth/password-reset/verify",
+    "/api/v1/auth/password-reset/confirm",
+}
+_CSRF_FEEDBACK_PATH_RE = re.compile(r"^/api/v1/articles/\d+/feedback$")
+
+
+def set_csrf_cookie(response: Response, request: Request | None = None, token: str | None = None) -> str:
+    """Set readable double-submit CSRF cookie paired with the HttpOnly session cookie."""
+    settings = get_settings()
+    csrf_token = token or secrets.token_urlsafe(32)
+    is_https = _is_https_request(request)
+    response.set_cookie(
+        key=settings.myflo_csrf_cookie_name,
+        value=csrf_token,
+        httponly=False,
+        samesite="lax",
+        secure=is_https,
+        max_age=settings.myflo_jwt_expire_hours * 3600,
+        path="/",
+    )
+    return csrf_token
+
+
+def ensure_csrf_cookie(request: Request, response: Response) -> str:
+    """Backfill the CSRF cookie on active cookie sessions that logged in before CSRF was added."""
+    settings = get_settings()
+    existing = request.cookies.get(settings.myflo_csrf_cookie_name)
+    if existing:
+        return existing
+    if request.cookies.get(settings.myflo_cookie_name):
+        return set_csrf_cookie(response, request)
+    return ""
+
+
+def is_csrf_exempt_path(path: str) -> bool:
+    """Return True for public auth, webhook, and anonymous feedback routes exempt from CSRF."""
+    if path in _CSRF_EXEMPT_EXACT_PATHS:
+        return True
+    if path.startswith("/api/v1/webhooks/"):
+        return True
+    if _CSRF_FEEDBACK_PATH_RE.match(path):
+        return True
+    return False
+
+
+def _expected_request_hosts(request: Request) -> set[str]:
+    settings = get_settings()
+    hosts: set[str] = set()
+    if request.url.netloc:
+        hosts.add(request.url.netloc.lower())
+    raw_host = (request.headers.get("host") or "").strip().lower()
+    if raw_host:
+        hosts.add(raw_host)
+    if settings.myflo_trust_proxy_headers:
+        fwd_host = (request.headers.get("x-forwarded-host") or "").split(",")[0].strip().lower()
+        if fwd_host:
+            hosts.add(fwd_host)
+    for origin in settings.allowed_origins_list:
+        if origin and origin != "*":
+            parsed = urlsplit(origin)
+            if parsed.netloc:
+                hosts.add(parsed.netloc.lower())
+    return hosts
+
+
+def validate_csrf_request(request: Request) -> None:
+    """Enforce origin checks and double-submit CSRF token matching on cookie-auth mutations."""
+    method = (request.method or "GET").upper()
+    path = request.url.path or ""
+    if method not in _CSRF_MUTATING_METHODS or not path.startswith("/api/"):
+        return
+    if is_csrf_exempt_path(path):
+        return
+
+    auth_header = request.headers.get("Authorization", "")
+    if auth_header.lower().startswith("bearer "):
+        return
+
+    settings = get_settings()
+    if not request.cookies.get(settings.myflo_cookie_name):
+        return
+
+    sec_fetch_site = (request.headers.get("sec-fetch-site") or "").strip().lower()
+    if sec_fetch_site == "cross-site":
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Cross-site request blocked")
+
+    origin_or_referer = (request.headers.get("origin") or request.headers.get("referer") or "").strip()
+    if origin_or_referer and origin_or_referer.lower() != "null":
+        parsed = urlsplit(origin_or_referer)
+        if parsed.netloc and parsed.netloc.lower() not in _expected_request_hosts(request):
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Origin check failed")
+
+    cookie_csrf = (request.cookies.get(settings.myflo_csrf_cookie_name) or "").strip()
+    header_csrf = (request.headers.get("x-csrf-token") or "").strip()
+    if not cookie_csrf or not header_csrf or not hmac.compare_digest(cookie_csrf, header_csrf):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Invalid or missing CSRF token")
+
+
 def set_auth_cookie(response: Response, token: str, request: Request | None = None) -> None:
     """Set HttpOnly auth cookie, marking Secure only when served over HTTPS."""
     settings = get_settings()
@@ -113,6 +220,8 @@ def set_auth_cookie(response: Response, token: str, request: Request | None = No
         max_age=settings.myflo_jwt_expire_hours * 3600,
         path="/",
     )
+    # Gene - Dec, 25, 2026: issue matching double-submit CSRF cookie on sign-in
+    set_csrf_cookie(response, request)
 
 
 def clear_auth_cookie(response: Response, request: Request | None = None) -> None:
@@ -129,6 +238,14 @@ def clear_auth_cookie(response: Response, request: Request | None = None) -> Non
         key=settings.myflo_cookie_name,
         path="/",
         httponly=True,
+        samesite="lax",
+        secure=is_https,
+    )
+    # Gene - Dec, 25, 2026: clear double-submit CSRF cookie on logout
+    response.delete_cookie(
+        key=settings.myflo_csrf_cookie_name,
+        path="/",
+        httponly=False,
         samesite="lax",
         secure=is_https,
     )

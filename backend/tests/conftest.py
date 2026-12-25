@@ -11,6 +11,22 @@ if str(BACKEND_DIR) not in sys.path:
     sys.path.insert(0, str(BACKEND_DIR))
 
 
+# Gene - Dec, 25, 2026: forward myflo_help_csrf cookie as X-CSRF-Token on mutations just like browser api.js
+class CsrfTestClient(TestClient):
+    auto_csrf: bool = True
+
+    def request(self, method: str, url, *args, **kwargs):
+        if self.auto_csrf and str(method).upper() in ("POST", "PUT", "PATCH", "DELETE"):
+            raw_headers = dict(kwargs.get("headers") or {})
+            lower_keys = {str(k).lower() for k in raw_headers}
+            if "x-csrf-token" not in lower_keys and "authorization" not in lower_keys:
+                csrf_val = self.cookies.get("myflo_help_csrf")
+                if csrf_val:
+                    raw_headers["X-CSRF-Token"] = csrf_val
+                    kwargs["headers"] = raw_headers
+        return super().request(method, url, *args, **kwargs)
+
+
 @pytest.fixture()
 def isolated_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     data_dir = tmp_path / "data"
@@ -51,7 +67,9 @@ def isolated_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     initialize_database(seed_welcome=True)
 
     from app.main import app
-    with TestClient(app) as client:
+    # with TestClient(app) as client:
+    #     yield client, data_dir
+    with CsrfTestClient(app) as client:
         yield client, data_dir
 
     reset_all_rate_limiters()

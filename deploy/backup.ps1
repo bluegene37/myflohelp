@@ -60,6 +60,10 @@ with tempfile.TemporaryDirectory() as td:
         src.backup(dst)
         dst.execute("DELETE FROM password_reset_tokens")
         dst.commit()
+        # Gene - Dec, 25, 2026: verify copied DB integrity before archiving or pruning old backups
+        check_rows = [str(r[0]) for r in dst.execute("PRAGMA integrity_check").fetchall()]
+        if check_rows != ["ok"]:
+            raise RuntimeError(f"SQLite backup integrity_check failed: {'; '.join(check_rows)}")
     finally:
         dst.close()
         src.close()

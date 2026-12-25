@@ -28,6 +28,24 @@ SUPPORTED_EXTENSIONS = {".docx", ".md", ".markdown", ".pdf", ".html", ".htm", ".
 MAX_ZIP_FILES = 500
 MAX_ZIP_ENTRY_BYTES = 50 * 1024 * 1024
 MAX_ZIP_TOTAL_BYTES = 200 * 1024 * 1024
+# Gene - Dec, 25, 2026: verify binary and text file signatures before parser libraries touch uploads
+_ZIP_MAGIC_PREFIXES = (b"PK\x03\x04", b"PK\x05\x06", b"PK\x07\x08")
+_TEXT_EXTENSIONS = {".md", ".markdown", ".txt", ".html", ".htm"}
+
+
+def validate_document_magic(filename: str, raw_bytes: bytes) -> None:
+    """Check that raw file bytes match the expected signature for the declared extension."""
+    ext = os.path.splitext(filename or "")[1].lower()
+    if ext in (".zip", ".docx"):
+        if not raw_bytes or raw_bytes[:4] not in _ZIP_MAGIC_PREFIXES:
+            raise ValueError(f"Invalid file signature for '{os.path.basename(filename)}': expected a valid {ext} archive.")
+    elif ext == ".pdf":
+        head = raw_bytes[:1024].lstrip(b"\xef\xbb\xbf \t\r\n")
+        if not head.startswith(b"%PDF-"):
+            raise ValueError(f"Invalid file signature for '{os.path.basename(filename)}': expected a valid PDF header.")
+    elif ext in _TEXT_EXTENSIONS:
+        if b"\x00" in raw_bytes[:4096]:
+            raise ValueError(f"Invalid text document '{os.path.basename(filename)}': binary content detected.")
 
 
 def _unique_slug(conn: sqlite3.Connection, base_title: str) -> str:
@@ -63,6 +81,8 @@ def expand_uploaded_files(files_payload: list[tuple[str, bytes]]) -> list[tuple[
     for rel_name, raw_bytes in files_payload:
         low = rel_name.lower()
         if low.endswith(".zip"):
+            # Gene - Dec, 25, 2026: verify ZIP signature before opening archive
+            validate_document_magic(rel_name, raw_bytes)
             # try:
             #     with zipfile.ZipFile(io.BytesIO(raw_bytes)) as zf:
             #         for info in zf.infolist():
@@ -102,14 +122,17 @@ def expand_uploaded_files(files_payload: list[tuple[str, bytes]]) -> list[tuple[
                         zip_total += len(chunk)
                         if zip_total > MAX_ZIP_TOTAL_BYTES:
                             raise ValueError("ZIP archive uncompressed contents exceed the size limit.")
+                        # Gene - Dec, 25, 2026: check magic bytes for extracted documents inside ZIPs
+                        validate_document_magic(inner_name, chunk)
                         expanded.append((inner_name, chunk))
             except zipfile.BadZipFile:
-                continue
+                raise ValueError(f"Invalid ZIP archive '{os.path.basename(rel_name)}'.")
         else:
             if os.path.basename(rel_name).startswith("~$"):
                 continue
             ext = os.path.splitext(rel_name)[1].lower()
             if ext in SUPPORTED_EXTENSIONS:
+                validate_document_magic(rel_name, raw_bytes)
                 expanded.append((rel_name, raw_bytes))
     return expanded
 

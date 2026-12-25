@@ -5,8 +5,11 @@ import sqlite3
 from typing import Any
 # from fastapi import APIRouter, Depends, File, HTTPException, Query, Request, UploadFile, status
 # Gene - Dec, 19, 2026: accept optional category_id form field on media upload
-from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Request, UploadFile, status
+# from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Request, UploadFile, status
+# Gene - Dec, 25, 2026: import Response and weak ETag helper for article read caching
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Request, Response, UploadFile, status
 from PIL import Image
+from ..http_cache import build_weak_etag, check_not_modified
 from ..auth import (
     allowed_audiences_for_user,
     can_view_article,
@@ -356,9 +359,31 @@ def list_articles(
     }
 
 
+# @router.get("/articles/{slug_or_id}")
+# def get_article(
+#     slug_or_id: str,
+#     track_view: bool = True,
+#     user=Depends(get_current_user_optional),
+#     conn=Depends(get_db),
+# ):
+#     row = get_article_row(conn, slug_or_id)
+#     if not row:
+#         raise HTTPException(status_code=404, detail="Article not found")
+#     if not can_view_article(user, row):
+#         raise HTTPException(
+#             status_code=status.HTTP_403_FORBIDDEN if user else status.HTTP_401_UNAUTHORIZED,
+#             detail="Authentication required to view this document",
+#         )
+#     if track_view and row["status"] == "published":
+#         conn.execute("UPDATE articles SET view_count = view_count + 1 WHERE id = ?", (row["id"],))
+#         row = get_article_row(conn, str(row["id"]))
+#     return serialize_article(conn, row, user, include_content=True)
+# Gene - Dec, 25, 2026: emit weak ETag (excluding view_count) and return 304 when unchanged
 @router.get("/articles/{slug_or_id}")
 def get_article(
     slug_or_id: str,
+    request: Request,
+    response: Response,
     track_view: bool = True,
     user=Depends(get_current_user_optional),
     conn=Depends(get_db),
@@ -374,7 +399,13 @@ def get_article(
     if track_view and row["status"] == "published":
         conn.execute("UPDATE articles SET view_count = view_count + 1 WHERE id = ?", (row["id"],))
         row = get_article_row(conn, str(row["id"]))
-    return serialize_article(conn, row, user, include_content=True)
+    payload = serialize_article(conn, row, user, include_content=True)
+    etag_fields = {k: v for k, v in payload.items() if k != "view_count"}
+    etag = build_weak_etag("article", sorted(allowed_audiences_for_user(user)), bool(user), etag_fields)
+    not_modified = check_not_modified(request, response, etag)
+    if not_modified is not None:
+        return not_modified
+    return payload
 
 
 @router.post("/articles", status_code=201)

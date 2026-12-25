@@ -6,7 +6,9 @@
   "scripts": {
     "dev": "vite",
     "build": "vite build",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "test": "vitest run",
+    "test:watch": "vitest"
   },
   "dependencies": {
     "@tiptap/extension-highlight": "^2.6.6",
@@ -38,9 +40,12 @@
   "devDependencies": {
     "@tailwindcss/typography": "^0.5.15",
     "@vitejs/plugin-vue": "^4.6.2",
+    "@vue/test-utils": "^2.4.6",
     "autoprefixer": "^10.4.20",
+    "happy-dom": "^14.12.3",
     "postcss": "^8.4.47",
     "tailwindcss": "^3.4.14",
-    "vite": "^4.5.5"
+    "vite": "^4.5.5",
+    "vitest": "^1.6.1"
   }
 }

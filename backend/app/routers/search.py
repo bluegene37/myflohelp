@@ -4,9 +4,12 @@ import json
 import re
 import time
 from typing import Any
-from fastapi import APIRouter, Depends, Query, Request
+# from fastapi import APIRouter, Depends, Query, Request
+# Gene - Dec, 25, 2026: import Response and weak ETag helper for client search index caching
+from fastapi import APIRouter, Depends, Query, Request, Response
 from ..auth import allowed_audiences_for_user, get_current_user_optional
 from ..database import get_db, utc_now_iso
+from ..http_cache import build_weak_etag, check_not_modified
 # Gene - Dec, 25, 2026: throttle public search_logs writes and prune stale entries periodically
 from ..rate_limit import search_log_limiter
 
@@ -178,8 +181,16 @@ def search_articles(
     }
 
 
+# @router.get("/index")
+# def client_search_index(user=Depends(get_current_user_optional), conn=Depends(get_db)):
+# Gene - Dec, 25, 2026: support weak ETag and 304 Not Modified on /search/index
 @router.get("/index")
-def client_search_index(user=Depends(get_current_user_optional), conn=Depends(get_db)):
+def client_search_index(
+    request: Request,
+    response: Response,
+    user=Depends(get_current_user_optional),
+    conn=Depends(get_db),
+):
     """Compact audience-scoped index payload for instant client-side MiniSearch autocomplete."""
     allowed = allowed_audiences_for_user(user)
     placeholders = ",".join("?" for _ in allowed)
@@ -229,4 +240,11 @@ def client_search_index(user=Depends(get_current_user_optional), conn=Depends(ge
             }
         )
 
-    return {"items": docs}
+    # return {"items": docs}
+    # Gene - Dec, 25, 2026: emit weak ETag and return 304 when search index is unchanged
+    payload = {"items": docs}
+    etag = build_weak_etag("search-index", sorted(allowed), payload)
+    not_modified = check_not_modified(request, response, etag)
+    if not_modified is not None:
+        return not_modified
+    return payload

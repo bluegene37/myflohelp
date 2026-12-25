@@ -59,6 +59,8 @@ class Settings(BaseSettings):
     myflo_jwt_algorithm: str = "HS256"
     myflo_jwt_expire_hours: int = 24 * 7
     myflo_cookie_name: str = "myflo_help_token"
+    # Gene - Dec, 25, 2026: cookie name for double-submit CSRF token
+    myflo_csrf_cookie_name: str = "myflo_help_csrf"
     myflo_default_admin_email: str = ""
     myflo_default_admin_password: str = ""
     myflo_allowed_origins: str = "*"

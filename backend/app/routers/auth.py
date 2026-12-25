@@ -6,6 +6,8 @@ from ..auth import (
     clear_auth_cookie,
     create_access_token,
     enrich_user_with_access_level,
+    # Gene - Dec, 25, 2026: backfill CSRF cookie for existing active sessions on /auth/me
+    ensure_csrf_cookie,
     get_current_user_optional,
     hash_password,
     require_permission,
@@ -146,10 +148,17 @@ def logout(
     return {"ok": True}
 
 
+# @router.get("/auth/me")
+# def me(user=Depends(get_current_user_optional)):
+#     if not user:
+#         return {"authenticated": False, "user": None}
+#     return {"authenticated": True, "user": user}
+# Gene - Dec, 25, 2026: backfill CSRF cookie when an active cookie session lacks it
 @router.get("/auth/me")
-def me(user=Depends(get_current_user_optional)):
+def me(request: Request, response: Response, user=Depends(get_current_user_optional)):
     if not user:
         return {"authenticated": False, "user": None}
+    ensure_csrf_cookie(request, response)
     return {"authenticated": True, "user": user}
 
 

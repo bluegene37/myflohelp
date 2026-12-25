@@ -3,14 +3,18 @@ from contextlib import asynccontextmanager
 import logging
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
-from fastapi import Depends, FastAPI, HTTPException, Request
+# from fastapi import Depends, FastAPI, HTTPException, Request
+# Gene - Dec, 25, 2026: import Response and weak ETag helper for /api/v1/runtime caching
+from fastapi import Depends, FastAPI, HTTPException, Request, Response
+from .http_cache import build_weak_etag, check_not_modified
 from fastapi.middleware.cors import CORSMiddleware
 # Gene - Dec 22, 2026: Enable HTTP gzip compression for JSON APIs and built assets >= 1 KB
 from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
-# Gene - Dec, 25, 2026: reuse shared HTTPS proxy helper for HSTS consistency
-from .auth import _is_https_request
+# Gene - Dec, 25, 2026: reuse shared HTTPS proxy helper and CSRF validation middleware
+# from .auth import _is_https_request
+from .auth import _is_https_request, validate_csrf_request
 from .config import Settings, get_settings
 from .database import get_db
 from .init_db import initialize_database
@@ -19,7 +23,9 @@ from .init_db import initialize_database
 # Gene - Dec 22, 2026: Removed ai router and gemini_service imports
 # from .routers import access_levels, articles, audit, auth, categories, context, email, email_templates, exports, feedback_settings, imports, media, release_notes, schema_map, search, templates
 # Gene - Dec, 23, 2026: Import dev_playbook router for developer standards, flows, SQL, and snippets
-from .routers import access_levels, articles, audit, auth, categories, context, dev_playbook, email, email_templates, exports, feedback_settings, imports, media, release_notes, schema_map, search, templates
+# from .routers import access_levels, articles, audit, auth, categories, context, dev_playbook, email, email_templates, exports, feedback_settings, imports, media, release_notes, schema_map, search, templates
+# Gene - Dec, 25, 2026: mount background jobs router
+from .routers import access_levels, articles, audit, auth, categories, context, dev_playbook, email, email_templates, exports, feedback_settings, imports, jobs, media, release_notes, schema_map, search, templates
 from .services.email_service import get_smtp_config
 from .services.exporter_pdf import find_browser_executable
 # Gene - Dec 21, 2026: resolve DB-overridden staging banner and folder scan capability dynamically
@@ -109,6 +115,12 @@ async def security_headers_and_prod_guards(request: Request, call_next):
     ):
         return JSONResponse({"detail": "Not found"}, status_code=404)
 
+    # Gene - Dec, 25, 2026: check CSRF token and origin before running cookie-authenticated mutations
+    try:
+        validate_csrf_request(request)
+    except HTTPException as exc:
+        return JSONResponse({"detail": exc.detail}, status_code=exc.status_code)
+
     response = await call_next(request)
     response.headers.setdefault("X-Content-Type-Options", "nosniff")
     response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
@@ -173,6 +185,8 @@ app.include_router(schema_map.router)
 app.include_router(dev_playbook.router)
 # Gene - Dec 22, 2026: Register developer/admin Release Notes & Changelog routes
 app.include_router(release_notes.router)
+# Gene - Dec, 25, 2026: Register background jobs polling routes
+app.include_router(jobs.router)
 
 
 # Gene - Dec, 17, 2026: Verify SQLite connectivity inside /api/health
@@ -207,8 +221,11 @@ def health_check(conn=Depends(get_db)):
 
 
 # Gene - Dec 14, 2026: Expose runtime environment metadata and staging banner config to the SPA
+# @app.get("/api/v1/runtime")
+# def runtime_info(conn=Depends(get_db)):
+# Gene - Dec, 25, 2026: attach weak ETag and 304 Not Modified on runtime metadata
 @app.get("/api/v1/runtime")
-def runtime_info(conn=Depends(get_db)):
+def runtime_info(request: Request, response: Response, conn=Depends(get_db)):
     current = get_settings()
     active_users = conn.execute("SELECT COUNT(*) FROM users WHERE is_active = 1").fetchone()[0]
     # Gene - Dec 17, 2026: Load resolved email readiness, enable flag, and active provider once for runtime capabilities
@@ -220,7 +237,7 @@ def runtime_info(conn=Depends(get_db)):
         "development": "STAGING / TEST MODE",
         "production": "PRODUCTION",
     }
-    return {
+    payload = {
         "service": "myflo-help-center",
         "environment": current.resolved_app_env,
         # Gene - Dec, 22, 2026: drop Vercel-only fields from runtime metadata
@@ -256,6 +273,12 @@ def runtime_info(conn=Depends(get_db)):
             "public_base_url": smtp_cfg["public_base_url"],
         },
     }
+    # Gene - Dec, 25, 2026: return 304 when runtime metadata matches If-None-Match
+    etag = build_weak_etag("runtime", payload)
+    not_modified = check_not_modified(request, response, etag, vary="Accept-Encoding")
+    if not_modified is not None:
+        return not_modified
+    return payload
 
 
 # Gene - Dec 12, 2026: Serve deduplicated media uploads portably

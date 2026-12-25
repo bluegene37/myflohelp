@@ -9,6 +9,8 @@ from .config import ENV_ONLY_SECRET_KEYS, get_settings
 from .database import db_session, init_schema, save_article_content_and_sync, utc_now_iso
 from .permissions import DEFAULT_ACCESS_LEVELS, fallback_level_slug_for_role
 from .services.email_service import seed_default_email_templates
+# Gene - Dec, 25, 2026: mark interrupted background jobs as failed on DB startup
+from .services.job_runner import fail_stale_jobs
 # Gene - Dec 21, 2026: allow deploy scripts to seed default uniPaaS source path idempotently
 from .services.runtime_config import ensure_default_schema_scan_config
 
@@ -732,6 +734,9 @@ def initialize_database(seed_welcome: bool = True) -> None:
 
         # Gene - Dec, 23, 2026: Seed built-in Dev Playbook items once on fresh installs
         seed_default_dev_playbook(conn, now, admin_id)
+
+        # Gene - Dec, 25, 2026: fail any queued/running background jobs left over from a prior process
+        fail_stale_jobs(conn)
 
         # Gene - Dec 12, 2026: Seed a starter Getting Started article if empty
         if seed_welcome:

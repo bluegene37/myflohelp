@@ -7,7 +7,9 @@ import re
 from typing import Any
 
 from fastapi import APIRouter, Depends, File, HTTPException, Query, Request, UploadFile
-from fastapi.responses import Response
+# from fastapi.responses import Response
+# Gene - Dec, 25, 2026: import JSONResponse and background job runner for async schema scans and SQL syncs
+from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel, Field
 # Gene - Dec, 25, 2026: run large snapshot JSON parsing and SQLite ingest in threadpool
 from starlette.concurrency import run_in_threadpool
@@ -16,6 +18,7 @@ from ..auth import require_menu, require_permission
 from ..config import get_settings
 from ..database import get_db, utc_now_iso
 from ..services.audit_service import compute_field_changes, format_changes_summary, log_audit
+from ..services.job_runner import submit_background_job
 # Gene - Dec 21, 2026: resolve DB-overridden schema scan paths and scanner binary at request time
 from ..services.runtime_config import (
     resolve_schema_scan_allowed_root,
@@ -3205,10 +3208,19 @@ def get_program_graph(
     }
 
 
+# @router.post("/scan")
+# def run_schema_scan(
+#     body: SchemaScanRequest,
+#     request: Request,
+#     user=Depends(require_permission("schema_map.scan")),
+#     conn=Depends(get_db),
+# ):
+# Gene - Dec, 25, 2026: allow async_mode=true on /schema-map/scan to avoid proxy timeouts
 @router.post("/scan")
 def run_schema_scan(
     body: SchemaScanRequest,
     request: Request,
+    async_mode: bool = Query(default=False),
     user=Depends(require_permission("schema_map.scan")),
     conn=Depends(get_db),
 ):
@@ -3226,122 +3238,139 @@ def run_schema_scan(
         )
 
     validated_src = _validate_schema_source_path(body.source_dir, settings, conn)
+    scanner_bin = resolve_schema_scanner_path(conn, settings)
 
-    try:
+    def _run_work(work_conn, report_fn, audit_request):
+        if report_fn:
+            report_fn(15, "scanning", f"Scanning uniPaaS XML in {validated_src.name}...")
         payload = run_rust_scanner(
             source_dir=str(validated_src),
             include_unused=body.include_unused,
             include_orphans=body.include_orphans,
-            scanner_bin=resolve_schema_scanner_path(conn, settings),
+            scanner_bin=scanner_bin,
         )
+        sql_meta = None
+        sql_warning = ""
+        if body.sync_sql:
+            if report_fn:
+                report_fn(55, "syncing", f"Syncing SQL Server metadata from {body.sql_server}/{body.sql_database}...")
+            try:
+                sql_meta = fetch_sql_server_metadata(
+                    server=body.sql_server,
+                    database=body.sql_database,
+                    auth_mode=body.sql_auth_mode,
+                    sql_user=body.sql_user,
+                    sql_password=body.sql_password,
+                )
+            except (ValueError, RuntimeError) as exc:
+                sql_warning = str(exc)
+
+        if report_fn:
+            report_fn(80, "saving", "Saving schema snapshot to SQLite...")
+        result = ingest_scanner_payload(work_conn, payload, user_id=user["id"], sql_meta=sql_meta, replace_previous=True)
+        _save_setting(work_conn, "schema_source_dir", str(validated_src))
+        _save_setting(work_conn, "schema_sql_server", body.sql_server)
+        _save_setting(work_conn, "schema_sql_database", body.sql_database)
+
+        if body.save_folder:
+            now = utc_now_iso()
+            fname = body.folder_name.strip() or validated_src.name or "Saved Folder"
+            existing = work_conn.execute(
+                "SELECT id FROM schema_scan_folders WHERE LOWER(source_dir) = LOWER(?)",
+                (str(validated_src),),
+            ).fetchone()
+            if existing:
+                work_conn.execute(
+                    """
+                    UPDATE schema_scan_folders
+                    SET name = ?, include_unused = ?, include_orphans = ?, sync_sql = ?,
+                        sql_server = ?, sql_database = ?, sql_auth_mode = ?, sql_user = ?,
+                        last_scanned_at = ?, last_tables_count = ?, last_programs_count = ?,
+                        last_links_count = ?, updated_at = ?
+                    WHERE id = ?
+                    """,
+                    (
+                        fname,
+                        1 if body.include_unused else 0,
+                        1 if body.include_orphans else 0,
+                        1 if body.sync_sql else 0,
+                        body.sql_server.strip(),
+                        body.sql_database.strip(),
+                        body.sql_auth_mode,
+                        body.sql_user.strip(),
+                        now,
+                        int(result["scan"].get("tables_count") or 0),
+                        int(result["scan"].get("programs_scanned") or 0),
+                        int(result["scan"].get("links_count") or 0),
+                        now,
+                        existing["id"],
+                    ),
+                )
+            else:
+                has_any = work_conn.execute("SELECT COUNT(*) FROM schema_scan_folders").fetchone()[0] > 0
+                work_conn.execute(
+                    """
+                    INSERT INTO schema_scan_folders (
+                        name, source_dir, include_unused, include_orphans, sync_sql,
+                        sql_server, sql_database, sql_auth_mode, sql_user, is_default,
+                        last_scanned_at, last_tables_count, last_programs_count, last_links_count,
+                        created_by, created_at, updated_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        fname,
+                        str(validated_src),
+                        1 if body.include_unused else 0,
+                        1 if body.include_orphans else 0,
+                        1 if body.sync_sql else 0,
+                        body.sql_server.strip(),
+                        body.sql_database.strip(),
+                        body.sql_auth_mode,
+                        body.sql_user.strip(),
+                        0 if has_any else 1,
+                        now,
+                        int(result["scan"].get("tables_count") or 0),
+                        int(result["scan"].get("programs_scanned") or 0),
+                        int(result["scan"].get("links_count") or 0),
+                        user["id"],
+                        now,
+                        now,
+                    ),
+                )
+
+        log_audit(
+            work_conn,
+            action="schema_map.scan",
+            entity_type="schema_scan",
+            entity_id=str(result["scan"].get("id", "")),
+            target_label=str(validated_src),
+            summary=(
+                f"Scanned uniPaaS XML ({result['scan'].get('tables_count', 0)} tables, "
+                f"{result['scan'].get('links_count', 0)} links, "
+                f"{result['scan'].get('programs_scanned', 0)} programs)"
+                + (f" + SQL {body.sql_server}/{body.sql_database}" if sql_meta else "")
+            ),
+            user=user,
+            request=audit_request,
+            details={"include_unused": body.include_unused, "sync_sql": bool(sql_meta), "sql_warning": sql_warning},
+        )
+        return {**result, "sql_warning": sql_warning}
+
+    if async_mode:
+        job = submit_background_job(
+            "schema_scan",
+            f"uniPaaS Scan: {validated_src.name}",
+            user["id"],
+            lambda job_conn, report: _run_work(job_conn, report, None),
+        )
+        return JSONResponse({"job_id": job["id"], "status": job["status"], "job": job}, status_code=202)
+
+    try:
+        return _run_work(conn, None, request)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
     except RuntimeError as exc:
         raise HTTPException(status_code=500, detail=str(exc))
-
-    sql_meta = None
-    sql_warning = ""
-    if body.sync_sql:
-        try:
-            sql_meta = fetch_sql_server_metadata(
-                server=body.sql_server,
-                database=body.sql_database,
-                auth_mode=body.sql_auth_mode,
-                sql_user=body.sql_user,
-                sql_password=body.sql_password,
-            )
-        except (ValueError, RuntimeError) as exc:
-            sql_warning = str(exc)
-
-    result = ingest_scanner_payload(conn, payload, user_id=user["id"], sql_meta=sql_meta, replace_previous=True)
-    # Save non-secret defaults only
-    _save_setting(conn, "schema_source_dir", str(validated_src))
-    _save_setting(conn, "schema_sql_server", body.sql_server)
-    _save_setting(conn, "schema_sql_database", body.sql_database)
-
-    if body.save_folder:
-        now = utc_now_iso()
-        fname = body.folder_name.strip() or validated_src.name or "Saved Folder"
-        existing = conn.execute(
-            "SELECT id FROM schema_scan_folders WHERE LOWER(source_dir) = LOWER(?)",
-            (str(validated_src),),
-        ).fetchone()
-        if existing:
-            conn.execute(
-                """
-                UPDATE schema_scan_folders
-                SET name = ?, include_unused = ?, include_orphans = ?, sync_sql = ?,
-                    sql_server = ?, sql_database = ?, sql_auth_mode = ?, sql_user = ?,
-                    last_scanned_at = ?, last_tables_count = ?, last_programs_count = ?,
-                    last_links_count = ?, updated_at = ?
-                WHERE id = ?
-                """,
-                (
-                    fname,
-                    1 if body.include_unused else 0,
-                    1 if body.include_orphans else 0,
-                    1 if body.sync_sql else 0,
-                    body.sql_server.strip(),
-                    body.sql_database.strip(),
-                    body.sql_auth_mode,
-                    body.sql_user.strip(),
-                    now,
-                    int(result["scan"].get("tables_count") or 0),
-                    int(result["scan"].get("programs_scanned") or 0),
-                    int(result["scan"].get("links_count") or 0),
-                    now,
-                    existing["id"],
-                ),
-            )
-        else:
-            has_any = conn.execute("SELECT COUNT(*) FROM schema_scan_folders").fetchone()[0] > 0
-            conn.execute(
-                """
-                INSERT INTO schema_scan_folders (
-                    name, source_dir, include_unused, include_orphans, sync_sql,
-                    sql_server, sql_database, sql_auth_mode, sql_user, is_default,
-                    last_scanned_at, last_tables_count, last_programs_count, last_links_count,
-                    created_by, created_at, updated_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                """,
-                (
-                    fname,
-                    str(validated_src),
-                    1 if body.include_unused else 0,
-                    1 if body.include_orphans else 0,
-                    1 if body.sync_sql else 0,
-                    body.sql_server.strip(),
-                    body.sql_database.strip(),
-                    body.sql_auth_mode,
-                    body.sql_user.strip(),
-                    0 if has_any else 1,
-                    now,
-                    int(result["scan"].get("tables_count") or 0),
-                    int(result["scan"].get("programs_scanned") or 0),
-                    int(result["scan"].get("links_count") or 0),
-                    user["id"],
-                    now,
-                    now,
-                ),
-            )
-
-    log_audit(
-        conn,
-        action="schema_map.scan",
-        entity_type="schema_scan",
-        entity_id=str(result["scan"].get("id", "")),
-        target_label=str(validated_src),
-        summary=(
-            f"Scanned uniPaaS XML ({result['scan'].get('tables_count', 0)} tables, "
-            f"{result['scan'].get('links_count', 0)} links, "
-            f"{result['scan'].get('programs_scanned', 0)} programs)"
-            + (f" + SQL {body.sql_server}/{body.sql_database}" if sql_meta else "")
-        ),
-        user=user,
-        request=request,
-        details={"include_unused": body.include_unused, "sync_sql": bool(sql_meta), "sql_warning": sql_warning},
-    )
-    return {**result, "sql_warning": sql_warning}
 
 
 # Gene - Dec 19, 2026: Saved scan folder CRUD, safe folder browser, and 1-click folder rescan
@@ -3670,11 +3699,21 @@ def delete_schema_scan_folder(
     return {"deleted": True, "id": folder_id}
 
 
+# @router.post("/folders/{folder_id}/scan")
+# def scan_saved_folder(
+#     folder_id: int,
+#     request: Request,
+#     body: FolderScanTriggerRequest | None = None,
+#     user=Depends(require_permission("schema_map.scan")),
+#     conn=Depends(get_db),
+# ):
+# Gene - Dec, 25, 2026: support async_mode=true for saved folder rescans
 @router.post("/folders/{folder_id}/scan")
 def scan_saved_folder(
     folder_id: int,
     request: Request,
     body: FolderScanTriggerRequest | None = None,
+    async_mode: bool = Query(default=False),
     user=Depends(require_permission("schema_map.scan")),
     conn=Depends(get_db),
 ):
@@ -3691,90 +3730,118 @@ def scan_saved_folder(
             detail="Local server scanning is disabled in production. Import a JSON snapshot instead.",
         )
 
-    folder = conn.execute("SELECT * FROM schema_scan_folders WHERE id = ?", (folder_id,)).fetchone()
-    if not folder:
+    folder_row = conn.execute("SELECT * FROM schema_scan_folders WHERE id = ?", (folder_id,)).fetchone()
+    if not folder_row:
         raise HTTPException(status_code=404, detail="Saved scan folder not found")
 
+    folder = dict(folder_row)
     validated_src = _validate_schema_source_path(folder["source_dir"], settings, conn)
     sql_password = body.sql_password if body else ""
+    scanner_bin = resolve_schema_scanner_path(conn, settings)
 
-    try:
+    def _run_folder_work(work_conn, report_fn, audit_request):
+        if report_fn:
+            report_fn(15, "scanning", f"Scanning folder '{folder['name']}'...")
         payload = run_rust_scanner(
             source_dir=str(validated_src),
             include_unused=bool(folder["include_unused"]),
             include_orphans=bool(folder["include_orphans"]),
-            scanner_bin=resolve_schema_scanner_path(conn, settings),
+            scanner_bin=scanner_bin,
         )
+        sql_meta = None
+        sql_warning = ""
+        if folder["sync_sql"]:
+            if report_fn:
+                report_fn(55, "syncing", f"Syncing SQL Server metadata from {folder['sql_server']}/{folder['sql_database']}...")
+            try:
+                sql_meta = fetch_sql_server_metadata(
+                    server=folder["sql_server"],
+                    database=folder["sql_database"],
+                    auth_mode=folder["sql_auth_mode"],
+                    sql_user=folder["sql_user"],
+                    sql_password=sql_password,
+                )
+            except (ValueError, RuntimeError) as exc:
+                sql_warning = str(exc)
+
+        if report_fn:
+            report_fn(80, "saving", "Saving schema snapshot to SQLite...")
+        result = ingest_scanner_payload(work_conn, payload, user_id=user["id"], sql_meta=sql_meta, replace_previous=True)
+        now = utc_now_iso()
+        work_conn.execute(
+            """
+            UPDATE schema_scan_folders
+            SET last_scanned_at = ?, last_tables_count = ?, last_programs_count = ?,
+                last_links_count = ?, updated_at = ?
+            WHERE id = ?
+            """,
+            (
+                now,
+                int(result["scan"].get("tables_count") or 0),
+                int(result["scan"].get("programs_scanned") or 0),
+                int(result["scan"].get("links_count") or 0),
+                now,
+                folder_id,
+            ),
+        )
+        _save_setting(work_conn, "schema_source_dir", str(validated_src))
+        _save_setting(work_conn, "schema_sql_server", folder["sql_server"])
+        _save_setting(work_conn, "schema_sql_database", folder["sql_database"])
+
+        updated_row = work_conn.execute("SELECT * FROM schema_scan_folders WHERE id = ?", (folder_id,)).fetchone()
+        log_audit(
+            work_conn,
+            action="schema_map.folder_scan",
+            entity_type="schema_scan_folder",
+            entity_id=str(folder_id),
+            target_label=folder["name"],
+            summary=(
+                f"Scanned folder '{folder['name']}' ({result['scan'].get('tables_count', 0)} tables, "
+                f"{result['scan'].get('links_count', 0)} links, "
+                f"{result['scan'].get('programs_scanned', 0)} programs, "
+                f"{result['scan'].get('program_calls_count', 0)} program calls)"
+                + (f" + SQL {folder['sql_server']}/{folder['sql_database']}" if sql_meta else "")
+            ),
+            user=user,
+            request=audit_request,
+            details={"sync_sql": bool(sql_meta), "sql_warning": sql_warning},
+        )
+        return {
+            **result,
+            "sql_warning": sql_warning,
+            "folder": _serialize_folder_row(updated_row, settings, work_conn),
+        }
+
+    if async_mode:
+        job = submit_background_job(
+            "schema_scan",
+            f"Folder Scan: {folder['name']}",
+            user["id"],
+            lambda job_conn, report: _run_folder_work(job_conn, report, None),
+        )
+        return JSONResponse({"job_id": job["id"], "status": job["status"], "job": job}, status_code=202)
+
+    try:
+        return _run_folder_work(conn, None, request)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
     except RuntimeError as exc:
         raise HTTPException(status_code=500, detail=str(exc))
 
-    sql_meta = None
-    sql_warning = ""
-    if folder["sync_sql"]:
-        try:
-            sql_meta = fetch_sql_server_metadata(
-                server=folder["sql_server"],
-                database=folder["sql_database"],
-                auth_mode=folder["sql_auth_mode"],
-                sql_user=folder["sql_user"],
-                sql_password=sql_password,
-            )
-        except (ValueError, RuntimeError) as exc:
-            sql_warning = str(exc)
 
-    result = ingest_scanner_payload(conn, payload, user_id=user["id"], sql_meta=sql_meta, replace_previous=True)
-    now = utc_now_iso()
-    conn.execute(
-        """
-        UPDATE schema_scan_folders
-        SET last_scanned_at = ?, last_tables_count = ?, last_programs_count = ?,
-            last_links_count = ?, updated_at = ?
-        WHERE id = ?
-        """,
-        (
-            now,
-            int(result["scan"].get("tables_count") or 0),
-            int(result["scan"].get("programs_scanned") or 0),
-            int(result["scan"].get("links_count") or 0),
-            now,
-            folder_id,
-        ),
-    )
-    _save_setting(conn, "schema_source_dir", str(validated_src))
-    _save_setting(conn, "schema_sql_server", folder["sql_server"])
-    _save_setting(conn, "schema_sql_database", folder["sql_database"])
-
-    updated_row = conn.execute("SELECT * FROM schema_scan_folders WHERE id = ?", (folder_id,)).fetchone()
-    log_audit(
-        conn,
-        action="schema_map.folder_scan",
-        entity_type="schema_scan_folder",
-        entity_id=str(folder_id),
-        target_label=folder["name"],
-        summary=(
-            f"Scanned folder '{folder['name']}' ({result['scan'].get('tables_count', 0)} tables, "
-            f"{result['scan'].get('links_count', 0)} links, "
-            f"{result['scan'].get('programs_scanned', 0)} programs, "
-            f"{result['scan'].get('program_calls_count', 0)} program calls)"
-            + (f" + SQL {folder['sql_server']}/{folder['sql_database']}" if sql_meta else "")
-        ),
-        user=user,
-        request=request,
-        details={"sync_sql": bool(sql_meta), "sql_warning": sql_warning},
-    )
-    return {
-        **result,
-        "sql_warning": sql_warning,
-        "folder": _serialize_folder_row(updated_row, settings, conn),
-    }
-
-
+# @router.post("/sync-sql")
+# def sync_sql_metadata(
+#     body: SqlSyncRequest,
+#     request: Request,
+#     user=Depends(require_permission("schema_map.scan")),
+#     conn=Depends(get_db),
+# ):
+# Gene - Dec, 25, 2026: support async_mode=true for SQL Server metadata syncs
 @router.post("/sync-sql")
 def sync_sql_metadata(
     body: SqlSyncRequest,
     request: Request,
+    async_mode: bool = Query(default=False),
     user=Depends(require_permission("schema_map.scan")),
     conn=Depends(get_db),
 ):
@@ -3794,8 +3861,11 @@ def sync_sql_metadata(
     scan = _get_latest_scan(conn)
     if not scan:
         raise HTTPException(status_code=400, detail="Run an XML scan or import a snapshot before syncing SQL Server.")
+    scan_id = scan["id"]
 
-    try:
+    def _run_sql_work(work_conn, report_fn, audit_request):
+        if report_fn:
+            report_fn(20, "syncing", f"Querying SQL metadata from {body.sql_server}/{body.sql_database}...")
         sql_meta = fetch_sql_server_metadata(
             server=body.sql_server,
             database=body.sql_database,
@@ -3803,30 +3873,43 @@ def sync_sql_metadata(
             sql_user=body.sql_user,
             sql_password=body.sql_password,
         )
+        if report_fn:
+            report_fn(75, "saving", "Merging SQL tables, indexes, and foreign keys...")
+        sql_summary = merge_sql_metadata_into_scan(work_conn, scan_id, sql_meta)
+        _save_setting(work_conn, "schema_sql_server", body.sql_server)
+        _save_setting(work_conn, "schema_sql_database", body.sql_database)
+
+        log_audit(
+            work_conn,
+            action="schema_map.sql_sync",
+            entity_type="schema_scan",
+            entity_id=str(scan_id),
+            target_label=f"{body.sql_server}/{body.sql_database}",
+            summary=(
+                f"Synced SQL metadata ({sql_summary['sql_tables']} tables, "
+                f"{sql_summary['sql_indexes']} indexes, {sql_summary['sql_foreign_keys']} FKs)"
+            ),
+            user=user,
+            request=audit_request,
+        )
+        updated_scan = _get_latest_scan(work_conn)
+        return {"scan": updated_scan, "sql_sync": sql_summary}
+
+    if async_mode:
+        job = submit_background_job(
+            "schema_sql_sync",
+            f"SQL Sync: {body.sql_server}/{body.sql_database}",
+            user["id"],
+            lambda job_conn, report: _run_sql_work(job_conn, report, None),
+        )
+        return JSONResponse({"job_id": job["id"], "status": job["status"], "job": job}, status_code=202)
+
+    try:
+        return _run_sql_work(conn, None, request)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
     except RuntimeError as exc:
         raise HTTPException(status_code=500, detail=str(exc))
-
-    sql_summary = merge_sql_metadata_into_scan(conn, scan["id"], sql_meta)
-    _save_setting(conn, "schema_sql_server", body.sql_server)
-    _save_setting(conn, "schema_sql_database", body.sql_database)
-
-    log_audit(
-        conn,
-        action="schema_map.sql_sync",
-        entity_type="schema_scan",
-        entity_id=str(scan["id"]),
-        target_label=f"{body.sql_server}/{body.sql_database}",
-        summary=(
-            f"Synced SQL metadata ({sql_summary['sql_tables']} tables, "
-            f"{sql_summary['sql_indexes']} indexes, {sql_summary['sql_foreign_keys']} FKs)"
-        ),
-        user=user,
-        request=request,
-    )
-    updated_scan = _get_latest_scan(conn)
-    return {"scan": updated_scan, "sql_sync": sql_summary}
 
 
 @router.get("/export-json")

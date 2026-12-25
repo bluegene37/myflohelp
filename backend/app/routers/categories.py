@@ -1,5 +1,8 @@
 # Gene - Dec 12, 2026: Category tree endpoints with audience-scoped article counts
-from fastapi import APIRouter, Depends, HTTPException, Request
+# from fastapi import APIRouter, Depends, HTTPException, Request
+# Gene - Dec, 25, 2026: import Response and weak ETag helper for category list caching
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from ..http_cache import build_weak_etag, check_not_modified
 # from ..auth import allowed_audiences_for_user, get_current_user_optional, require_permission, require_roles
 # Gene - Dec, 25, 2026: enforce audience RBAC on category writes and validate parent hierarchy cycles
 from ..auth import (
@@ -35,8 +38,32 @@ def _validate_parent_category(conn, parent_id: int | None, category_id: int | No
     return parent_id
 
 
+# @router.get("")
+# def list_categories(user=Depends(get_current_user_optional), conn=Depends(get_db)):
+#     allowed = allowed_audiences_for_user(user)
+#     placeholders = ",".join("?" for _ in allowed)
+#     rows = conn.execute(
+#         f"""
+#         SELECT c.*,
+#                COUNT(CASE WHEN a.status = 'published' AND a.audience IN ({placeholders}) THEN 1 END) AS published_count
+#         FROM categories c
+#         LEFT JOIN articles a ON a.category_id = c.id
+#         -- Gene - Dec 15, 2026: Hide restricted categories (e.g. developer-only) from unauthorized roles
+#         WHERE c.default_audience IN ({placeholders})
+#         GROUP BY c.id
+#         ORDER BY c.sort_order ASC, c.name ASC
+#         """,
+#         (*allowed, *allowed),
+#     ).fetchall()
+#     return {"items": [dict(r) for r in rows]}
+# Gene - Dec, 25, 2026: return weak ETag and 304 Not Modified when category list is unchanged
 @router.get("")
-def list_categories(user=Depends(get_current_user_optional), conn=Depends(get_db)):
+def list_categories(
+    request: Request,
+    response: Response,
+    user=Depends(get_current_user_optional),
+    conn=Depends(get_db),
+):
     allowed = allowed_audiences_for_user(user)
     placeholders = ",".join("?" for _ in allowed)
     rows = conn.execute(
@@ -52,7 +79,12 @@ def list_categories(user=Depends(get_current_user_optional), conn=Depends(get_db
         """,
         (*allowed, *allowed),
     ).fetchall()
-    return {"items": [dict(r) for r in rows]}
+    payload = {"items": [dict(r) for r in rows]}
+    etag = build_weak_etag("categories", sorted(allowed), payload)
+    not_modified = check_not_modified(request, response, etag)
+    if not_modified is not None:
+        return not_modified
+    return payload
 
 
 @router.post("", status_code=201)

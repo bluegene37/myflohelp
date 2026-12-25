@@ -647,6 +647,151 @@
           </div>
         </div>
 
+        <!-- Gene - Dec, 25, 2026: collapsible System Health & Storage card (collapsed by default, lazy-loaded) -->
+        <div
+          v-if="canManageSettings"
+          :class="collapsedCards.health ? 'px-6 py-4' : 'p-6'"
+          class="rounded-2xl border border-[#E2EDE7] bg-white text-xs dark:border-[#1E332B] dark:bg-[#121F1A]"
+        >
+          <div class="flex items-center justify-between gap-2">
+            <button
+              type="button"
+              @click="toggleCard('health')"
+              :aria-expanded="!collapsedCards.health"
+              aria-controls="settings-card-health"
+              class="flex-1 min-w-0 text-left group rounded-lg focus:outline-none focus-visible:ring-2 focus-visible:ring-[#0A8F5C]/35"
+            >
+              <div class="flex flex-wrap items-center gap-2">
+                <Activity class="h-4 w-4 text-[#0A8F5C]" />
+                <h2 class="text-base font-bold text-[#10221B] transition-colors group-hover:text-[#0A8F5C] dark:text-[#EDF5F0] dark:group-hover:text-[#72CA9B]">
+                  System Health &amp; Storage
+                </h2>
+                <span
+                  v-if="systemHealth"
+                  class="rounded-full px-2 py-0.5 text-[10px] font-bold uppercase"
+                  :class="systemHealth.integrity_ok
+                    ? 'bg-[#ECF7F1] text-[#077349] dark:bg-[#173026] dark:text-[#72CA9B]'
+                    : 'bg-red-100 text-red-700 dark:bg-red-950/60 dark:text-red-300'"
+                >
+                  {{ systemHealth.integrity_ok ? 'Healthy' : 'Check Failed' }}
+                </span>
+              </div>
+            </button>
+            <div class="flex items-center gap-1.5">
+              <ActionIconButton
+                v-if="!collapsedCards.health"
+                variant="neutral"
+                tooltip="Refresh diagnostics"
+                :disabled="healthLoading"
+                @click="loadSystemHealth(true)"
+              >
+                <RefreshCw class="h-3.5 w-3.5" :class="{ 'animate-spin text-[#0A8F5C]': healthLoading }" :stroke-width="2" />
+              </ActionIconButton>
+              <ActionIconButton
+                variant="neutral"
+                :tooltip="collapsedCards.health ? 'Expand section' : 'Collapse section'"
+                @click="toggleCard('health')"
+              >
+                <ChevronDown
+                  class="h-3.5 w-3.5 transition-transform duration-150"
+                  :class="collapsedCards.health ? '-rotate-90' : ''"
+                  :stroke-width="2"
+                />
+              </ActionIconButton>
+            </div>
+          </div>
+
+          <div v-show="!collapsedCards.health" id="settings-card-health" class="mt-4 space-y-4">
+            <div v-if="healthLoading && !systemHealth" class="py-4 text-[#4B6359] dark:text-[#98B3A7]">
+              Running SQLite quick check and storage scan...
+            </div>
+            <div v-else-if="healthError" class="rounded-xl border border-red-200 bg-red-50 p-3 text-red-700 dark:border-red-900/60 dark:bg-red-950/40 dark:text-red-300">
+              {{ healthError }}
+            </div>
+            <template v-else-if="systemHealth">
+              <div class="grid grid-cols-2 gap-3 sm:grid-cols-3">
+                <div class="rounded-xl border border-[#E2EDE7] bg-[#F6FAF8] p-3 dark:border-[#1E332B] dark:bg-[#0B1411]">
+                  <div class="text-[10px] font-semibold uppercase text-[#4B6359] dark:text-[#98B3A7]">SQLite Mode</div>
+                  <div class="mt-1 font-mono text-sm font-bold uppercase text-[#10221B] dark:text-[#EDF5F0]">
+                    {{ systemHealth.journal_mode }}
+                  </div>
+                  <div class="mt-0.5 text-[11px] text-[#0A8F5C]">quick_check: {{ systemHealth.integrity_status }}</div>
+                </div>
+                <div class="rounded-xl border border-[#E2EDE7] bg-[#F6FAF8] p-3 dark:border-[#1E332B] dark:bg-[#0B1411]">
+                  <div class="text-[10px] font-semibold uppercase text-[#4B6359] dark:text-[#98B3A7]">Database &amp; WAL</div>
+                  <div class="mt-1 font-mono text-sm font-bold text-[#10221B] dark:text-[#EDF5F0]">
+                    {{ formatHealthBytes(systemHealth.db_size_bytes) }}
+                  </div>
+                  <div class="mt-0.5 text-[11px] text-[#4B6359] dark:text-[#98B3A7]">
+                    WAL: {{ formatHealthBytes(systemHealth.wal_size_bytes) }}
+                  </div>
+                </div>
+                <div class="rounded-xl border border-[#E2EDE7] bg-[#F6FAF8] p-3 dark:border-[#1E332B] dark:bg-[#0B1411]">
+                  <div class="text-[10px] font-semibold uppercase text-[#4B6359] dark:text-[#98B3A7]">Media Assets</div>
+                  <div class="mt-1 font-mono text-sm font-bold text-[#10221B] dark:text-[#EDF5F0]">
+                    {{ formatHealthBytes(systemHealth.media_total_bytes) }}
+                  </div>
+                  <div class="mt-0.5 text-[11px] text-[#4B6359] dark:text-[#98B3A7]">
+                    {{ systemHealth.media_files_count }} files
+                  </div>
+                </div>
+              </div>
+
+              <div class="rounded-xl border border-[#E2EDE7] bg-[#F6FAF8] p-3 space-y-1.5 dark:border-[#1E332B] dark:bg-[#0B1411]">
+                <div class="flex items-center justify-between gap-2">
+                  <span class="font-semibold text-[#10221B] dark:text-[#EDF5F0]">Disk Space (data directory)</span>
+                  <span class="font-mono text-[11px] text-[#4B6359] dark:text-[#98B3A7]">
+                    {{ formatHealthBytes(systemHealth.disk_free_bytes) }} free / {{ formatHealthBytes(systemHealth.disk_total_bytes) }}
+                  </span>
+                </div>
+                <div class="h-2 w-full overflow-hidden rounded-full bg-[#DCEAE2] dark:bg-[#1E332B]">
+                  <div
+                    class="h-full rounded-full transition-all"
+                    :class="diskUsedPercent > 85 ? 'bg-amber-500' : 'bg-[#0A8F5C]'"
+                    :style="{ width: `${diskUsedPercent}%` }"
+                  ></div>
+                </div>
+                <div class="flex flex-wrap items-center justify-between gap-2 text-[11px] text-[#4B6359] dark:text-[#98B3A7]">
+                  <span>Uptime: {{ formatUptime(systemHealth.process_uptime_seconds) }}</span>
+                  <span>Python {{ systemHealth.python_version }} &bull; Active jobs: {{ systemHealth.active_jobs_count }}</span>
+                </div>
+              </div>
+
+              <div v-if="systemHealth.recent_jobs?.length" class="space-y-1.5">
+                <div class="text-[11px] font-bold uppercase tracking-wider text-[#4B6359] dark:text-[#98B3A7]">
+                  Recent Background Jobs
+                </div>
+                <div class="divide-y divide-[#E2EDE7] rounded-xl border border-[#E2EDE7] dark:divide-[#1E332B] dark:border-[#1E332B]">
+                  <div
+                    v-for="job in systemHealth.recent_jobs"
+                    :key="job.id"
+                    class="flex items-center justify-between gap-2 px-3 py-2"
+                  >
+                    <div class="min-w-0">
+                      <div class="truncate font-semibold text-[#10221B] dark:text-[#EDF5F0]">
+                        {{ job.title || job.job_type }}
+                      </div>
+                      <div class="truncate text-[11px] text-[#4B6359] dark:text-[#98B3A7]">
+                        {{ job.message || job.stage }} &bull; {{ (job.created_at || '').slice(0, 19).replace('T', ' ') }}
+                      </div>
+                    </div>
+                    <span
+                      class="shrink-0 rounded-full px-2 py-0.5 text-[10px] font-bold uppercase"
+                      :class="job.status === 'succeeded'
+                        ? 'bg-[#ECF7F1] text-[#077349] dark:bg-[#173026] dark:text-[#72CA9B]'
+                        : job.status === 'failed'
+                          ? 'bg-red-100 text-red-700 dark:bg-red-950/60 dark:text-red-300'
+                          : 'bg-sky-100 text-sky-700 dark:bg-sky-950/60 dark:text-sky-300'"
+                    >
+                      {{ job.status }}
+                    </span>
+                  </div>
+                </div>
+              </div>
+            </template>
+          </div>
+        </div>
+
         <!--
         <div
           v-if="canViewUsers"
@@ -1366,6 +1511,7 @@
 //   X
 // } from 'lucide-vue-next'
 import {
+  Activity,
   Check,
   ChevronDown,
   ChevronsDownUp,
@@ -1375,6 +1521,7 @@ import {
   KeyRound,
   Link2,
   Mail,
+  RefreshCw,
   RotateCcw,
   Trash2,
   UserRoundCheck,
@@ -1401,10 +1548,19 @@ const canManageUsers = computed(() => auth.hasPermission('users.manage'))
 
 // Gene - Dec, 22, 2026: persist collapsed state for each settings card (env starts collapsed)
 const SETTINGS_COLLAPSE_STORAGE_KEY = 'myflo_help_settings_collapsed_cards'
+// const DEFAULT_COLLAPSED_CARDS = {
+//   general: false,
+//   email: false,
+//   backup: false,
+//   users: false,
+//   env: true
+// }
+// Gene - Dec, 25, 2026: add collapsible health card (collapsed by default for fast initial load)
 const DEFAULT_COLLAPSED_CARDS = {
   general: false,
   email: false,
   backup: false,
+  health: true,
   users: false,
   env: true
 }
@@ -1442,16 +1598,70 @@ function saveCollapsedCards() {
   }
 }
 
+// Gene - Dec, 25, 2026: lazy-load system health diagnostics when the health card expands
+const systemHealth = ref(null)
+const healthLoading = ref(false)
+const healthError = ref('')
+
+const diskUsedPercent = computed(() => {
+  if (!systemHealth.value || !systemHealth.value.disk_total_bytes) return 0
+  const used = systemHealth.value.disk_total_bytes - systemHealth.value.disk_free_bytes
+  return Math.min(100, Math.max(0, Math.round((used / systemHealth.value.disk_total_bytes) * 100)))
+})
+
+function formatHealthBytes(bytes) {
+  const n = Number(bytes || 0)
+  if (n < 1024) return `${n} B`
+  if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`
+  if (n < 1024 * 1024 * 1024) return `${(n / (1024 * 1024)).toFixed(2)} MB`
+  return `${(n / (1024 * 1024 * 1024)).toFixed(2)} GB`
+}
+
+function formatUptime(seconds) {
+  const s = Math.max(0, Math.floor(Number(seconds || 0)))
+  const d = Math.floor(s / 86400)
+  const h = Math.floor((s % 86400) / 3600)
+  const m = Math.floor((s % 3600) / 60)
+  if (d > 0) return `${d}d ${h}h ${m}m`
+  if (h > 0) return `${h}h ${m}m`
+  if (m > 0) return `${m}m ${s % 60}s`
+  return `${s}s`
+}
+
+async function loadSystemHealth(force = false) {
+  if (!canManageSettings.value) return
+  if (healthLoading.value) return
+  if (systemHealth.value && !force) return
+  healthLoading.value = true
+  healthError.value = ''
+  try {
+    systemHealth.value = await apiRequest('/api/v1/studio/system-health')
+  } catch (err) {
+    healthError.value = err?.message || 'Unable to load system diagnostics.'
+  } finally {
+    healthLoading.value = false
+  }
+}
+
+// function toggleCard(key) {
+//   if (!(key in DEFAULT_COLLAPSED_CARDS)) return
+//   collapsedCards[key] = !collapsedCards[key]
+//   saveCollapsedCards()
+// }
 function toggleCard(key) {
   if (!(key in DEFAULT_COLLAPSED_CARDS)) return
   collapsedCards[key] = !collapsedCards[key]
   saveCollapsedCards()
+  if (key === 'health' && !collapsedCards.health) {
+    loadSystemHealth()
+  }
 }
 
 const visibleCardKeys = computed(() => {
   const keys = []
   if (canManageSettings.value) {
-    keys.push('general', 'email')
+    // keys.push('general', 'email')
+    keys.push('general', 'email', 'health')
   }
   if (canDownloadBackup.value) {
     keys.push('backup')
@@ -1475,6 +1685,9 @@ function toggleAllCards() {
     collapsedCards[key] = nextCollapsed
   }
   saveCollapsedCards()
+  if (!nextCollapsed && canManageSettings.value) {
+    loadSystemHealth()
+  }
 }
 
 const settings = reactive({
@@ -2353,6 +2566,8 @@ function handleEscape(e) {
 onMounted(() => {
   load()
   if (auth.isSuperAdmin) loadEnvConfig()
+  // Gene - Dec, 25, 2026: only fetch system health on mount if the user left the card expanded
+  if (canManageSettings.value && !collapsedCards.health) loadSystemHealth()
   window.addEventListener('keydown', handleEscape)
 })
 onBeforeUnmount(() => {

@@ -753,6 +753,26 @@ CREATE TABLE IF NOT EXISTS dev_playbook_subtasks (
 CREATE INDEX IF NOT EXISTS idx_dev_playbook_section ON dev_playbook_items(section, is_pinned DESC, sort_order ASC, id ASC);
 CREATE INDEX IF NOT EXISTS idx_dev_playbook_pinned ON dev_playbook_items(is_pinned DESC, updated_at DESC);
 CREATE INDEX IF NOT EXISTS idx_dev_playbook_subtasks_item ON dev_playbook_subtasks(item_id, sort_order ASC, id ASC);
+
+-- Gene - Dec, 25, 2026: Track long-running background imports, uniPaaS scans, and SQL syncs in SQLite
+CREATE TABLE IF NOT EXISTS background_jobs (
+    id TEXT PRIMARY KEY,
+    job_type TEXT NOT NULL,
+    title TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL DEFAULT 'queued' CHECK(status IN ('queued','running','succeeded','failed')),
+    progress_pct INTEGER NOT NULL DEFAULT 0,
+    stage TEXT NOT NULL DEFAULT 'queued',
+    message TEXT NOT NULL DEFAULT '',
+    result_json TEXT NOT NULL DEFAULT '{}',
+    error_text TEXT NOT NULL DEFAULT '',
+    created_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    created_at TEXT NOT NULL,
+    started_at TEXT,
+    finished_at TEXT
+);
+
+CREATE INDEX IF NOT EXISTS idx_background_jobs_created ON background_jobs(created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_background_jobs_status ON background_jobs(status, created_at DESC);
 """
 
 

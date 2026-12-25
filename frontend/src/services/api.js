@@ -27,14 +27,54 @@ function formatApiErrorDetail(detail, fallback) {
   return fallback
 }
 
+// Gene - Dec, 25, 2026: read double-submit CSRF cookie and attach X-CSRF-Token on mutating calls
+const CSRF_COOKIE_NAME = 'myflo_help_csrf'
+const MUTATING_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE'])
+
+export function getCsrfToken() {
+  if (typeof document === 'undefined' || !document.cookie) return ''
+  const parts = document.cookie.split(';')
+  for (const part of parts) {
+    const idx = part.indexOf('=')
+    if (idx === -1) continue
+    const key = part.slice(0, idx).trim()
+    if (key === CSRF_COOKIE_NAME) {
+      try {
+        return decodeURIComponent(part.slice(idx + 1).trim())
+      } catch {
+        return part.slice(idx + 1).trim()
+      }
+    }
+  }
+  return ''
+}
+
+function hasHeaderCaseInsensitive(headersObj, targetLower) {
+  return Object.keys(headersObj || {}).some((k) => k.toLowerCase() === targetLower)
+}
+
 export async function apiRequest(path, options = {}) {
   const { method = 'GET', body, headers = {}, isFormData = false, timeoutMs = 15000 } = options
   const controller = new AbortController()
   const timer = timeoutMs > 0 ? setTimeout(() => controller.abort(), timeoutMs) : null
+  const mergedHeaders = { ...headers }
+  const upperMethod = String(method || 'GET').toUpperCase()
+  if (MUTATING_METHODS.has(upperMethod) && !hasHeaderCaseInsensitive(mergedHeaders, 'x-csrf-token')) {
+    const csrf = getCsrfToken()
+    if (csrf) {
+      mergedHeaders['X-CSRF-Token'] = csrf
+    }
+  }
+  // const cfg = {
+  //   method,
+  //   credentials: 'include',
+  //   headers: { ...headers },
+  //   signal: controller.signal
+  // }
   const cfg = {
-    method,
+    method: upperMethod,
     credentials: 'include',
-    headers: { ...headers },
+    headers: mergedHeaders,
     signal: controller.signal
   }
   if (body !== undefined) {
@@ -98,12 +138,20 @@ export function apiUpload(path, formData, options = {}) {
   const { method = 'POST', headers = {}, timeoutMs = 600000, onProgress } = options
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest()
-    xhr.open(method, path, true)
+    const upperMethod = String(method || 'POST').toUpperCase()
+    xhr.open(upperMethod, path, true)
     xhr.withCredentials = true
     xhr.timeout = timeoutMs
     for (const [k, v] of Object.entries(headers)) {
       if (v !== undefined && v !== null) {
         xhr.setRequestHeader(k, String(v))
+      }
+    }
+    // Gene - Dec, 25, 2026: send X-CSRF-Token on mutating XHR uploads too
+    if (MUTATING_METHODS.has(upperMethod) && !hasHeaderCaseInsensitive(headers, 'x-csrf-token')) {
+      const csrf = getCsrfToken()
+      if (csrf) {
+        xhr.setRequestHeader('X-CSRF-Token', csrf)
       }
     }
 
@@ -169,4 +217,46 @@ export function apiUpload(path, formData, options = {}) {
 
     xhr.send(formData)
   })
+}
+
+// Gene - Dec, 25, 2026: poll a backend background job until it finishes or fails
+export async function pollJob(jobId, options = {}) {
+  const { intervalMs = 1200, timeoutMs = 600000, onProgress, signal } = options
+  const startedAt = Date.now()
+  while (true) {
+    if (signal?.aborted) {
+      const abortErr = new Error('Polling cancelled.')
+      abortErr.name = 'AbortError'
+      throw abortErr
+    }
+    const job = await apiRequest(`/api/v1/jobs/${encodeURIComponent(String(jobId))}`)
+    if (typeof onProgress === 'function') {
+      onProgress(job)
+    }
+    if (job.status === 'succeeded') {
+      return job
+    }
+    if (job.status === 'failed') {
+      const err = new Error(job.error_text || job.message || 'Background job failed.')
+      err.job = job
+      throw err
+    }
+    if (timeoutMs > 0 && Date.now() - startedAt >= timeoutMs) {
+      const timeoutErr = new Error('Background job timed out while waiting for completion.')
+      timeoutErr.status = 408
+      throw timeoutErr
+    }
+    await new Promise((resolve, reject) => {
+      const timer = setTimeout(resolve, intervalMs)
+      if (signal) {
+        const onAbort = () => {
+          clearTimeout(timer)
+          const abortErr = new Error('Polling cancelled.')
+          abortErr.name = 'AbortError'
+          reject(abortErr)
+        }
+        signal.addEventListener('abort', onAbort, { once: true })
+      }
+    })
+  }
 }

@@ -6,7 +6,9 @@ import os
 # Gene - Dec, 25, 2026: clean up temp backup zip after streaming response completes
 import shutil
 import sqlite3
+import sys
 import tempfile
+import time
 from urllib.parse import urlsplit
 import zipfile
 # from fastapi import APIRouter, Depends, HTTPException, Request
@@ -34,8 +36,11 @@ from ..services.audit_service import compute_field_changes, format_changes_summa
 from ..services.email_service import get_smtp_config, is_valid_email, sanitize_email_header_value
 # Gene - Dec 21, 2026: Super Admin environment & file location config table service
 from ..services.runtime_config import apply_env_config_overrides, list_env_config_rows
+# Gene - Dec, 25, 2026: include recent background jobs and uptime in system health diagnostics
+from ..services.job_runner import list_job_rows
 
 router = APIRouter(prefix="/api/v1", tags=["feedback-settings"])
+_PROCESS_STARTED_AT = time.monotonic()
 
 
 @router.post("/articles/{article_id}/feedback", status_code=201)
@@ -575,6 +580,16 @@ def update_env_config_settings(
     }
 
 
+# Gene - Dec, 25, 2026: verify SQLite integrity before archiving backups or reporting health
+def verify_sqlite_integrity(conn: sqlite3.Connection, quick: bool = False) -> tuple[bool, str]:
+    """Run PRAGMA integrity_check (or quick_check) and return (ok, detail)."""
+    pragma = "PRAGMA quick_check" if quick else "PRAGMA integrity_check"
+    rows = [str(r[0]) for r in conn.execute(pragma).fetchall()]
+    if rows == ["ok"]:
+        return True, "ok"
+    return False, "; ".join(rows) if rows else "unknown error"
+
+
 @router.get("/studio/backup")
 # def download_portable_backup(user=Depends(require_roles("admin"))):
 def download_portable_backup(
@@ -641,6 +656,13 @@ def download_portable_backup(
             )
             dst_conn.execute("DELETE FROM password_reset_tokens")
             dst_conn.commit()
+            # Gene - Dec, 25, 2026: abort backup download if copied DB fails integrity_check
+            integrity_ok, integrity_detail = verify_sqlite_integrity(dst_conn, quick=False)
+            if not integrity_ok:
+                raise HTTPException(
+                    status_code=500,
+                    detail=f"Backup integrity check failed: {integrity_detail}",
+                )
         finally:
             dst_conn.close()
             src_conn.close()
@@ -661,3 +683,56 @@ def download_portable_backup(
         filename=f"myflo-help-backup-{ts}.zip",
         background=BackgroundTask(shutil.rmtree, tmpdir, True),
     )
+
+
+# Gene - Dec, 25, 2026: expose SQLite WAL status, quick_check, storage sizes, disk space, and jobs to admins
+@router.get("/studio/system-health")
+def get_system_health(
+    user=Depends(require_permission("settings.manage")),
+    conn=Depends(get_db),
+):
+    """Return SQLite health, storage sizes, free disk space, uptime, and recent background jobs."""
+    settings = get_settings()
+    settings.ensure_directories()
+
+    journal_row = conn.execute("PRAGMA journal_mode").fetchone()
+    journal_mode = str(journal_row[0]) if journal_row else "unknown"
+    integrity_ok, integrity_status = verify_sqlite_integrity(conn, quick=True)
+
+    db_size_bytes = settings.db_path.stat().st_size if settings.db_path.is_file() else 0
+    wal_path = settings.db_path.parent / f"{settings.db_path.name}-wal"
+    wal_size_bytes = wal_path.stat().st_size if wal_path.is_file() else 0
+
+    media_files_count = 0
+    media_total_bytes = 0
+    if settings.media_dir.exists():
+        for p in settings.media_dir.rglob("*"):
+            if p.is_file():
+                media_files_count += 1
+                try:
+                    media_total_bytes += p.stat().st_size
+                except OSError:
+                    pass
+
+    disk = shutil.disk_usage(str(settings.data_dir))
+    active_jobs_count = conn.execute(
+        "SELECT COUNT(*) FROM background_jobs WHERE status IN ('queued', 'running')"
+    ).fetchone()[0]
+    scoped_user_id = None if user.get("is_super_admin") else user["id"]
+    recent_jobs = list_job_rows(conn, user_id=scoped_user_id, limit=5)
+
+    return {
+        "journal_mode": journal_mode,
+        "integrity_ok": integrity_ok,
+        "integrity_status": integrity_status,
+        "db_size_bytes": int(db_size_bytes),
+        "wal_size_bytes": int(wal_size_bytes),
+        "media_files_count": int(media_files_count),
+        "media_total_bytes": int(media_total_bytes),
+        "disk_free_bytes": int(disk.free),
+        "disk_total_bytes": int(disk.total),
+        "process_uptime_seconds": round(max(0.0, time.monotonic() - _PROCESS_STARTED_AT), 1),
+        "python_version": sys.version.split()[0],
+        "active_jobs_count": int(active_jobs_count),
+        "recent_jobs": recent_jobs,
+    }
