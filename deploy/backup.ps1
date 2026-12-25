@@ -4,11 +4,17 @@ param(
     # Gene - Dec 15, 2026: Automatically prune backup archives older than RetentionDays
     [int]$RetentionDays = 14,
     # Gene - Dec, 25, 2026: keep plaintext .env out of backup zips unless explicitly requested for local DR
-    [switch]$IncludeEnv
+    [switch]$IncludeEnv,
+    # Gene - Dec 26, 2026: Optional install root override so deploy-web20.ps1 can run the staged backup script against InstallDir
+    [string]$RootDir = ""
 )
 
 $ErrorActionPreference = "Stop"
-$Root = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
+if ($RootDir.Trim()) {
+    $Root = (Resolve-Path $RootDir).Path
+} else {
+    $Root = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
+}
 $VenvPy = Join-Path $Root ".venv\Scripts\python.exe"
 if (-not (Test-Path $VenvPy)) { $VenvPy = "python" }
 if (-not $OutputDir) { $OutputDir = Join-Path $Root "backups" }
@@ -82,10 +88,16 @@ print('Backup created:', zip_path)
 $env:MYFLO_BAK_ROOT = $Root
 $env:MYFLO_BAK_ZIP = $ZipPath
 $env:MYFLO_BAK_INCLUDE_ENV = if ($IncludeEnv) { "1" } else { "0" }
+# Gene - Dec 26, 2026: Execute Python via a temp .py file instead of -c because Windows PowerShell 5.1 strips embedded double quotes in native args
+$TempPy = Join-Path ([System.IO.Path]::GetTempPath()) ("myflo-backup-" + [Guid]::NewGuid().ToString("N") + ".py")
+$pyExit = 1
 try {
-    & $VenvPy -c $PyScript
+    $Utf8NoBom = New-Object System.Text.UTF8Encoding($false)
+    [System.IO.File]::WriteAllText($TempPy, $PyScript, $Utf8NoBom)
+    & $VenvPy $TempPy
     $pyExit = $LASTEXITCODE
 } finally {
+    Remove-Item -Path $TempPy -Force -ErrorAction SilentlyContinue
     Remove-Item Env:MYFLO_BAK_ROOT -ErrorAction SilentlyContinue
     Remove-Item Env:MYFLO_BAK_ZIP -ErrorAction SilentlyContinue
     Remove-Item Env:MYFLO_BAK_INCLUDE_ENV -ErrorAction SilentlyContinue

@@ -425,13 +425,35 @@ if ((-not $SkipBackup) -and (Test-Path $DbPath)) {
     Write-Host "Creating hot pre-deploy SQLite + media backup..."
     $InstallBackupScript = Join-Path $InstallResolved "deploy\backup.ps1"
     $SourceBackupScript = Join-Path $SourceResolved "deploy\backup.ps1"
-    if ((-not (Test-Path $InstallBackupScript)) -and (Test-Path $SourceBackupScript)) {
-        New-Item -ItemType Directory -Force -Path (Join-Path $InstallResolved "deploy") | Out-Null
-        Copy-Item -Path $SourceBackupScript -Destination $InstallBackupScript -Force
+    # Gene - Dec 26, 2026: Prefer staged backup.ps1 (when it supports -RootDir) so a broken installed copy cannot block deploys
+    $BackupScriptToRun = $null
+    $BackupArgs = @{}
+    if (Test-Path $SourceBackupScript) {
+        $parseTokens = $null
+        $parseErrors = $null
+        $backupAst = [System.Management.Automation.Language.Parser]::ParseFile($SourceBackupScript, [ref]$parseTokens, [ref]$parseErrors)
+        if ($backupAst -and (-not $parseErrors -or $parseErrors.Count -eq 0) -and $backupAst.ParamBlock) {
+            foreach ($p in $backupAst.ParamBlock.Parameters) {
+                if ($p.Name.VariablePath.UserPath -eq "RootDir") {
+                    $BackupScriptToRun = $SourceBackupScript
+                    $BackupArgs["RootDir"] = $InstallResolved
+                    break
+                }
+            }
+        }
     }
-    if (Test-Path $InstallBackupScript) {
+    if (-not $BackupScriptToRun) {
+        if ((-not (Test-Path $InstallBackupScript)) -and (Test-Path $SourceBackupScript)) {
+            New-Item -ItemType Directory -Force -Path (Join-Path $InstallResolved "deploy") | Out-Null
+            Copy-Item -Path $SourceBackupScript -Destination $InstallBackupScript -Force
+        }
+        if (Test-Path $InstallBackupScript) {
+            $BackupScriptToRun = $InstallBackupScript
+        }
+    }
+    if ($BackupScriptToRun) {
         $global:LASTEXITCODE = 0
-        & $InstallBackupScript
+        & $BackupScriptToRun @BackupArgs
         if ($LASTEXITCODE -ne 0) {
             throw "Pre-deploy backup failed with exit code $LASTEXITCODE."
         }
