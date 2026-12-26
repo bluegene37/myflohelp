@@ -2,6 +2,11 @@
 
 Internal developer and admin release history for myFLO Help Center.
 
+## v1.2.42 (2026-12-26) `7337bca`
+**feat: add browser sound, Chrome notifications, top-bar Alert Pill, and Cause Drawer**
+
+- [feature] feat: add browser sound, Chrome notifications, top-bar Alert Pill, and Cause Drawer
+
 ## v1.2.41 (2026-12-26) `5d9650d`
 **feat: add configurable Broker Monitor alert and warning rules engine**
 
