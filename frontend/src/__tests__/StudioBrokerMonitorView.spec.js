@@ -206,6 +206,7 @@ function makeSnapshot() {
 describe('views/StudioBrokerMonitorView', () => {
   beforeEach(() => {
     setActivePinia(createPinia())
+    localStorage.removeItem('myflo_broker_chart_time_format')
   })
 
   it('switches across Traffic, Up/Down Diff, Server Uptime, Load Share, Top Apps, and Compare 2 Charts with host filtering', async () => {
@@ -313,6 +314,100 @@ describe('views/StudioBrokerMonitorView', () => {
     await refreshBtn.trigger('click')
     await flushPromises()
     expect(requestedUrls.some((u) => u === '/api/v1/broker-monitor/snapshot?force=true')).toBe(true)
+
+    wrapper.unmount()
+  })
+
+  // Gene - Dec 26, 2026: Verify 24 hr / 12 hr time axis option at the bottom of time-based charts
+  it('toggles chart bottom time axis between 24 hr and 12 hr AM/PM across Traffic, Diff, Heartbeat, and Compare charts', async () => {
+    const snap = makeSnapshot()
+    snap.traffic.minutes = [
+      '2026-12-26T00:05:00',
+      '2026-12-26T12:00:00',
+      '2026-12-26T18:18:00',
+      '2026-12-26T23:59:00'
+    ]
+    vi.spyOn(api, 'apiRequest').mockResolvedValue(snap)
+
+    const wrapper = mount(StudioBrokerMonitorView, {
+      global: {
+        stubs: {
+          RouterLink: RouterLinkStub,
+          StudioChart: StudioChartStub,
+          Teleport: true
+        }
+      }
+    })
+    await flushPromises()
+
+    // Gene - Dec 26, 2026: Defaults to 24 hr clock format
+    expect(wrapper.findComponent(StudioChartStub).props('data').labels).toEqual([
+      '00:05',
+      '12:00',
+      '18:18',
+      '23:59'
+    ])
+    expect(wrapper.text()).toContain('00:05 to 23:59')
+
+    // Gene - Dec 26, 2026: Click 12 hr toggle at the bottom of the chart
+    const btn12h = wrapper.findAll('button').find((b) => b.text().trim() === '12 hr')
+    expect(btn12h).toBeTruthy()
+    await btn12h.trigger('click')
+    await flushPromises()
+
+    expect(wrapper.findComponent(StudioChartStub).props('data').labels).toEqual([
+      '12:05 AM',
+      '12:00 PM',
+      '6:18 PM',
+      '11:59 PM'
+    ])
+    expect(wrapper.text()).toContain('12:05 AM to 11:59 PM')
+    expect(localStorage.getItem('myflo_broker_chart_time_format')).toBe('12h')
+
+    // Gene - Dec 26, 2026: Diff chart and its callout badge also reflect 12 hr formatting
+    const diffTab = wrapper.findAll('button[role="tab"]').find((b) => b.text().includes('Up / Down Diff'))
+    await diffTab.trigger('click')
+    await flushPromises()
+    expect(wrapper.findComponent(StudioChartStub).props('data').labels).toEqual([
+      '12:00 PM',
+      '6:18 PM',
+      '11:59 PM'
+    ])
+    expect(wrapper.text()).toContain('12:00 PM')
+
+    // Gene - Dec 26, 2026: Heartbeat uptime endpoints use 12 hr formatting
+    const uptimeTab = wrapper.findAll('button[role="tab"]').find((b) => b.text().includes('Server Uptime'))
+    await uptimeTab.trigger('click')
+    await flushPromises()
+    expect(wrapper.text()).toContain('12:05 AM')
+    expect(wrapper.text()).toContain('11:59 PM')
+
+    // Gene - Dec 26, 2026: Non-time charts (Load Share) hide the bottom time format toggle
+    const loadTab = wrapper.findAll('button[role="tab"]').find((b) => b.text().includes('Load Share'))
+    await loadTab.trigger('click')
+    await flushPromises()
+    expect(wrapper.find('[aria-label="Chart time format"]').exists()).toBe(false)
+
+    // Gene - Dec 26, 2026: Compare 2 Charts syncs 12 hr / 24 hr across Chart A and Chart B
+    const trafficTab = wrapper.findAll('button[role="tab"]').find((b) => b.text().trim() === 'Traffic')
+    await trafficTab.trigger('click')
+    await flushPromises()
+    const compareBtn = wrapper.findAll('button').find((b) => b.text().includes('Compare 2 Charts'))
+    await compareBtn.trigger('click')
+    await flushPromises()
+
+    const charts = wrapper.findAllComponents(StudioChartStub)
+    expect(charts.length).toBe(2)
+    expect(charts[0].props('data').labels[0]).toBe('12:05 AM')
+    expect(charts[1].props('data').labels[0]).toBe('12:00 PM')
+
+    // Gene - Dec 26, 2026: Toggling back to 24 hr on Chart A updates both charts
+    const btn24h = wrapper.findAll('button').find((b) => b.text().trim() === '24 hr')
+    await btn24h.trigger('click')
+    await flushPromises()
+    expect(wrapper.findAllComponents(StudioChartStub)[0].props('data').labels[0]).toBe('00:05')
+    expect(wrapper.findAllComponents(StudioChartStub)[1].props('data').labels[0]).toBe('12:00')
+    expect(localStorage.getItem('myflo_broker_chart_time_format')).toBe('24h')
 
     wrapper.unmount()
   })

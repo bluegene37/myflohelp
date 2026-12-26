@@ -360,6 +360,7 @@
           <BrokerChartPanel
             v-model="primaryChartMode"
             v-model:window-min="trafficWindowMin"
+            v-model:time-format="chartTimeFormat"
             title-prefix="Chart A"
             :snapshot="snapshot"
             :selected-servers="selectedServers"
@@ -372,6 +373,7 @@
           <BrokerChartPanel
             v-model="secondaryChartMode"
             v-model:window-min="trafficWindowMin"
+            v-model:time-format="chartTimeFormat"
             title-prefix="Chart B"
             :snapshot="snapshot"
             :selected-servers="selectedServers"
@@ -429,6 +431,7 @@
         <BrokerChartPanel
           v-model="primaryChartMode"
           v-model:window-min="trafficWindowMin"
+          v-model:time-format="chartTimeFormat"
           :snapshot="snapshot"
           :selected-servers="selectedServers"
           :server-color-map="serverColorObject"
@@ -1355,6 +1358,27 @@ const primaryChartMode = ref('traffic') // 'traffic' | 'diff' | 'uptime' | 'load
 const secondaryChartMode = ref('diff')
 const compareMode = ref(false)
 const trafficWindowMin = ref(120) // 30 | 60 | 120
+// Gene - Dec 26, 2026: Shared & persisted 24h / 12h time format for chart bottom axis
+function loadSavedChartTimeFormat() {
+  try {
+    const saved = typeof localStorage !== 'undefined' ? localStorage.getItem('myflo_broker_chart_time_format') : null
+    return saved === '12h' ? '12h' : '24h'
+  } catch {
+    return '24h'
+  }
+}
+
+const chartTimeFormat = ref(loadSavedChartTimeFormat()) // '24h' | '12h'
+
+watch(chartTimeFormat, (val) => {
+  try {
+    if (typeof localStorage !== 'undefined') {
+      localStorage.setItem('myflo_broker_chart_time_format', val === '12h' ? '12h' : '24h')
+    }
+  } catch {
+    // Gene - Dec 26, 2026: Ignore storage quota or restricted iframe errors
+  }
+})
 
 // Unified filters (synchronized across charts, fleet list, and request tables)
 const searchQuery = ref('')

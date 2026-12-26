@@ -474,6 +474,56 @@
         </div>
       </template>
     </div>
+
+    <!-- Gene - Dec 26, 2026: Bottom chart footer with 24 hr / 12 hr time axis option -->
+    <div
+      v-if="showTimeFormatToggle"
+      class="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-[#E2EDE7]/80 pt-2.5 text-[11px] dark:border-[#1E332B]"
+    >
+      <span class="inline-flex items-center gap-1.5 text-[#4B6359] dark:text-[#98B3A7] tabular-nums">
+        <Clock class="h-3.5 w-3.5 shrink-0 text-[#0A8F5C] dark:text-[#52B667]" />
+        <span v-if="timeRangeLabel">{{ timeRangeLabel }}</span>
+        <span v-else>Time axis</span>
+      </span>
+
+      <div class="inline-flex items-center gap-1.5">
+        <span class="text-[10px] font-semibold uppercase tracking-wider text-[#4B6359] dark:text-[#98B3A7]">
+          Time
+        </span>
+        <div
+          class="inline-flex rounded-lg border border-[#E2EDE7] bg-[#F6FAF8] p-0.5 text-[11px] dark:border-[#1E332B] dark:bg-[#0F1B17]"
+          role="group"
+          aria-label="Chart time format"
+        >
+          <button
+            type="button"
+            @click="setTimeFormat('24h')"
+            :aria-pressed="localTimeFormat === '24h'"
+            :class="
+              localTimeFormat === '24h'
+                ? 'bg-[#0A8F5C] text-white shadow-sm'
+                : 'text-[#4B6359] hover:text-[#10221B] dark:text-[#98B3A7] dark:hover:text-[#EDF5F0]'
+            "
+            class="rounded-md px-2 py-0.5 font-semibold tabular-nums transition"
+          >
+            24 hr
+          </button>
+          <button
+            type="button"
+            @click="setTimeFormat('12h')"
+            :aria-pressed="localTimeFormat === '12h'"
+            :class="
+              localTimeFormat === '12h'
+                ? 'bg-[#0A8F5C] text-white shadow-sm'
+                : 'text-[#4B6359] hover:text-[#10221B] dark:text-[#98B3A7] dark:hover:text-[#EDF5F0]'
+            "
+            class="rounded-md px-2 py-0.5 font-semibold tabular-nums transition"
+          >
+            12 hr
+          </button>
+        </div>
+      </div>
+    </div>
   </section>
 </template>
 
@@ -483,6 +533,7 @@ import { computed, ref, watch } from 'vue'
 import {
   Activity,
   BarChart3,
+  Clock,
   GitCompareArrows,
   HeartPulse,
   PieChart,
@@ -499,11 +550,13 @@ const props = defineProps({
   modelValue: { type: String, default: '' },
   initialMode: { type: String, default: 'traffic' },
   windowMin: { type: Number, default: 120 },
+  // Gene - Dec 26, 2026: Optional 12h (AM/PM) or 24h clock format for time-axis charts
+  timeFormat: { type: String, default: '24h' },
   compact: { type: Boolean, default: false },
   titlePrefix: { type: String, default: '' }
 })
 
-const emit = defineEmits(['update:modelValue', 'update:windowMin', 'select-server', 'select-app', 'inspect-request'])
+const emit = defineEmits(['update:modelValue', 'update:windowMin', 'update:timeFormat', 'select-server', 'select-app', 'inspect-request'])
 
 const ui = useUiStore()
 
@@ -517,6 +570,8 @@ const CHART_MODES = [
 
 const internalMode = ref(props.modelValue || props.initialMode || 'traffic')
 const localWindowMin = ref(props.windowMin || 120)
+// Gene - Dec 26, 2026: Track 24h vs 12h clock formatting for bottom time-axis labels
+const localTimeFormat = ref(props.timeFormat === '12h' ? '12h' : '24h')
 
 const trafficStyle = ref('stacked') // 'stacked' | 'line'
 const diffStyle = ref('minute') // 'minute' | 'period'
@@ -539,6 +594,15 @@ watch(
   }
 )
 
+watch(
+  () => props.timeFormat,
+  (val) => {
+    if (val === '12h' || val === '24h') {
+      localTimeFormat.value = val
+    }
+  }
+)
+
 const activeMode = computed(() => internalMode.value)
 const chartHeightClass = computed(() => (props.compact ? 'h-64' : 'h-72'))
 const emptyBoxClass = computed(
@@ -553,6 +617,14 @@ const showWindowPicker = computed(
     activeMode.value === 'uptime'
 )
 
+// Gene - Dec 26, 2026: Show 24 hr / 12 hr option at the bottom of time-axis charts
+const showTimeFormatToggle = computed(
+  () =>
+    activeMode.value === 'traffic' ||
+    activeMode.value === 'diff' ||
+    (activeMode.value === 'uptime' && uptimeStyle.value === 'heartbeat')
+)
+
 const windowLabel = computed(() => (localWindowMin.value === 120 ? '2 hours' : `${localWindowMin.value} min`))
 
 function setMode(mode) {
@@ -564,6 +636,14 @@ function setMode(mode) {
 function setWindow(win) {
   localWindowMin.value = win
   emit('update:windowMin', win)
+}
+
+// Gene - Dec 26, 2026: Toggle chart time labels between 24-hour and 12-hour AM/PM clock
+function setTimeFormat(fmt) {
+  const normalized = fmt === '12h' ? '12h' : '24h'
+  localTimeFormat.value = normalized
+  hoveredBeat.value = null
+  emit('update:timeFormat', normalized)
 }
 
 function subBtnClass(active) {
@@ -584,13 +664,20 @@ function hexToRgba(hex, alpha) {
   return `rgba(${r}, ${g}, ${b}, ${alpha})`
 }
 
+// Gene - Dec 26, 2026: Format minute timestamp in either 24h (HH:MM) or 12h (h:MM AM/PM) clock
 function formatMinuteLabel(isoStr) {
   const s = String(isoStr || '')
   const tIdx = s.indexOf('T')
-  if (tIdx !== -1 && s.length >= tIdx + 6) {
-    return s.slice(tIdx + 1, tIdx + 6)
-  }
-  return s.slice(-5)
+  const hhmm = tIdx !== -1 && s.length >= tIdx + 6 ? s.slice(tIdx + 1, tIdx + 6) : s.slice(-5)
+  if (localTimeFormat.value !== '12h') return hhmm
+  const match = /^(\d{1,2}):(\d{2})$/.exec(hhmm)
+  if (!match) return hhmm
+  const hour24 = Number(match[1])
+  const mins = match[2]
+  if (!Number.isFinite(hour24) || hour24 < 0 || hour24 > 23) return hhmm
+  const period = hour24 >= 12 ? 'PM' : 'AM'
+  const hour12 = hour24 % 12 === 0 ? 12 : hour24 % 12
+  return `${hour12}:${mins} ${period}`
 }
 
 // Selected server scope
@@ -794,6 +881,22 @@ const periodDiffStats = computed(() => {
   const netDiff = currTotal - prevTotal
   const netPct = prevTotal > 0 ? Number(((netDiff / prevTotal) * 100).toFixed(1)) : currTotal > 0 ? 100 : 0
   return { span: pts.length, currTotal, prevTotal, netDiff, netPct }
+})
+
+// Gene - Dec 26, 2026: Display formatted start-to-end time span beside the bottom 24 hr / 12 hr toggle
+const timeRangeLabel = computed(() => {
+  if (activeMode.value === 'diff' && diffStyle.value === 'period') {
+    const pts = periodDiffSeries.value
+    if (pts.length === 0) return ''
+    const first = pts[0].label
+    const last = pts[pts.length - 1].label
+    return first === last ? first : `${first} to ${last}`
+  }
+  const mins = slicedTraffic.value.minutes
+  if (mins.length === 0) return ''
+  const first = formatMinuteLabel(mins[0])
+  const last = formatMinuteLabel(mins[mins.length - 1])
+  return first === last ? first : `${first} to ${last}`
 })
 
 const diffChartData = computed(() => {
