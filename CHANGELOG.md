@@ -2,6 +2,11 @@
 
 Internal developer and admin release history for myFLO Help Center.
 
+## v1.2.36 (2026-12-26) `9e917c1`
+**feat: add selectable Up/Down Diff, Server Uptime, Load Share, and dual charts to Broker Monitor**
+
+- [feature] feat: add selectable Up/Down Diff, Server Uptime, Load Share, and dual charts to Broker Monitor
+
 ## v1.2.35 (2026-12-26) `80aec77`
 **feat: add live Broker Monitor proxy and modern Studio dashboard**
 
