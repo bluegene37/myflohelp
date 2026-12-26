@@ -2,6 +2,11 @@
 
 Internal developer and admin release history for myFLO Help Center.
 
+## v1.2.41 (2026-12-26) `5d9650d`
+**feat: add configurable Broker Monitor alert and warning rules engine**
+
+- [feature] feat: add configurable Broker Monitor alert and warning rules engine
+
 ## v1.2.40 (2026-12-26) `3274adb`
 **feat: show all 4 scrollable expandable request tables in Broker Monitor**
 
