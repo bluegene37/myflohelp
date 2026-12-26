@@ -2,6 +2,11 @@
 
 Internal developer and admin release history for myFLO Help Center.
 
+## v1.2.34 (2026-12-26) `766315b`
+**feat: full-stack security, SQLite concurrency, Studio UX, Schema Map, Rust scanner, and web20 CI/CD overhaul**
+
+- [security] feat: full-stack security, SQLite concurrency, Studio UX, Schema Map, Rust scanner, and web20 CI/CD overhaul
+
 ## v1.2.33 (2026-12-25) `9ff6eb7`
 **Fix backup.ps1 PowerShell 5.1 quoting and run staged backup on web20 deploy**
 

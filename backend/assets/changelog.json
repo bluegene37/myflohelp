@@ -2,6 +2,22 @@
   "schema_version": 1,
   "releases": [
     {
+      "version": "1.2.34",
+      "title": "feat: full-stack security, SQLite concurrency, Studio UX, Schema Map, Rust scanner, and web20 CI/CD overhaul",
+      "release_date": "2026-12-26",
+      "commit_sha": "766315b",
+      "entry_type": "release",
+      "summary": "",
+      "deploy_notes": "",
+      "changes": [
+        {
+          "tag": "security",
+          "text": "feat: full-stack security, SQLite concurrency, Studio UX, Schema Map, Rust scanner, and web20 CI/CD overhaul"
+        }
+      ],
+      "build_number": 47
+    },
+    {
       "version": "1.2.33",
       "title": "Fix backup.ps1 PowerShell 5.1 quoting and run staged backup on web20 deploy",
       "release_date": "2026-12-25",
