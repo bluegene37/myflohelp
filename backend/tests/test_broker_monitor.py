@@ -367,3 +367,97 @@ def test_broker_monitor_url_runtime_override(isolated_env, monkeypatch):
     assert snap.status_code == 200, snap.text
     assert snap.json()["source_url"] == "http://127.0.0.1:58801"
     assert all(u.startswith("http://127.0.0.1:58801/api/values/") for u in seen_urls)
+
+
+# Gene - Dec 27, 2026: Verify persistent Broker Monitor alert rules CRUD, validation, reset, and RBAC
+def test_broker_monitor_alert_rules_defaults_save_validation_and_reset(isolated_env):
+    client, _ = isolated_env
+
+    # Gene - Dec 27, 2026: Unauthenticated access to alert rules is blocked
+    assert client.get("/api/v1/broker-monitor/rules").status_code == 401
+    assert client.put("/api/v1/broker-monitor/rules", json={"version": 1, "rules": []}).status_code == 401
+    assert client.post("/api/v1/broker-monitor/rules/reset").status_code == 401
+
+    _login_super_admin(client)
+
+    # Gene - Dec 27, 2026: Defaults include all 9 built-in production rules with metadata intact
+    res_default = client.get("/api/v1/broker-monitor/rules")
+    assert res_default.status_code == 200, res_default.text
+    body = res_default.json()
+    assert body["version"] == 1
+    assert body["is_default"] is True
+    assert len(body["rules"]) == 9
+    rule_ids = [r["id"] for r in body["rules"]]
+    assert "default-failed" in rule_ids
+    assert "hoam00e75a8ozgxz" in rule_ids
+    assert "houflyro5tcmig7j" in rule_ids
+
+    crit_rule = next(r for r in body["rules"] if r["id"] == "hoam00e75a8ozgxz")
+    assert crit_rule["severity"] == "critical"
+    assert crit_rule["teamsAlertDescriptionEnabled"] is True
+    assert crit_rule["teamsAlertDescription"] == "Can anyone check {appname}?"
+
+    # Gene - Dec 27, 2026: Add a new custom rule and persist via PUT
+    updated_rules = list(body["rules"])
+    updated_rules.append(
+        {
+            "id": "custom-inuse-alert",
+            "name": "Critical (App In Use Spike)",
+            "enabled": True,
+            "kind": "alert",
+            "severity": "critical",
+            "conditions": [
+                {"field": "table", "op": "contains", "value": "inUse"},
+                {"field": "appCount", "op": "greaterOrEqual", "value": "2"},
+            ],
+            "teamsAlertDescriptionEnabled": True,
+            "teamsAlertDescription": "Check App In Use for {appname}",
+        }
+    )
+    res_save = client.put("/api/v1/broker-monitor/rules", json={"version": 1, "rules": updated_rules})
+    assert res_save.status_code == 200, res_save.text
+    saved = res_save.json()
+    assert saved["is_default"] is False
+    assert len(saved["rules"]) == 10
+    assert saved["updated_at"] != ""
+
+    res_reloaded = client.get("/api/v1/broker-monitor/rules")
+    assert res_reloaded.status_code == 200
+    assert res_reloaded.json()["is_default"] is False
+    assert len(res_reloaded.json()["rules"]) == 10
+    assert any(r["id"] == "custom-inuse-alert" for r in res_reloaded.json()["rules"])
+
+    # Gene - Dec 27, 2026: Invalid field or non-numeric elapse is rejected with HTTP 400
+    bad_field = client.put(
+        "/api/v1/broker-monitor/rules",
+        json={
+            "version": 1,
+            "rules": [
+                {
+                    "name": "Bad Field",
+                    "conditions": [{"field": "unknownField", "op": "contains", "value": "x"}],
+                }
+            ],
+        },
+    )
+    assert bad_field.status_code == 400
+
+    bad_num = client.put(
+        "/api/v1/broker-monitor/rules",
+        json={
+            "version": 1,
+            "rules": [
+                {
+                    "name": "Bad Elapse",
+                    "conditions": [{"field": "elapse", "op": "greater", "value": "not-a-number"}],
+                }
+            ],
+        },
+    )
+    assert bad_num.status_code == 400
+
+    # Gene - Dec 27, 2026: Reset restores the 9 default rules
+    res_reset = client.post("/api/v1/broker-monitor/rules/reset")
+    assert res_reset.status_code == 200, res_reset.text
+    assert res_reset.json()["is_default"] is True
+    assert len(res_reset.json()["rules"]) == 9

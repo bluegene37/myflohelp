@@ -571,4 +571,106 @@ describe('views/StudioBrokerMonitorView', () => {
 
     wrapper.unmount()
   })
+
+  // Gene - Dec 27, 2026: Verify live rule alerts banner, row/table rule badges, and adding + saving a new rule in the Rules Manager modal
+  it('shows triggered alert rules in the banner and tables and saves a newly added rule via PUT /api/v1/broker-monitor/rules', async () => {
+    const snap = makeSnapshot()
+    snap.buckets.failed = [
+      {
+        bucket: 'failed',
+        submitted_at: '2026-12-27T00:05:00',
+        app_name: 'WaterBrothers',
+        prog_name: 'GetFormSummary',
+        server_name: 'myfloweb19',
+        server_fqdn: 'myfloweb19.myflo.enets.local',
+        status: 'FAILED',
+        elapsed_sec: 0,
+        response_text: 'INF-APP-NOT-FOUND'
+      },
+      {
+        bucket: 'failed',
+        submitted_at: '2026-12-27T00:05:04',
+        app_name: 'WaterBrothers',
+        prog_name: 'SaveJobForm',
+        server_name: 'myfloweb19',
+        server_fqdn: 'myfloweb19.myflo.enets.local',
+        status: 'FAILED',
+        elapsed_sec: 0,
+        response_text: 'INF-APP-NOT-FOUND'
+      }
+    ]
+    snap.buckets.long = [
+      {
+        bucket: 'long',
+        submitted_at: '2026-12-27T00:00:10',
+        app_name: 'HKI',
+        prog_name: 'HeavyExport',
+        server_name: 'myfloweb19',
+        server_fqdn: 'myfloweb19.myflo.enets.local',
+        status: 'IN_PROGRESS',
+        elapsed_sec: 1600,
+        response_text: ''
+      }
+    ]
+
+    let savedPayload = null
+    vi.spyOn(api, 'apiRequest').mockImplementation(async (path, opts) => {
+      if (path.startsWith('/api/v1/broker-monitor/snapshot')) {
+        return snap
+      }
+      if (path === '/api/v1/broker-monitor/rules' && (!opts?.method || opts.method === 'GET')) {
+        return {}
+      }
+      if (path === '/api/v1/broker-monitor/rules' && opts?.method === 'PUT') {
+        savedPayload = opts.body
+        return { ...opts.body, is_default: false, updated_at: '2026-12-27T00:10:00Z' }
+      }
+      return {}
+    })
+
+    const wrapper = mount(StudioBrokerMonitorView, {
+      global: {
+        stubs: {
+          RouterLink: RouterLinkStub,
+          StudioChart: StudioChartStub,
+          Teleport: true
+        }
+      }
+    })
+    await flushPromises()
+
+    // Gene - Dec 27, 2026: Active Rule Alerts banner shows Critical (multi-program 0s fail) + Warning (0-1s fail & Long 1500+)
+    const banner = wrapper.find('[data-rule-alerts-banner]')
+    expect(banner.exists()).toBe(true)
+    expect(banner.text()).toContain('Can anyone check WaterBrothers?')
+    expect(banner.text()).toContain('watch out for this WaterBrothers.')
+    expect(banner.text()).toContain('Review (Long Requests 1500+)')
+    expect(wrapper.text()).toContain('Critical Alert (1)')
+
+    // Gene - Dec 27, 2026: Open Rules Manager modal, add App In Use Contention template rule, and save
+    const manageBtn = wrapper.findAll('button').find((b) => b.text().trim() === 'Manage Rules')
+    expect(manageBtn).toBeTruthy()
+    await manageBtn.trigger('click')
+    await flushPromises()
+
+    expect(wrapper.text()).toContain('Broker Alert & Warning Rules')
+    const tplBtn = wrapper.findAll('button').find((b) => b.text().includes('App In Use Contention'))
+    expect(tplBtn).toBeTruthy()
+    await tplBtn.trigger('click')
+    await flushPromises()
+
+    const addToListBtn = wrapper.findAll('button').find((b) => b.text().includes('Add to List'))
+    await addToListBtn.trigger('click')
+    await flushPromises()
+
+    const saveBtn = wrapper.findAll('button').find((b) => b.text().includes('Save Rules'))
+    await saveBtn.trigger('click')
+    await flushPromises()
+
+    expect(savedPayload).toBeTruthy()
+    expect(savedPayload.rules.length).toBe(10)
+    expect(wrapper.find('[data-rule-alerts-banner]').text()).toContain('INF-APP-IN-USE detected for ETS-WA.')
+
+    wrapper.unmount()
+  })
 })

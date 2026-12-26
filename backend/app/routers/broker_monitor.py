@@ -1,9 +1,17 @@
 # Gene - Dec 26, 2026: Authenticated Studio proxy endpoints for live WebBrokerMonitorV2 data
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from typing import Any
+
+from fastapi import APIRouter, Body, Depends, HTTPException, Query, Request, status
 
 from ..auth import require_menu
 from ..config import get_settings
 from ..database import get_db
+from ..services.audit_service import log_audit
+from ..services.broker_alert_rules import (
+    load_broker_alert_rules,
+    reset_broker_alert_rules,
+    save_broker_alert_rules,
+)
 from ..services.broker_monitor import (
     BrokerMonitorConfigError,
     BrokerMonitorUpstreamError,
@@ -61,3 +69,63 @@ async def get_broker_engine_details(
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
     except BrokerMonitorConfigError as exc:
         raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc)) from exc
+
+
+# Gene - Dec 27, 2026: Shared SQLite-backed Broker Monitor alert & warning rules endpoints
+@router.get("/rules")
+def get_broker_alert_rules(
+    user=Depends(require_menu("broker_monitor")),
+    conn=Depends(get_db),
+):
+    """Return active Broker Monitor alert/warning rules (stored override or built-in defaults)."""
+    return load_broker_alert_rules(conn)
+
+
+@router.put("/rules")
+def update_broker_alert_rules(
+    request: Request,
+    payload: dict[str, Any] = Body(...),
+    user=Depends(require_menu("broker_monitor")),
+    conn=Depends(get_db),
+):
+    """Validate and save Broker Monitor alert/warning rules to app_settings."""
+    try:
+        saved = save_broker_alert_rules(conn, payload)
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+
+    enabled_count = sum(1 for r in saved["rules"] if r.get("enabled"))
+    log_audit(
+        conn,
+        action="broker_monitor.rules_update",
+        entity_type="broker_monitor_rules",
+        entity_id="broker_monitor_alert_rules",
+        target_label="Broker Monitor Alert Rules",
+        summary=f"Saved {len(saved['rules'])} broker alert rules ({enabled_count} enabled).",
+        user=user,
+        request=request,
+        details={"rule_count": len(saved["rules"]), "enabled_count": enabled_count},
+    )
+    return saved
+
+
+@router.post("/rules/reset")
+def reset_broker_rules_to_defaults(
+    request: Request,
+    user=Depends(require_menu("broker_monitor")),
+    conn=Depends(get_db),
+):
+    """Restore Broker Monitor alert/warning rules to the built-in default ruleset."""
+    restored = reset_broker_alert_rules(conn)
+    log_audit(
+        conn,
+        action="broker_monitor.rules_reset",
+        entity_type="broker_monitor_rules",
+        entity_id="broker_monitor_alert_rules",
+        target_label="Broker Monitor Alert Rules",
+        summary=f"Reset broker alert rules to defaults ({len(restored['rules'])} rules).",
+        user=user,
+        request=request,
+        details={"rule_count": len(restored["rules"])},
+    )
+    return restored

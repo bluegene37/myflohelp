@@ -109,6 +109,31 @@
           <span>Refresh</span>
         </button>
 
+        <!-- Gene - Dec 27, 2026: Manage Broker Monitor alert & warning rules -->
+        <button
+          type="button"
+          @click="rulesModalOpen = true"
+          title="Manage alert and warning rules"
+          class="myflo-btn-secondary !px-3 !py-1.5 !text-xs"
+          :class="
+            ruleEvaluation.counts.critical > 0
+              ? '!border-rose-300 !bg-rose-50 !text-rose-700 dark:!border-rose-800 dark:!bg-rose-950/50 dark:!text-rose-300'
+              : ruleEvaluation.counts.warning > 0
+                ? '!border-amber-300 !bg-amber-50 !text-amber-800 dark:!border-amber-800 dark:!bg-amber-950/50 dark:!text-amber-300'
+                : ''
+          "
+        >
+          <BellRing class="h-3.5 w-3.5" />
+          <span>Rules ({{ enabledAlertRulesCount }})</span>
+          <span
+            v-if="ruleEvaluation.counts.total > 0"
+            class="rounded-full px-1.5 py-0.2 text-[10px] font-extrabold tabular-nums text-white"
+            :class="ruleEvaluation.counts.critical > 0 ? 'bg-rose-600' : 'bg-amber-500'"
+          >
+            {{ ruleEvaluation.counts.total }}
+          </span>
+        </button>
+
         <!-- Quick Link to Broker Triage Playbook -->
         <RouterLink
           v-if="auth.hasMenu('dev_playbook')"
@@ -187,6 +212,149 @@
 
     <!-- Live Dashboard Content -->
     <template v-else-if="snapshot">
+      <!-- Gene - Dec 27, 2026: Live Rule Alerts & Warnings Banner driven by configurable Broker Alert Rules -->
+      <section
+        v-if="ruleEvaluation.alerts.length > 0"
+        data-rule-alerts-banner
+        class="overflow-hidden rounded-2xl border shadow-sm"
+        :class="
+          ruleEvaluation.counts.critical > 0
+            ? 'border-rose-300 bg-rose-50/75 ring-1 ring-rose-400/40 dark:border-rose-800/80 dark:bg-rose-950/30 dark:ring-rose-500/30'
+            : 'border-amber-300 bg-amber-50/75 ring-1 ring-amber-400/40 dark:border-amber-800/80 dark:bg-amber-950/30 dark:ring-amber-500/30'
+        "
+      >
+        <div
+          class="h-1 w-full bg-gradient-to-r"
+          :class="ruleEvaluation.counts.critical > 0 ? 'from-rose-500 to-red-500' : 'from-amber-400 to-orange-500'"
+        ></div>
+        <div class="px-4 py-3">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <div class="flex flex-wrap items-center gap-2">
+              <span
+                class="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg"
+                :class="
+                  ruleEvaluation.counts.critical > 0
+                    ? 'bg-rose-100 text-rose-700 dark:bg-rose-950/70 dark:text-rose-300'
+                    : 'bg-amber-100 text-amber-700 dark:bg-amber-950/70 dark:text-amber-300'
+                "
+              >
+                <BellRing class="h-4 w-4" />
+              </span>
+              <h2 class="text-xs font-extrabold uppercase tracking-wider text-[#10221B] dark:text-[#EDF5F0]">
+                Rule Alerts &amp; Warnings
+              </h2>
+              <span
+                v-if="ruleEvaluation.counts.critical > 0"
+                class="inline-flex items-center gap-1 rounded-full bg-rose-600 px-2 py-0.5 text-[10px] font-extrabold tabular-nums text-white"
+              >
+                <span class="h-1.5 w-1.5 rounded-full bg-white animate-pulse"></span>
+                {{ ruleEvaluation.counts.critical }} Critical
+              </span>
+              <span
+                v-if="ruleEvaluation.counts.warning > 0"
+                class="rounded-full bg-amber-500 px-2 py-0.5 text-[10px] font-extrabold tabular-nums text-white"
+              >
+                {{ ruleEvaluation.counts.warning }} Warning
+              </span>
+              <span
+                v-if="ruleEvaluation.counts.info > 0"
+                class="rounded-full bg-sky-600 px-2 py-0.5 text-[10px] font-extrabold tabular-nums text-white"
+              >
+                {{ ruleEvaluation.counts.info }} Info
+              </span>
+            </div>
+
+            <div class="flex items-center gap-2">
+              <button
+                type="button"
+                @click="rulesModalOpen = true"
+                class="rounded-lg border border-[#DCEAE2] bg-white px-2.5 py-1 text-[11px] font-semibold text-[#10221B] transition hover:border-[#0A8F5C] hover:text-[#0A8F5C] dark:border-[#1E332B] dark:bg-[#121F1A] dark:text-[#EDF5F0]"
+              >
+                Manage Rules
+              </button>
+              <button
+                type="button"
+                @click="alertsBannerCollapsed = !alertsBannerCollapsed"
+                class="rounded-lg px-2 py-1 text-[11px] font-semibold text-[#4B6359] hover:bg-white/70 dark:text-[#98B3A7] dark:hover:bg-[#121F1A]"
+              >
+                {{ alertsBannerCollapsed ? `Show (${ruleEvaluation.alerts.length})` : 'Hide' }}
+              </button>
+            </div>
+          </div>
+
+          <div
+            v-if="!alertsBannerCollapsed"
+            class="mt-2.5 space-y-1.5 max-h-[240px] overflow-y-auto pr-0.5"
+          >
+            <div
+              v-for="alert in ruleEvaluation.alerts"
+              :key="alert.key"
+              :data-rule-alert-id="alert.ruleId"
+              :data-severity="alert.severity"
+              class="flex flex-wrap items-center justify-between gap-2 rounded-xl border bg-white px-3 py-2 text-xs shadow-sm dark:bg-[#121F1A]"
+              :class="
+                alert.severity === 'critical'
+                  ? 'border-rose-200 border-l-4 border-l-rose-600 dark:border-rose-900/70'
+                  : alert.severity === 'info'
+                    ? 'border-sky-200 border-l-4 border-l-sky-500 dark:border-sky-900/70'
+                    : 'border-amber-200 border-l-4 border-l-amber-500 dark:border-amber-900/70'
+              "
+            >
+              <div class="min-w-0 flex-1">
+                <div class="flex flex-wrap items-center gap-1.5">
+                  <span
+                    class="rounded-full px-2 py-0.5 text-[10px] font-extrabold uppercase tracking-wider"
+                    :class="ruleSeverityBadgeClass(alert.severity)"
+                  >
+                    {{ alert.severity }}
+                  </span>
+                  <span class="font-extrabold text-[#0A8F5C] dark:text-[#6AD18D]">
+                    {{ alert.appName }}
+                  </span>
+                  <span class="font-semibold text-[#10221B] dark:text-[#EDF5F0]">
+                    {{ alert.ruleName }}
+                  </span>
+                </div>
+                <div class="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-[#4B6359] dark:text-[#98B3A7]">
+                  <span class="font-semibold text-[#10221B] dark:text-[#EDF5F0]">{{ alert.message }}</span>
+                  <span>&bull;</span>
+                  <span class="tabular-nums">
+                    {{ alert.appCount }} req{{ alert.appCount === 1 ? '' : 's' }},
+                    {{ alert.distinctPrograms }} prog{{ alert.distinctPrograms === 1 ? '' : 's' }},
+                    max {{ formatElapsed(alert.maxElapsed) }}
+                  </span>
+                  <span v-if="alert.servers.length > 0">&bull; {{ alert.servers.join(', ') }}</span>
+                </div>
+              </div>
+
+              <div class="flex items-center gap-1.5 shrink-0">
+                <button
+                  type="button"
+                  @click="jumpToAlertTable(alert.primaryTable)"
+                  class="rounded-lg border border-[#DCEAE2] bg-[#F9FCFA] px-2 py-1 text-[11px] font-semibold text-[#4B6359] transition hover:border-[#0A8F5C] hover:text-[#0A8F5C] dark:border-[#1E332B] dark:bg-[#0F1B17] dark:text-[#98B3A7]"
+                >
+                  View Table
+                </button>
+                <button
+                  type="button"
+                  @click="selectedApp = alert.appName"
+                  class="rounded-lg border border-[#DCEAE2] bg-[#F9FCFA] px-2 py-1 text-[11px] font-semibold text-[#4B6359] transition hover:border-[#0A8F5C] hover:text-[#0A8F5C] dark:border-[#1E332B] dark:bg-[#0F1B17] dark:text-[#98B3A7]"
+                >
+                  Filter App
+                </button>
+                <button
+                  type="button"
+                  @click="copyText(alert.message, `alert-${alert.key}`)"
+                  class="rounded-lg border border-[#DCEAE2] bg-[#F9FCFA] px-2 py-1 text-[11px] font-semibold text-[#4B6359] transition hover:border-[#0A8F5C] hover:text-[#0A8F5C] dark:border-[#1E332B] dark:bg-[#0F1B17] dark:text-[#98B3A7]"
+                >
+                  {{ copiedKey === `alert-${alert.key}` ? 'Copied' : 'Copy' }}
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
       <!-- Row 1: 6 Interactive KPI Cards -->
       <div class="grid gap-3.5 grid-cols-2 sm:grid-cols-3 xl:grid-cols-6">
         <button
@@ -815,6 +983,15 @@
                       ></span>
                       {{ panel.signalLabel }}
                     </span>
+                    <span
+                      v-if="panel.ruleAlerts.length > 0"
+                      class="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-extrabold tabular-nums text-white"
+                      :class="panel.hasCriticalRule ? 'bg-rose-600' : 'bg-amber-500'"
+                      :title="panel.ruleAlerts.map((a) => `${a.severity.toUpperCase()}: ${a.ruleName} (${a.appName})`).join('\n')"
+                    >
+                      <BellRing class="h-2.5 w-2.5" />
+                      {{ panel.ruleAlerts.length }} {{ panel.ruleAlerts.length === 1 ? 'Rule' : 'Rules' }}
+                    </span>
                   </div>
                 </div>
                 <div class="flex items-center gap-1.5 shrink-0">
@@ -894,6 +1071,21 @@
                             :title="row.response_text"
                           >
                             {{ row.response_text }}
+                          </div>
+                          <!-- Gene - Dec 27, 2026: Show matched alert rule badge directly on flagged broker rows -->
+                          <div
+                            v-if="rowRuleAlert(row)"
+                            class="mt-1 flex flex-wrap items-center gap-1"
+                          >
+                            <span
+                              class="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[9px] font-extrabold uppercase tracking-wider"
+                              :class="ruleSeverityBadgeClass(rowRuleAlert(row).highestSeverity)"
+                              :title="rowRuleAlert(row).alerts.map((a) => `${a.ruleName}: ${a.message}`).join('\n')"
+                            >
+                              <BellRing class="h-2.5 w-2.5 shrink-0" />
+                              <span class="max-w-[180px] truncate">{{ rowRuleAlert(row).alerts[0].ruleName }}</span>
+                              <span v-if="rowRuleAlert(row).alerts.length > 1">+{{ rowRuleAlert(row).alerts.length - 1 }}</span>
+                            </span>
                           </div>
                         </button>
                       </td>
@@ -1302,6 +1494,16 @@
         </div>
       </div>
     </Teleport>
+    <!-- Gene - Dec 27, 2026: Alert & Warning Rules Manager Modal -->
+    <BrokerAlertRulesModal
+      :open="rulesModalOpen"
+      :rules-payload="alertRules"
+      :match-count-by-rule-id="ruleEvaluation.matchCountByRuleId"
+      :saving="rulesSaving"
+      @close="rulesModalOpen = false"
+      @save="saveAlertRules"
+      @reset="resetAlertRules"
+    />
   </div>
 </template>
 
@@ -1314,6 +1516,7 @@ import {
   ArrowDown,
   ArrowUp,
   ArrowUpDown,
+  BellRing,
   BookMarked,
   Check,
   CheckCircle2,
@@ -1336,6 +1539,14 @@ import {
 } from 'lucide-vue-next'
 // Gene - Dec 26, 2026: Multi-mode selectable chart panel (Traffic, Up/Down Diff, Server Uptime, Load Share, Top Apps)
 import BrokerChartPanel from '@/components/studio/BrokerChartPanel.vue'
+// Gene - Dec 27, 2026: Configurable Broker Monitor alert & warning rules engine and editor modal
+import BrokerAlertRulesModal from '@/components/studio/BrokerAlertRulesModal.vue'
+import {
+  brokerRowSignature,
+  cloneRulesPayload,
+  DEFAULT_BROKER_ALERT_RULES,
+  evaluateBrokerRules
+} from '@/utils/brokerAlertRules'
 import { apiRequest } from '@/services/api'
 import { useAuthStore } from '@/stores/auth'
 import { useUiStore } from '@/stores/ui'
@@ -1403,6 +1614,12 @@ const detailsLoading = ref(false)
 const engineDetails = ref(null)
 const copiedKey = ref('')
 let copyResetTimer = null
+
+// Gene - Dec 27, 2026: Shared alert & warning rules state persisted via /api/v1/broker-monitor/rules
+const alertRules = ref(cloneRulesPayload(DEFAULT_BROKER_ALERT_RULES))
+const rulesModalOpen = ref(false)
+const rulesSaving = ref(false)
+const alertsBannerCollapsed = ref(false)
 
 // Curated palette with high contrast across light and dark backgrounds
 const SERVER_PALETTE = [
@@ -1584,12 +1801,27 @@ const connectionBadge = computed(() => {
 })
 
 const healthBadge = computed(() => {
+  // Gene - Dec 27, 2026: Elevate top Fleet Health pill when any alert rule fires
+  if (ruleEvaluation.value.counts.critical > 0) {
+    return {
+      label: `Critical Alert (${ruleEvaluation.value.counts.critical})`,
+      icon: AlertTriangle,
+      classes: 'bg-rose-50 text-rose-700 ring-rose-500/25 dark:bg-rose-950/60 dark:text-rose-300'
+    }
+  }
   const state = summary.value.health_state
   if (state === 'critical') {
     return {
       label: 'Failures Detected',
       icon: AlertTriangle,
       classes: 'bg-rose-50 text-rose-700 ring-rose-500/25 dark:bg-rose-950/60 dark:text-rose-300'
+    }
+  }
+  if (ruleEvaluation.value.counts.warning > 0) {
+    return {
+      label: `Rule Warnings (${ruleEvaluation.value.counts.warning})`,
+      icon: AlertTriangle,
+      classes: 'bg-amber-50 text-amber-800 ring-amber-500/25 dark:bg-amber-950/60 dark:text-amber-300'
     }
   }
   if (state === 'warning') {
@@ -1726,6 +1958,31 @@ const filteredBuckets = computed(() => {
   }
 })
 
+// Gene - Dec 27, 2026: Live evaluation of configured alert & warning rules across the 6 filtered tables
+const ruleEvaluation = computed(() => evaluateBrokerRules(alertRules.value, filteredBuckets.value))
+const enabledAlertRulesCount = computed(() =>
+  (alertRules.value?.rules || []).filter((r) => r && r.enabled !== false).length
+)
+
+function rowRuleAlert(row) {
+  return ruleEvaluation.value.alertsByRowKey[brokerRowSignature(row)] || null
+}
+
+function ruleSeverityBadgeClass(severity) {
+  if (severity === 'critical') {
+    return 'bg-rose-100 text-rose-700 dark:bg-rose-950/70 dark:text-rose-300'
+  }
+  if (severity === 'info') {
+    return 'bg-sky-100 text-sky-700 dark:bg-sky-950/70 dark:text-sky-300'
+  }
+  return 'bg-amber-100 text-amber-800 dark:bg-amber-950/70 dark:text-amber-300'
+}
+
+function jumpToAlertTable(tableKey) {
+  viewMode.value = 'overview'
+  scrollToTable(tableKey)
+}
+
 // Gene - Dec 27, 2026: All 6 Broker Monitor tables with live alert highlights (Failed, App In Use, In Progress, Long >10s, Auto Batch, Latest)
 const overviewTables = computed(() => {
   const failedRows = filteredBuckets.value.failed
@@ -1746,8 +2003,9 @@ const overviewTables = computed(() => {
   const idleGradient = 'from-[#D7E6DD] to-[#E6F0EA] dark:from-[#1D3229] dark:to-[#182A22]'
   const idlePill =
     'border-[#E2EDE7] bg-white text-[#4B6359] hover:border-[#0A8F5C]/50 hover:text-[#10221B] dark:border-[#1E332B] dark:bg-[#121F1A] dark:text-[#98B3A7] dark:hover:text-[#EDF5F0]'
+  const byTable = ruleEvaluation.value.alertsByTable
 
-  return [
+  const tables = [
     {
       key: 'failed',
       title: 'Failed (1h)',
@@ -1931,6 +2189,22 @@ const overviewTables = computed(() => {
       emptyFilteredSubtext: 'No latest requests match your filters.'
     }
   ]
+
+  // Gene - Dec 27, 2026: Attach live rule matches to each table card and elevate styling if a rule fired
+  return tables.map((tbl) => {
+    const ruleAlerts = byTable[tbl.key] || []
+    const hasCriticalRule = ruleAlerts.some((a) => a.severity === 'critical')
+    return {
+      ...tbl,
+      ruleAlerts,
+      hasCriticalRule,
+      hasAlert: tbl.hasAlert || ruleAlerts.length > 0,
+      pulse: tbl.pulse || ruleAlerts.length > 0,
+      cardRingClass: hasCriticalRule
+        ? 'border-rose-400 ring-2 ring-rose-400/45 dark:border-rose-700 dark:ring-rose-500/35'
+        : tbl.cardRingClass
+    }
+  })
 })
 
 const visibleOverviewTables = computed(() =>
@@ -2353,7 +2627,60 @@ function handleKeydown(e) {
   }
 }
 
+// Gene - Dec 27, 2026: Load, save, and reset shared Broker Monitor alert rules via backend API
+async function loadAlertRules() {
+  try {
+    const data = await apiRequest('/api/v1/broker-monitor/rules', { timeoutMs: 8000 })
+    if (data && Array.isArray(data.rules)) {
+      alertRules.value = cloneRulesPayload(data)
+    }
+  } catch {
+    // Gene - Dec 27, 2026: Keep built-in default rules active if rules endpoint is temporarily unavailable
+  }
+}
+
+async function saveAlertRules(nextPayload) {
+  if (rulesSaving.value) return
+  rulesSaving.value = true
+  try {
+    const saved = await apiRequest('/api/v1/broker-monitor/rules', {
+      method: 'PUT',
+      body: nextPayload,
+      timeoutMs: 10000
+    })
+    if (saved && Array.isArray(saved.rules)) {
+      alertRules.value = cloneRulesPayload(saved)
+    } else {
+      alertRules.value = cloneRulesPayload(nextPayload)
+    }
+    rulesModalOpen.value = false
+    ui.notify('Alert rules saved.', 'success')
+  } catch (err) {
+    ui.notify(err?.message || 'Unable to save alert rules.', 'error')
+  } finally {
+    rulesSaving.value = false
+  }
+}
+
+async function resetAlertRules() {
+  if (rulesSaving.value) return
+  rulesSaving.value = true
+  try {
+    const restored = await apiRequest('/api/v1/broker-monitor/rules/reset', {
+      method: 'POST',
+      timeoutMs: 10000
+    })
+    alertRules.value = cloneRulesPayload(restored && Array.isArray(restored.rules) ? restored : DEFAULT_BROKER_ALERT_RULES)
+    ui.notify('Alert rules reset to defaults.', 'success')
+  } catch (err) {
+    ui.notify(err?.message || 'Unable to reset alert rules.', 'error')
+  } finally {
+    rulesSaving.value = false
+  }
+}
+
 onMounted(() => {
+  loadAlertRules()
   loadSnapshot(false)
   tickTimer = setInterval(() => {
     if (paused.value || loading.value) return
