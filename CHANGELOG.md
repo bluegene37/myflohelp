@@ -2,6 +2,11 @@
 
 Internal developer and admin release history for myFLO Help Center.
 
+## v1.2.37 (2026-12-26) `19a410d`
+**feat: add 12 hr / 24 hr time option at bottom of Broker Monitor chart**
+
+- [feature] feat: add 12 hr / 24 hr time option at bottom of Broker Monitor chart
+
 ## v1.2.36 (2026-12-26) `9e917c1`
 **feat: add selectable Up/Down Diff, Server Uptime, Load Share, and dual charts to Broker Monitor**
 

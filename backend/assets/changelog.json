@@ -2,6 +2,22 @@
   "schema_version": 1,
   "releases": [
     {
+      "version": "1.2.37",
+      "title": "feat: add 12 hr / 24 hr time option at bottom of Broker Monitor chart",
+      "release_date": "2026-12-26",
+      "commit_sha": "19a410d",
+      "entry_type": "release",
+      "summary": "",
+      "deploy_notes": "",
+      "changes": [
+        {
+          "tag": "feature",
+          "text": "feat: add 12 hr / 24 hr time option at bottom of Broker Monitor chart"
+        }
+      ],
+      "build_number": 50
+    },
+    {
       "version": "1.2.36",
       "title": "feat: add selectable Up/Down Diff, Server Uptime, Load Share, and dual charts to Broker Monitor",
       "release_date": "2026-12-26",
