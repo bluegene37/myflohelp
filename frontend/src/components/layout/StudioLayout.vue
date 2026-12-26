@@ -104,6 +104,7 @@
       </nav>
       -->
       <!-- Gene - Dec, 22, 2026: hide nav labels on desktop when sidebar is collapsed -->
+      <!--
       <nav :class="sidebarCollapsed ? 'md:px-2' : ''" class="flex-1 space-y-1 p-3 text-sm">
         <RouterLink
           v-for="item in navItems"
@@ -134,6 +135,125 @@
             {{ item.badge }}
           </span>
         </RouterLink>
+
+        <div v-if="auth.hasPermission('articles.create_edit')" class="pt-4 mt-4 border-t border-[#E2EDE7] dark:border-[#1E332B]">
+          <RouterLink
+            to="/studio/editor"
+            :title="sidebarCollapsed ? 'New Article' : undefined"
+            aria-label="New Article"
+            @click="mobileOpen = false"
+            :class="sidebarCollapsed ? 'md:!px-0 md:justify-center' : ''"
+            class="myflo-btn-primary w-full"
+          >
+            <PlusCircle class="h-4 w-4 shrink-0" />
+            <span :class="sidebarCollapsed ? 'md:hidden' : ''">New Article</span>
+          </RouterLink>
+        </div>
+      </nav>
+      -->
+      <!-- Gene - Dec, 26, 2026: organize Studio sidebar into collapsible parent menus with nested submenus -->
+      <nav :class="sidebarCollapsed ? 'md:px-2' : ''" class="flex-1 space-y-1 p-3 text-sm">
+        <template v-for="entry in navEntries" :key="entry.key">
+          <!-- Standalone top-level link (Dashboard) -->
+          <RouterLink
+            v-if="entry.type === 'link'"
+            :to="entry.to"
+            :title="sidebarCollapsed ? entry.label : undefined"
+            :aria-label="entry.label"
+            @click="mobileOpen = false"
+            :class="[
+              sidebarCollapsed ? 'justify-between px-3 md:justify-center md:px-0' : 'justify-between px-3',
+              isItemActive(entry)
+                ? 'bg-[#ECF7F1] text-[#0A8F5C] font-semibold dark:bg-[#1A2D26] dark:text-[#52B667]'
+                : 'text-[#4B6359] hover:bg-[#F6FAF8] hover:text-[#10221B] dark:text-[#98B3A7] dark:hover:bg-[#172821]'
+            ]"
+            class="relative flex items-center rounded-xl py-2.5 transition"
+          >
+            <span class="flex items-center gap-2.5">
+              <component :is="entry.icon" class="h-4 w-4 shrink-0" />
+              <span :class="sidebarCollapsed ? 'md:hidden' : ''">{{ entry.label }}</span>
+            </span>
+          </RouterLink>
+
+          <!-- Collapsible parent menu group -->
+          <div v-else class="space-y-0.5">
+            <button
+              type="button"
+              @click="toggleGroup(entry.key)"
+              :aria-expanded="Boolean(openGroups[entry.key]) && !sidebarCollapsed"
+              :aria-controls="`studio-nav-group-${entry.key}`"
+              :title="sidebarCollapsed ? groupTooltip(entry) : undefined"
+              :aria-label="entry.label"
+              :class="[
+                sidebarCollapsed ? 'justify-between px-3 md:justify-center md:px-0' : 'justify-between px-3',
+                isGroupActive(entry) && (!openGroups[entry.key] || sidebarCollapsed)
+                  ? 'bg-[#ECF7F1] text-[#0A8F5C] font-semibold dark:bg-[#1A2D26] dark:text-[#52B667]'
+                  : isGroupActive(entry)
+                    ? 'text-[#0A8F5C] font-semibold hover:bg-[#F6FAF8] dark:text-[#52B667] dark:hover:bg-[#172821]'
+                    : 'text-[#4B6359] hover:bg-[#F6FAF8] hover:text-[#10221B] dark:text-[#98B3A7] dark:hover:bg-[#172821]'
+              ]"
+              class="relative flex w-full items-center rounded-xl py-2.5 text-left transition"
+            >
+              <span class="flex items-center gap-2.5 min-w-0">
+                <component :is="entry.icon" class="h-4 w-4 shrink-0" />
+                <span :class="sidebarCollapsed ? 'md:hidden' : ''" class="truncate">{{ entry.label }}</span>
+              </span>
+
+              <span :class="sidebarCollapsed ? 'md:hidden' : ''" class="flex items-center gap-1.5 shrink-0">
+                <span
+                  v-if="!openGroups[entry.key] && entry.badge > 0"
+                  class="rounded-full bg-[#0A8F5C] px-2 py-0.5 text-[11px] font-bold text-white"
+                >
+                  {{ entry.badge }}
+                </span>
+                <ChevronDown
+                  class="h-3.5 w-3.5 shrink-0 opacity-75 transition-transform duration-150"
+                  :class="openGroups[entry.key] ? 'rotate-0' : '-rotate-90'"
+                />
+              </span>
+
+              <span
+                v-if="sidebarCollapsed && entry.badge > 0"
+                class="hidden md:flex absolute top-1 right-1 min-w-[16px] h-4 items-center justify-center rounded-full bg-[#0A8F5C] px-1 text-[9px] font-bold text-white"
+              >
+                {{ entry.badge }}
+              </span>
+            </button>
+
+            <!-- Nested submenu items -->
+            <div
+              v-show="openGroups[entry.key]"
+              :id="`studio-nav-group-${entry.key}`"
+              :class="sidebarCollapsed ? 'md:hidden' : ''"
+              class="ml-4 space-y-0.5 border-l border-[#E2EDE7] pl-2.5 py-0.5 dark:border-[#1E332B]"
+            >
+              <RouterLink
+                v-for="child in entry.children"
+                :key="child.key"
+                :to="child.to"
+                :aria-label="child.label"
+                @click="mobileOpen = false"
+                :class="
+                  isItemActive(child)
+                    ? 'bg-[#ECF7F1] text-[#0A8F5C] font-semibold dark:bg-[#1A2D26] dark:text-[#52B667]'
+                    : 'text-[#4B6359] hover:bg-[#F6FAF8] hover:text-[#10221B] dark:text-[#98B3A7] dark:hover:bg-[#172821]'
+                "
+                class="flex items-center justify-between rounded-lg px-2.5 py-2 text-[13px] transition"
+              >
+                <span class="flex items-center gap-2.5 min-w-0">
+                  <component :is="child.icon" class="h-3.5 w-3.5 shrink-0" />
+                  <span class="truncate">{{ child.label }}</span>
+                </span>
+                <span
+                  v-if="child.badge !== undefined && child.badge > 0"
+                  class="rounded-full bg-[#0A8F5C] px-2 py-0.5 text-[10px] font-bold text-white"
+                >
+                  {{ child.badge }}
+                </span>
+              </RouterLink>
+            </div>
+          </div>
+        </template>
 
         <div v-if="auth.hasPermission('articles.create_edit')" class="pt-4 mt-4 border-t border-[#E2EDE7] dark:border-[#1E332B]">
           <RouterLink
@@ -289,15 +409,21 @@
 // Gene - Dec, 22, 2026: watch route changes to auto-collapse sidebar on Database Map
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
+// Gene - Dec, 26, 2026: add icons for collapsible parent menu groups and nested log items
 import {
   Activity,
   BarChart3,
   // Gene - Dec, 23, 2026: Icon for Dev Playbook menu item
   BookMarked,
+  BookOpen,
+  ChevronDown,
+  Cpu,
   // Gene - Dec 19, 2026: Icon for Database Map menu item
   Database,
   ExternalLink,
+  FileClock,
   FileText,
+  FolderInput,
   FolderTree,
   // Gene - Dec 22, 2026: Icon for Release Notes & Changelog menu item
   History,
@@ -306,6 +432,7 @@ import {
   LayoutTemplate,
   LogOut,
   Mail,
+  MailCheck,
   Menu,
   Moon,
   // Gene - Dec, 22, 2026: icons for sidebar collapse and expand
@@ -317,6 +444,7 @@ import {
   Server,
   Settings,
   ShieldCheck,
+  SlidersHorizontal,
   Sun,
   UploadCloud,
   // Gene - Dec, 17, 2026: Icon for dedicated Studio Workflows menu item
@@ -354,6 +482,7 @@ function toggleSidebarCollapsed() {
 }
 
 // Gene - Dec, 16, 2026: Filter sidebar navigation by the signed-in user's access level menus
+/*
 const navItems = computed(() => {
   // const base = [ ... ]
   // if (auth.isAdmin) { base.push(...) }
@@ -383,6 +512,188 @@ const navItems = computed(() => {
   ]
   return all.filter((item) => auth.hasMenu(item.menuKey))
 })
+*/
+// Gene - Dec, 26, 2026: group Studio navigation into parent menus with expandable submenus (including Logs)
+const NAV_GROUPS_STORAGE_KEY = 'myflo_studio_nav_groups'
+
+function readSavedGroups() {
+  try {
+    const raw = window.localStorage.getItem(NAV_GROUPS_STORAGE_KEY)
+    const parsed = raw ? JSON.parse(raw) : null
+    if (parsed && typeof parsed === 'object') return parsed
+  } catch {
+    // Fall back to default open groups if storage is blocked
+  }
+  return { content: true, imports: false, ops: false, logs: false, admin: false }
+}
+
+const openGroups = ref(readSavedGroups())
+
+function saveOpenGroups() {
+  try {
+    window.localStorage.setItem(NAV_GROUPS_STORAGE_KEY, JSON.stringify(openGroups.value))
+  } catch {
+    // Ignore storage write errors in private windows
+  }
+}
+
+const navEntries = computed(() => {
+  const entries = []
+  if (auth.hasMenu('dashboard')) {
+    entries.push({
+      type: 'link',
+      key: 'dashboard',
+      path: '/studio',
+      to: '/studio',
+      label: 'Dashboard',
+      icon: BarChart3
+    })
+  }
+
+  const canAudit = auth.hasPermission('audit.view')
+  const canEmailLogs = auth.hasPermission('email_logs.view')
+
+  const groups = [
+    {
+      key: 'content',
+      label: 'Content',
+      icon: BookOpen,
+      children: [
+        { key: 'articles', path: '/studio/articles', to: '/studio/articles', label: 'All Articles', icon: FileText, menuKey: 'articles' },
+        { key: 'workflows', path: '/studio/workflows', to: '/studio/workflows', label: 'Workflows', icon: Workflow, menuKey: 'workflows' },
+        { key: 'categories', path: '/studio/categories', to: '/studio/categories', label: 'Categories', icon: FolderTree, menuKey: 'categories' },
+        { key: 'templates', path: '/studio/templates', to: '/studio/templates', label: 'Templates', icon: LayoutTemplate, menuKey: 'templates' },
+        { key: 'media', path: '/studio/media', to: '/studio/media', label: 'Media Library', icon: Images, menuKey: 'media' }
+      ]
+    },
+    {
+      key: 'imports',
+      label: 'Imports',
+      icon: FolderInput,
+      children: [
+        { key: 'import', path: '/studio/import', to: '/studio/import', label: 'Upload & Scan', icon: UploadCloud, menuKey: 'import' },
+        { key: 'triage', path: '/studio/triage', to: '/studio/triage', label: 'Import Triage', icon: Inbox, badge: studio.triageCount, menuKey: 'triage' }
+      ]
+    },
+    {
+      key: 'ops',
+      label: 'Tools & Ops',
+      icon: Cpu,
+      children: [
+        { key: 'broker_monitor', path: '/studio/broker-monitor', to: '/studio/broker-monitor', label: 'Broker Monitor', icon: Server, menuKey: 'broker_monitor' },
+        { key: 'schema_map', path: '/studio/schema-map', to: '/studio/schema-map', label: 'Database Map', icon: Database, menuKey: 'schema_map' },
+        { key: 'dev_playbook', path: '/studio/dev-playbook', to: '/studio/dev-playbook', label: 'Dev Playbook', icon: BookMarked, menuKey: 'dev_playbook' }
+      ]
+    },
+    {
+      key: 'logs',
+      label: 'Logs',
+      icon: ScrollText,
+      children: [
+        {
+          key: 'audit_logs',
+          path: '/studio/audit-logs',
+          to: '/studio/audit-logs',
+          label: 'Audit Logs',
+          icon: FileClock,
+          menuKey: 'audit_logs',
+          queryTab: 'audit',
+          visible: canAudit || !canEmailLogs
+        },
+        {
+          key: 'email_logs',
+          path: '/studio/audit-logs',
+          to: { path: '/studio/audit-logs', query: { tab: 'email' } },
+          label: 'Email Logs',
+          icon: MailCheck,
+          menuKey: 'audit_logs',
+          queryTab: 'email',
+          visible: canEmailLogs
+        },
+        {
+          key: 'release_notes',
+          path: '/studio/release-notes',
+          to: '/studio/release-notes',
+          label: 'Release Changelogs',
+          icon: History,
+          menuKey: 'release_notes'
+        }
+      ]
+    },
+    {
+      key: 'admin',
+      label: 'Administration',
+      icon: SlidersHorizontal,
+      children: [
+        { key: 'access_levels', path: '/studio/access', to: '/studio/access', label: 'Access & Permissions', icon: ShieldCheck, menuKey: 'access_levels' },
+        { key: 'email_templates', path: '/studio/email-templates', to: '/studio/email-templates', label: 'Email Templates', icon: Mail, menuKey: 'email_templates' },
+        { key: 'settings', path: '/studio/settings', to: '/studio/settings', label: 'Settings & Backup', icon: Settings, menuKey: 'settings' }
+      ]
+    }
+  ]
+
+  for (const group of groups) {
+    const visibleChildren = group.children.filter(
+      (child) => auth.hasMenu(child.menuKey) && child.visible !== false
+    )
+    if (visibleChildren.length === 0) continue
+    const badge = visibleChildren.reduce((sum, child) => sum + Number(child.badge || 0), 0)
+    entries.push({
+      type: 'group',
+      key: group.key,
+      label: group.label,
+      icon: group.icon,
+      badge,
+      children: visibleChildren
+    })
+  }
+  return entries
+})
+
+function isItemActive(item) {
+  const currentPath = route.path.replace(/\/+$/, '') || '/'
+  if (currentPath !== item.path) return false
+  if (item.queryTab === 'email') {
+    return route.query.tab === 'email' || !auth.hasPermission('audit.view')
+  }
+  if (item.queryTab === 'audit') {
+    return route.query.tab !== 'email'
+  }
+  return true
+}
+
+function isGroupActive(group) {
+  return group.children.some((child) => isItemActive(child))
+}
+
+function groupTooltip(group) {
+  const names = group.children.map((c) => c.label).join(', ')
+  return group.badge > 0 ? `${group.label} (${group.badge}): ${names}` : `${group.label}: ${names}`
+}
+
+function toggleGroup(key) {
+  if (sidebarCollapsed.value && !mobileOpen.value) {
+    sidebarCollapsed.value = false
+    openGroups.value = { ...openGroups.value, [key]: true }
+    saveOpenGroups()
+    return
+  }
+  openGroups.value = { ...openGroups.value, [key]: !openGroups.value[key] }
+  saveOpenGroups()
+}
+
+// Keep the active route's parent group expanded when navigating via links or quick search
+watch(
+  [() => route.path, () => route.query.tab, navEntries],
+  () => {
+    for (const entry of navEntries.value) {
+      if (entry.type === 'group' && isGroupActive(entry) && !openGroups.value[entry.key]) {
+        openGroups.value = { ...openGroups.value, [entry.key]: true }
+      }
+    }
+  },
+  { immediate: true }
+)
 
 async function loadTriageCount() {
   await studio.loadAnalytics(true)
