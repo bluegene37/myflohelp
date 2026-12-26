@@ -247,8 +247,23 @@ html.dark .ProseMirror div[data-callout='warning']::before {
   .no-print {
     display: none !important;
   }
+  /* Gene - Dec 26, 2026: Ensure printing from dark mode renders dark ink on crisp white paper */
+  html.dark,
+  html.dark body,
   body {
     background: #ffffff !important;
     color: #10221b !important;
+  }
+  html.dark article,
+  html.dark .myflo-article-body,
+  html.dark .prose {
+    background: #ffffff !important;
+    color: #10221b !important;
+    border-color: #d9e6df !important;
+    --tw-prose-body: #10221b !important;
+    --tw-prose-headings: #10221b !important;
+    --tw-prose-bold: #10221b !important;
+    --tw-prose-links: #077349 !important;
+    --tw-prose-code: #077349 !important;
   }
 }

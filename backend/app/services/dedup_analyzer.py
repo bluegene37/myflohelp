@@ -4,7 +4,8 @@ import re
 import sqlite3
 from typing import Any
 
-YEAR_RE = re.compile(r"\b(201[89]|202[0-9])\b")
+# Gene - Dec 26, 2026: Match archive years through 2039 instead of stopping at 2029
+YEAR_RE = re.compile(r"\b(20[1-3][0-9])\b")
 VERSION_NOISE_RE = re.compile(
     r"(?:^|[_\-\s])(v\d+(?:\.\d+)?|rev\d+|orig|original|copy|draft|old|new|final|updated|sent)(?=$|[_\-\s])",
     re.IGNORECASE,

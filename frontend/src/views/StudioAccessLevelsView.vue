@@ -393,6 +393,9 @@
         @click.self="showCreate = false"
       >
         <form
+          role="dialog"
+          aria-modal="true"
+          aria-label="New Custom Access Level"
           @submit.prevent="createLevel"
           class="w-full max-w-md rounded-2xl border border-[#DCEAE2] bg-white p-5 shadow-2xl space-y-4 text-xs dark:border-[#1E332B] dark:bg-[#121F1A]"
         >
@@ -470,9 +473,11 @@
 
 <script setup>
 // Gene - Dec, 16, 2026: Split-pane access level editor controller
-import { computed, onMounted, reactive, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import {
   BarChart3,
+  BookMarked,
+  Database,
   FileText,
   FolderTree,
   History,
@@ -491,6 +496,7 @@ import {
   ShieldCheck,
   Trash2,
   UploadCloud,
+  Workflow,
   X
 } from 'lucide-vue-next'
 import { apiRequest } from '@/services/api'
@@ -563,6 +569,9 @@ function menuIcon(key) {
     import: UploadCloud,
     triage: Inbox,
     articles: FileText,
+    workflows: Workflow,
+    schema_map: Database,
+    dev_playbook: BookMarked,
     templates: LayoutTemplate,
     media: Images,
     categories: FolderTree,
@@ -570,6 +579,7 @@ function menuIcon(key) {
     // Gene - Dec 17, 2026: Icons for Email Templates and Audit & Email Logs menus
     email_templates: Mail,
     audit_logs: ScrollText,
+    release_notes: History,
     settings: Settings
   }[key] || Shield
 }
@@ -715,7 +725,13 @@ async function createLevel() {
 
 async function removeLevel() {
   if (!draft.value || draft.value.is_system) return
-  if (!window.confirm(`Delete custom access level "${draft.value.name}"?`)) return
+  const ok = await ui.confirm({
+    title: 'Delete Access Level?',
+    message: `Delete custom access level "${draft.value.name}"?`,
+    confirmLabel: 'Delete Level',
+    tone: 'danger'
+  })
+  if (!ok) return
   try {
     await apiRequest(`/api/v1/access-levels/${draft.value.id}`, { method: 'DELETE' })
     ui.notify(`Deleted "${draft.value.name}"`)
@@ -726,5 +742,15 @@ async function removeLevel() {
   }
 }
 
-onMounted(() => loadLevels())
+function handleEscape(e) {
+  if (e.key === 'Escape' && showCreate.value) {
+    showCreate.value = false
+  }
+}
+
+onMounted(() => {
+  loadLevels()
+  window.addEventListener('keydown', handleEscape)
+})
+onBeforeUnmount(() => window.removeEventListener('keydown', handleEscape))
 </script>

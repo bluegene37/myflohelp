@@ -87,6 +87,11 @@ export const useRuntimeStore = defineStore('runtime', () => {
     name: 'myFLO Help Center',
     public_base_url: ''
   })
+  // Gene - Dec 26, 2026: Track configurable support contact info from /api/v1/runtime
+  const support = ref({
+    email: 'support@myflo.com.au',
+    phone: '02 9146 6210'
+  })
   // Gene - Dec, 16, 2026: Track live release info and auth setup status from /api/v1/runtime
   const release = ref({
     version: buildVersion,
@@ -99,7 +104,10 @@ export const useRuntimeStore = defineStore('runtime', () => {
     ephemeral_jwt_secret: false
   })
 
-  const showStagingBanner = computed(() => bannerEnabled.value && !bannerDismissed.value)
+  // Gene - Dec 26, 2026: Wait until runtime metadata loads before showing staging banner unless explicitly forced via VITE_STAGING_BANNER=true
+  const showStagingBanner = computed(
+    () => (loaded.value || viteBannerOverride === true) && bannerEnabled.value && !bannerDismissed.value
+  )
 
   const formattedReleaseDate = computed(() => {
     const raw = (release.value.released_at || '').trim()
@@ -153,6 +161,10 @@ export const useRuntimeStore = defineStore('runtime', () => {
       if (res.site) {
         site.value = { ...site.value, ...res.site }
       }
+      // Gene - Dec 26, 2026: Hydrate configurable support contact info from runtime metadata
+      if (res.support) {
+        support.value = { ...support.value, ...res.support }
+      }
       loaded.value = true
     } catch {
       // Keep build-time/hostname defaults if runtime metadata endpoint is unavailable
@@ -183,6 +195,7 @@ export const useRuntimeStore = defineStore('runtime', () => {
     showStagingBanner,
     capabilities,
     site,
+    support,
     release,
     authStatus,
     formattedReleaseDate,

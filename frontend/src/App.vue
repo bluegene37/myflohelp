@@ -1,9 +1,16 @@
 <!-- Gene - Dec 12, 2026: Root application shell with global Ctrl+K listener and toast notifications -->
 <template>
   <div class="min-h-screen flex flex-col">
+    <!-- Gene - Dec 26, 2026: Keyboard skip-to-content accessibility link -->
+    <a
+      href="#main-content"
+      class="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-[120] focus:rounded-lg focus:bg-[#0A8F5C] focus:px-3 focus:py-2 focus:text-xs focus:font-semibold focus:text-white focus:shadow-lg"
+    >
+      Skip to main content
+    </a>
     <StagingBanner v-if="!route.meta.chromeless" />
     <TopNav v-if="!route.meta.chromeless && !isStudioRoute" />
-    <main class="flex-1">
+    <main id="main-content" class="flex-1">
       <RouterView />
     </main>
 
@@ -24,8 +31,8 @@
           </span>
         </div>
         <div class="flex flex-wrap items-center gap-4">
-          <a href="mailto:support@myflo.com.au" class="hover:text-[#0A8F5C]">support@myflo.com.au</a>
-          <span>&bull; 02 9146 6210</span>
+          <a :href="`mailto:${runtime.support.email}`" class="hover:text-[#0A8F5C]">{{ runtime.support.email }}</a>
+          <span v-if="runtime.support.phone">&bull; {{ runtime.support.phone }}</span>
           <RouterLink v-if="!auth.isAuthenticated" to="/login" class="hover:text-[#0A8F5C]">Staff Login</RouterLink>
           <RouterLink v-else to="/studio" class="font-medium text-[#0A8F5C] hover:underline">Authoring Studio</RouterLink>
         </div>
@@ -34,6 +41,9 @@
 
     <!-- Gene - Dec 22, 2026: Mount CommandPalette lazily on first open to trim initial JS bundle -->
     <CommandPalette v-if="!route.meta.chromeless && (search.paletteOpen || paletteActivated)" />
+
+    <!-- Gene - Dec 26, 2026: Global accessible confirmation modal -->
+    <ConfirmDialog />
 
     <!-- Toast Container -->
     <!-- Gene - Dec, 25, 2026: accessible live region with dismissible success/error/warning/info toasts -->
@@ -80,6 +90,7 @@ import { useSearchStore } from '@/stores/search'
 import { useUiStore } from '@/stores/ui'
 import StagingBanner from '@/components/layout/StagingBanner.vue'
 import TopNav from '@/components/layout/TopNav.vue'
+import ConfirmDialog from '@/components/shared/ConfirmDialog.vue'
 const CommandPalette = defineAsyncComponent(() => import('@/components/search/CommandPalette.vue'))
 
 const route = useRoute()
@@ -105,6 +116,8 @@ watch(isStudioRoute, (inStudio) => {
 })
 
 function handleGlobalKeydown(e) {
+  // Gene - Dec 26, 2026: Do not trigger global Ctrl+K palette inside chromeless Chips embed iframes
+  if (route.meta.chromeless) return
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
     e.preventDefault()
     if (search.paletteOpen) {

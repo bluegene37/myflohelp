@@ -71,16 +71,16 @@
         class="mx-auto block select-none"
       >
         <defs>
-          <marker id="pg-arrow-read" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto">
+          <marker :id="`${markerPrefix}-arrow-read`" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto">
             <polygon points="0 0, 8 3, 0 6" fill="#0A8F5C" />
           </marker>
-          <marker id="pg-arrow-write" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto">
+          <marker :id="`${markerPrefix}-arrow-write`" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto">
             <polygon points="0 0, 8 3, 0 6" fill="#D97706" />
           </marker>
-          <marker id="pg-arrow-caller" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto">
+          <marker :id="`${markerPrefix}-arrow-caller`" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto">
             <polygon points="0 0, 8 3, 0 6" fill="#2563EB" />
           </marker>
-          <marker id="pg-arrow-callee" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto">
+          <marker :id="`${markerPrefix}-arrow-callee`" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto">
             <polygon points="0 0, 8 3, 0 6" fill="#7C3AED" />
           </marker>
         </defs>
@@ -117,7 +117,7 @@
               :stroke="edgeColor(edge)"
               :stroke-width="isEdgeActive(edge) ? 3 : 1.75"
               :opacity="activeEdgeId && !isEdgeActive(edge) ? 0.25 : 0.9"
-              :marker-end="`url(#pg-arrow-${edgeMarkerKey(edge)})`"
+              :marker-end="`url(#${markerPrefix}-arrow-${edgeMarkerKey(edge)})`"
             />
             <g v-if="isEdgeActive(edge) || laidOutEdges.length <= 14">
               <rect
@@ -126,7 +126,7 @@
                 :width="edge.labelW"
                 height="18"
                 rx="6"
-                fill="white"
+                :fill="isDark ? '#121F1A' : '#FFFFFF'"
                 :stroke="edgeColor(edge)"
                 stroke-width="1"
               />
@@ -136,7 +136,7 @@
                 text-anchor="middle"
                 font-size="9.5"
                 font-family="ui-monospace, SFMono-Regular, Menlo, monospace"
-                fill="#10221B"
+                :fill="isDark ? '#EDF5F0' : '#10221B'"
               >
                 {{ edge.label }}
               </text>
@@ -158,7 +158,7 @@
               :width="node.w"
               :height="node.h"
               rx="10"
-              :fill="node.role === 'center' ? '#0A8F5C' : '#FFFFFF'"
+              :fill="node.role === 'center' ? '#0A8F5C' : (isDark ? '#121F1A' : '#FFFFFF')"
               :stroke="nodeStroke(node)"
               :stroke-width="node.role === 'center' ? 2.5 : 1.6"
             />
@@ -189,7 +189,7 @@
               :text-anchor="node.role === 'center' ? 'middle' : 'start'"
               font-size="11.5"
               font-weight="700"
-              :fill="node.role === 'center' ? '#FFFFFF' : '#10221B'"
+              :fill="node.role === 'center' ? '#FFFFFF' : (isDark ? '#EDF5F0' : '#10221B')"
             >
               {{ truncate(node.name, node.role === 'center' ? 24 : 19) }}
             </text>
@@ -198,7 +198,7 @@
               :y="node.y + 40"
               :text-anchor="node.role === 'center' ? 'middle' : 'start'"
               font-size="10"
-              :fill="node.role === 'center' ? '#D4EFE0' : '#4B6359'"
+              :fill="node.role === 'center' ? '#D4EFE0' : (isDark ? '#98B3A7' : '#4B6359')"
             >
               {{ truncate(node.meta, 26) }}
             </text>
@@ -297,6 +297,12 @@
 <script setup>
 // Gene - Dec 19, 2026: Layout and interaction logic for the SVG program relationship map
 import { computed, ref, watch } from 'vue'
+import { useUiStore } from '@/stores/ui'
+
+const ui = useUiStore()
+const isDark = computed(() => Boolean(ui.dark))
+// Gene - Dec 26, 2026: Unique per-instance SVG marker ID prefix
+const markerPrefix = `pg-${Math.random().toString(36).slice(2, 8)}`
 
 const props = defineProps({
   graph: { type: Object, default: null },
@@ -352,6 +358,11 @@ function nodeStroke(node) {
 }
 
 function nodeBadgeBg(node) {
+  if (isDark.value) {
+    if (node.kind === 'table') return node.has_write ? '#451A03' : '#173026'
+    if (node.role === 'caller') return '#172554'
+    return '#2E1065'
+  }
   if (node.kind === 'table') return node.has_write ? '#FEF3C7' : '#ECF7F1'
   if (node.role === 'caller') return '#EFF6FF'
   return '#F5F3FF'
@@ -404,7 +415,9 @@ const layout = computed(() => {
   const calH = callees.length ? callees.length * nodeH + (callees.length - 1) * gapY : 0
   const rightH = tblH + calH + (tblH && calH ? groupGap : 0) + (tblH || calH ? 50 : 0)
 
-  const height = Math.max(props.expanded ? 460 : 380, leftH + 70, rightH + 70)
+  const selfCallCount = (g.edges || []).filter((e) => e.from_key === e.to_key).length
+  const selfTopPad = selfCallCount > 0 ? 74 + (selfCallCount - 1) * 22 : 0
+  let height = Math.max(props.expanded ? 460 : 380, leftH + 70, rightH + 70)
   const width = props.expanded ? 1140 : 940
 
   const posMap = {}
@@ -412,7 +425,12 @@ const layout = computed(() => {
   const labels = []
 
   const cx = Math.round((width - nodeW) / 2)
-  const cy = Math.round((height - nodeH) / 2)
+  let cy = Math.round((height - nodeH) / 2)
+  const topShift = selfTopPad > cy ? selfTopPad - cy : 0
+  if (topShift > 0) {
+    cy += topShift
+    height += topShift
+  }
   const cObj = { ...centerNode, x: cx, y: cy, w: nodeW, h: nodeH }
   posMap[centerNode.key] = cObj
   placed.push(cObj)

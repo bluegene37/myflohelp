@@ -168,6 +168,9 @@
 
             <!-- Upstream Callers -->
             <div v-else-if="activeTab === 'callers'">
+              <p v-if="report.truncated?.upstream_callers" class="mb-2 text-[11px] text-amber-700 dark:text-amber-300">
+                Showing first {{ report.upstream_callers.length }} of {{ report.summary.upstream_callers }} upstream callers.
+              </p>
               <div v-if="!report.upstream_callers.length" class="py-6 text-center text-[#4B6359] dark:text-[#98B3A7]">
                 No upstream callers found within 3 call hops.
               </div>
@@ -199,6 +202,9 @@
 
             <!-- Connected Links -->
             <div v-else-if="activeTab === 'links'">
+              <p v-if="report.truncated?.connected_links" class="mb-2 text-[11px] text-amber-700 dark:text-amber-300">
+                Showing top {{ report.connected_links.length }} of {{ report.summary.connected_links }} connected links.
+              </p>
               <div v-if="!report.connected_links.length" class="py-6 text-center text-[#4B6359] dark:text-[#98B3A7]">
                 No table links reference this target.
               </div>
@@ -216,6 +222,9 @@
 
             <!-- SQL Tasks -->
             <div v-else-if="activeTab === 'sql'">
+              <p v-if="report.truncated?.sql_tasks" class="mb-2 text-[11px] text-amber-700 dark:text-amber-300">
+                Showing first {{ report.sql_tasks.length }} of {{ report.summary.sql_tasks }} SQL tasks.
+              </p>
               <div v-if="!report.sql_tasks.length" class="py-6 text-center text-[#4B6359] dark:text-[#98B3A7]">
                 No converted SQL tasks reference this target.
               </div>
@@ -235,7 +244,7 @@
 
 <script setup>
 // Gene - Dec, 25, 2026: SchemaImpactModal loader, filters, and CSV/JSON export helpers
-import { computed, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { Download, X } from 'lucide-vue-next'
 import { apiRequest } from '@/services/api'
 
@@ -245,7 +254,19 @@ const props = defineProps({
   columnId: { type: [Number, String], default: null },
   title: { type: String, default: '' }
 })
-defineEmits(['close'])
+const emit = defineEmits(['close'])
+
+let loadSeq = 0
+
+function onKeydown(e) {
+  if (props.open && e.key === 'Escape') {
+    e.preventDefault()
+    emit('close')
+  }
+}
+
+onMounted(() => window.addEventListener('keydown', onKeydown))
+onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
 
 const loading = ref(false)
 const errorMsg = ref('')
@@ -293,8 +314,12 @@ const filteredDirectPrograms = computed(() => {
   })
 })
 
+// Gene - Dec 26, 2026: Neutralize spreadsheet formula injection (=, +, -, @, tab, CR) in exported CSV cells
 function csvCell(val) {
-  const s = String(val ?? '')
+  let s = String(val ?? '')
+  if (/^[=+\-@\t\r]/.test(s)) {
+    s = `'${s}`
+  }
   return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s
 }
 
@@ -337,6 +362,7 @@ function downloadJson() {
 
 async function loadImpact() {
   if (!props.open || !props.tableId) return
+  const reqId = ++loadSeq
   loading.value = true
   errorMsg.value = ''
   report.value = null
@@ -347,11 +373,16 @@ async function loadImpact() {
     const url = props.columnId
       ? `/api/v1/schema-map/tables/${encodeURIComponent(props.tableId)}/columns/${encodeURIComponent(props.columnId)}/impact`
       : `/api/v1/schema-map/tables/${encodeURIComponent(props.tableId)}/impact`
-    report.value = await apiRequest(url)
+    const res = await apiRequest(url)
+    if (reqId !== loadSeq) return
+    report.value = res
   } catch (err) {
+    if (reqId !== loadSeq) return
     errorMsg.value = err?.message || 'Unable to load impact report.'
   } finally {
-    loading.value = false
+    if (reqId === loadSeq) {
+      loading.value = false
+    }
   }
 }
 

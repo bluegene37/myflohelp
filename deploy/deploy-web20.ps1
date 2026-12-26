@@ -46,6 +46,31 @@ function Resolve-EffectivePort {
     return 8088
 }
 
+function Resolve-EffectiveDataDir {
+    param([string]$RootDir)
+    # Gene - Dec 26, 2026: Honor MYFLO_HELP_DATA_DIR in .env so pre-deploy backups and logs find custom data paths
+    $defaultData = Join-Path $RootDir "data"
+    $envPath = Join-Path $RootDir ".env"
+    if (Test-Path $envPath) {
+        foreach ($line in (Get-Content -Path $envPath -ErrorAction SilentlyContinue)) {
+            $trimmed = $line.Trim()
+            if (-not $trimmed -or $trimmed.StartsWith("#")) {
+                continue
+            }
+            if ($trimmed -match "^MYFLO_HELP_DATA_DIR\s*=\s*(.+)$") {
+                $rawVal = ($Matches[1] -replace "\s+#.*$", "").Trim().Trim("'`"")
+                if ($rawVal) {
+                    if ([System.IO.Path]::IsPathRooted($rawVal)) {
+                        return $rawVal
+                    }
+                    return (Join-Path $RootDir $rawVal)
+                }
+            }
+        }
+    }
+    return $defaultData
+}
+
 function Get-ServiceManagerMode {
     param([string]$Name)
 
@@ -245,7 +270,7 @@ function Stop-AppService {
         }
     }
 
-    # Gene - Dec 16, 2026: Ensure lingering python/uvicorn child processes under InstallDir release file locks
+    # Gene - Dec 16, 2026: Ensure lingering python/uvicorn/unipaas-scanner child processes under InstallDir release file locks
     $normRoot = (Resolve-Path $RootDir).Path.TrimEnd("\").ToLowerInvariant()
     Start-Sleep -Seconds 2
 
@@ -254,8 +279,9 @@ function Stop-AppService {
             $procName = $_.Name
             $exePath = $_.ExecutablePath
             $cmdLine = $_.CommandLine
-            $isPyOrUvicorn = ($procName -match "^(python|uvicorn).*\.exe$")
-            if (-not $isPyOrUvicorn) { return $false }
+            # Gene - Dec 26, 2026: Include unipaas-scanner.exe so scanner upgrades never hit file-in-use locks
+            $isManagedExe = ($procName -match "^(python|uvicorn|unipaas-scanner).*\.exe$")
+            if (-not $isManagedExe) { return $false }
             $inRoot = $false
             if ($exePath -and $exePath.ToLowerInvariant().Contains($normRoot)) { $inRoot = $true }
             if ($cmdLine -and $cmdLine.ToLowerInvariant().Contains($normRoot)) { $inRoot = $true }
@@ -420,7 +446,8 @@ if ($GitSha) { Write-Host "Git SHA:     $GitSha ($GitRef)" }
 
 # Gene - Dec 16, 2026: 2. Hot Pre-Deploy Backup
 $BackupFileName = ""
-$DbPath = Join-Path $InstallResolved "data\myflo_help.db"
+$DataDirResolved = Resolve-EffectiveDataDir -RootDir $InstallResolved
+$DbPath = Join-Path $DataDirResolved "myflo_help.db"
 if ((-not $SkipBackup) -and (Test-Path $DbPath)) {
     Write-Host "Creating hot pre-deploy SQLite + media backup..."
     $InstallBackupScript = Join-Path $InstallResolved "deploy\backup.ps1"
@@ -547,7 +574,12 @@ try {
         try {
             Stop-AppService -Mode $ServiceMode -Name $ServiceName -RootDir $InstallResolved -ListenPort $EffectivePort
             Sync-ReleasePayload -FromDir $RollbackDir -ToDir $InstallResolved
-            Sync-PythonDependencies -RootDir $InstallResolved
+            # Gene - Dec 26, 2026: Guard pip rollback so a transient pip error never blocks restarting the rolled-back service
+            try {
+                Sync-PythonDependencies -RootDir $InstallResolved
+            } catch {
+                Write-Warning "Rollback dependency sync warning (continuing service restart): $($_.Exception.Message)"
+            }
             Start-AppService -Mode $ServiceMode -Name $ServiceName
             if (-not $SkipHealthCheck) {
                 $RbHealth = Wait-ForLocalHealth -LocalPort $EffectivePort -TimeoutSeconds $HealthTimeoutSeconds
@@ -567,7 +599,7 @@ try {
 }
 
 # Gene - Dec 16, 2026: 5. Record Deployment Metadata & GitHub Step Summary
-$LogDir = Join-Path $InstallResolved "data\logs"
+$LogDir = Join-Path $DataDirResolved "logs"
 New-Item -ItemType Directory -Force -Path $LogDir | Out-Null
 $DeployedAtUtc = (Get-Date).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ")
 $HealthEnv = ""

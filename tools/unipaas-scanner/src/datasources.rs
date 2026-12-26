@@ -1,7 +1,7 @@
 // Gene - Dec 19, 2026: Parser for uniPaaS DataSources.xml tables, columns, indexes, and foreign keys
 // use crate::models::ModelDef;
 // Gene - Dec, 19, 2026: compute SQL types via models::resolve_field_sql_type and track component schemas
-use crate::models::{resolve_field_sql_type, ModelDef};
+use crate::models::{resolve_field_sql_type, resolve_model_meta, ModelDef};
 use crate::output::{OutColumn, OutForeignKey, OutIndex, OutIndexColumn, OutTable};
 use quick_xml::events::{BytesStart, Event};
 use quick_xml::Reader;
@@ -512,21 +512,22 @@ pub fn parse_datasources_str(
 
         let mut out_cols = Vec::with_capacity(t.columns.len());
         for c in &t.columns {
-            let model_def = c.model_ref_id.and_then(|mid| models.get(&mid));
+            // Gene - Dec 26, 2026: Resolve transitive local Models.xml metadata while honoring c.model_comp
+            let inherited = resolve_model_meta(models, c.model_ref_id, &c.model_comp);
             let raw_type = if !c.model_attr.is_empty() {
                 c.model_attr.as_str()
-            } else if let Some(md) = model_def {
-                md.attr_obj.as_str()
+            } else if !inherited.attr_obj.is_empty() {
+                inherited.attr_obj.as_str()
             } else {
                 c.phys_attr.as_str()
             };
             let picture = if !c.picture.is_empty() {
                 c.picture.clone()
             } else {
-                model_def.map(|m| m.picture.clone()).unwrap_or_default()
+                inherited.picture
             };
-            let size_len = c.size_len.or_else(|| model_def.and_then(|m| m.size_len));
-            let decimals = c.decimals.or_else(|| model_def.and_then(|m| m.decimals));
+            let size_len = c.size_len.or(inherited.size_len);
+            let decimals = c.decimals.or(inherited.decimals);
             let db_col = if c.db_column_name.is_empty() {
                 c.name.clone()
             } else {
@@ -566,10 +567,14 @@ pub fn parse_datasources_str(
         }
 
         let pk_set = pk_cols_by_table.entry(t.xml_id).or_default();
+        // Gene - Dec 26, 2026: Only populate pk_cols_by_table from explicit PK, position unique index, or single-column unique key (avoid tagging every column of multi-column unique indexes as PK)
+        let has_explicit_pk = t.indexes.iter().any(|i| i.is_primary);
         let mut out_indexes = Vec::with_capacity(t.indexes.len());
         for idx in &t.indexes {
             let is_position_index = t.position_index == Some(idx.xml_index_id);
             let is_unique = idx.mode == "S";
+            let counts_as_pk = idx.is_primary
+                || (!has_explicit_pk && is_unique && (is_position_index || idx.segments.len() == 1));
             let mut seg_cols = Vec::new();
             for (pos, seg) in idx.segments.iter().enumerate() {
                 // Gene - Dec 19, 2026: Index Segment Column val is a 1-based ordinal into <Columns>, NOT an ISN id
@@ -578,7 +583,7 @@ pub fn parse_datasources_str(
                 };
                 if ord_ref >= 1 && (ord_ref as usize) <= out_cols.len() {
                     let target_col = &out_cols[(ord_ref - 1) as usize];
-                    if idx.is_primary || is_unique {
+                    if counts_as_pk {
                         pk_set.insert(target_col.xml_col_id);
                     }
                     seg_cols.push(OutIndexColumn {
@@ -909,5 +914,62 @@ mod tests {
         assert_eq!(cat.tables.len(), 1);
         assert_eq!(cat.tables[0].columns.len(), 1);
         assert_eq!(cat.tables[0].columns[0].name, "SelfClosingCol");
+    }
+
+    // Gene - Dec 26, 2026: verify transitive model inheritance, external model_comp isolation, and composite unique PK guard
+    #[test]
+    fn resolves_transitive_column_models_respects_comp_and_limits_pk_to_primary() {
+        let mut models = HashMap::new();
+        models.insert(
+            1,
+            ModelDef {
+                attr_obj: "FIELD_NUMERIC".to_string(),
+                picture: "10.2".to_string(),
+                size_len: Some(8),
+                decimals: Some(2),
+                whole: Some(10),
+                parent_obj: None,
+                parent_comp: "-1".to_string(),
+            },
+        );
+        models.insert(
+            2,
+            ModelDef {
+                parent_obj: Some(1),
+                parent_comp: "-1".to_string(),
+                ..Default::default()
+            },
+        );
+        let xml = r#"
+        <Application>
+          <DataSourceRepository>
+            <DataObjects>
+              <DataObject id="50" name="dLedger" PhysicalName="dLedger">
+                <Columns>
+                  <Column id="1" name="ledgerID"><PropertyList model="FIELD"><Model attr_obj="FIELD_NUMERIC"/><Size val="4"/></PropertyList></Column>
+                  <Column id="2" name="amount"><PropertyList model="FIELD"><Model obj="2" comp="-1"/></PropertyList></Column>
+                  <Column id="3" name="extCode"><PropertyList model="FIELD"><Model obj="1" comp="3"/><Picture valUnicode="16"/></PropertyList></Column>
+                </Columns>
+                <Indexes>
+                  <Index id="1" name="pk_ledger"><Mode val="S"/><Primary val="Y"/><Segments><Segment><Column val="1"/><Order val="A"/></Segment></Segments></Index>
+                  <Index id="2" name="uq_ledger_ext"><Mode val="S"/><Primary val="N"/><Segments><Segment><Column val="2"/><Order val="A"/><Column val="3"/></Segment><Segment><Column val="3"/><Order val="A"/></Segment></Segments></Index>
+                </Indexes>
+              </DataObject>
+            </DataObjects>
+          </DataSourceRepository>
+        </Application>
+        "#;
+        let cat = parse_datasources_str(xml, &models).unwrap();
+        let t = &cat.tables[0];
+        assert_eq!(t.columns[1].data_type, "NUMERIC");
+        assert_eq!(t.columns[1].picture, "10.2");
+        assert_eq!(t.columns[1].decimals, Some(2));
+        // External comp="3" must NOT inherit local model 1's NUMERIC type
+        assert_ne!(t.columns[2].data_type, "NUMERIC");
+        // Only primary key column (id=1) should be in pk_cols_by_table, not composite unique index columns (2, 3)
+        let pks = cat.pk_cols_by_table.get(&50).unwrap();
+        assert!(pks.contains(&1));
+        assert!(!pks.contains(&2));
+        assert!(!pks.contains(&3));
     }
 }

@@ -406,7 +406,7 @@ enum RawLogicOp {
     Lnk(RawLinkOp),
     EndLink,
     Select(RawSelectOp),
-    Block { disabled: bool, always_false: bool },
+    Block { disabled: bool, always_false: bool, is_else: bool },
     EndBlock,
     Update(RawUpdateOp),
     Call(RawCallOp),
@@ -510,6 +510,8 @@ struct TaskFrame {
     in_sql_where: bool,
     in_sql_token: bool,
     cur_sql_token: RawSqlToken,
+    // Gene - Dec 26, 2026: Skip <TaskForms> subtree so form controls never bleed into TaskLogic/Resource state
+    in_task_forms: bool,
     in_task_logic: bool,
     in_logic_unit: bool,
     cur_lu: RawLogicUnit,
@@ -526,7 +528,7 @@ enum ActiveOp {
     None,
     Lnk(RawLinkOp),
     Select(RawSelectOp),
-    Block { disabled: bool, always_false: bool },
+    Block { disabled: bool, always_false: bool, is_else: bool },
     Update(RawUpdateOp),
     Call(RawCallOp),
 }
@@ -597,6 +599,10 @@ fn handle_frame_start(f: &mut TaskFrame, e: &BytesStart<'_>, is_empty: bool) {
     let tag = e.name();
     let name = tag.as_ref();
 
+    if f.in_task_forms {
+        return;
+    }
+
     // Top-level task sections
     if !f.in_header
         && !f.in_info
@@ -607,6 +613,12 @@ fn handle_frame_start(f: &mut TaskFrame, e: &BytesStart<'_>, is_empty: bool) {
         && !f.in_task_logic
     {
         match name {
+            b"TaskForms" => {
+                if !is_empty {
+                    f.in_task_forms = true;
+                }
+                return;
+            }
             b"Header" => {
                 if let Some(id) = attr_val(e, b"id") {
                     f.task.task_id = id;
@@ -847,7 +859,13 @@ fn handle_frame_start(f: &mut TaskFrame, e: &BytesStart<'_>, is_empty: bool) {
             b"Expression" => {
                 f.cur_exp_id = attr_val(e, b"id").unwrap_or_default();
                 f.cur_exp_syntax.clear();
-                if !is_empty {
+                if is_empty {
+                    // Gene - Dec 26, 2026: Preserve 1-based positional expression index on self-closing <Expression/>
+                    f.task.expressions.push((
+                        std::mem::take(&mut f.cur_exp_id),
+                        String::new(),
+                    ));
+                } else {
                     f.in_exp = true;
                 }
             }
@@ -1074,6 +1092,7 @@ fn handle_frame_start(f: &mut TaskFrame, e: &BytesStart<'_>, is_empty: bool) {
                     }
                 }
                 b"BLOCK" => {
+                    let is_else = attr_val(e, b"Type").as_deref() == Some("E");
                     let disabled = attr_val(e, b"Disabled")
                         .as_deref()
                         .is_some_and(is_disabled_str);
@@ -1081,11 +1100,13 @@ fn handle_frame_start(f: &mut TaskFrame, e: &BytesStart<'_>, is_empty: bool) {
                         f.cur_lu.ops.push(RawLogicOp::Block {
                             disabled,
                             always_false: false,
+                            is_else,
                         });
                     } else {
                         f.active_op = ActiveOp::Block {
                             disabled,
                             always_false: false,
+                            is_else,
                         };
                     }
                 }
@@ -1239,6 +1260,7 @@ fn handle_frame_start(f: &mut TaskFrame, e: &BytesStart<'_>, is_empty: bool) {
             ActiveOp::Block {
                 ref mut disabled,
                 ref mut always_false,
+                ..
             } => match name {
                 b"Disabled" => {
                     if attr_val(e, b"val")
@@ -1401,6 +1423,12 @@ fn handle_frame_start(f: &mut TaskFrame, e: &BytesStart<'_>, is_empty: bool) {
 }
 
 fn handle_frame_end(f: &mut TaskFrame, name: &[u8]) {
+    if f.in_task_forms {
+        if name == b"TaskForms" {
+            f.in_task_forms = false;
+        }
+        return;
+    }
     if f.in_header {
         if name == b"Header" {
             f.in_header = false;
@@ -1518,11 +1546,12 @@ fn handle_frame_end(f: &mut TaskFrame, name: &[u8]) {
                 if let ActiveOp::Block {
                     disabled,
                     always_false,
+                    is_else,
                 } = std::mem::take(&mut f.active_op)
                 {
                     f.cur_lu
                         .ops
-                        .push(RawLogicOp::Block { disabled, always_false });
+                        .push(RawLogicOp::Block { disabled, always_false, is_else });
                 }
             }
             b"Update" if matches!(f.active_op, ActiveOp::Update(_)) => {
@@ -2023,7 +2052,15 @@ fn translate_identifier(word: &str) -> &str {
 fn translate_function_call(name: &str, a: &[String]) -> String {
     let upper = name.to_ascii_uppercase();
     match upper.as_str() {
-        "IF" if a.len() == 3 => return format!("CASE WHEN {} THEN {} ELSE {} END", a[0], a[1], a[2]),
+        "IF" if a.len() == 3 => {
+            // Gene - Dec 26, 2026: Ensure non-boolean Magic logical conditions become valid T-SQL predicates
+            let cond = if looks_boolean_expr(&a[0]) {
+                a[0].clone()
+            } else {
+                format!("({}) = 1", a[0])
+            };
+            return format!("CASE WHEN {} THEN {} ELSE {} END", cond, a[1], a[2]);
+        }
         "CASE" if a.len() >= 4 && a.len() % 2 == 0 => {
             let mut whens = Vec::new();
             let mut idx = 1;
@@ -2065,7 +2102,27 @@ fn translate_function_call(name: &str, a: &[String]) -> String {
                 _ => format!("CONVERT(NVARCHAR(50), {}, 103)", a[0]),
             };
         }
-        "DVAL" if a.len() == 2 => return format!("TRY_CONVERT(DATETIME, {}, 103)", a[0]),
+        "DVAL" if a.len() == 2 => {
+            // Gene - Dec 26, 2026: Map Magic DVal picture format to the matching SQL Server CONVERT style code
+            let pic_arg = a[1].trim();
+            let pic = if pic_arg.starts_with('\'') && pic_arg.ends_with('\'') && pic_arg.len() >= 2 {
+                pic_arg[1..pic_arg.len() - 1].trim().to_ascii_uppercase()
+            } else {
+                String::new()
+            };
+            let style = match pic.as_str() {
+                "YYYY-MM-DD" => 23,
+                "YYYYMMDD" => 112,
+                "YYYY/MM/DD" => 111,
+                "DD-MM-YYYY" => 105,
+                "MM/DD/YYYY" => 101,
+                "DD/MM/YY" => 3,
+                "DD-MM-YY" => 5,
+                "YYMMDD" => 12,
+                _ => 103,
+            };
+            return format!("TRY_CONVERT(DATETIME, {}, {style})", a[0]);
+        }
         "GETPARAM" if a.len() == 1 => {
             if let Some(body) = single_quoted_literal(&a[0]) {
                 return format!("@gp_{}", sanitise_name(&body));
@@ -2135,6 +2192,7 @@ fn translate_typed_literal(literal: &str, suffix: &str) -> String {
                 return "NULL".to_string();
             }
             if body.starts_with("00/00/")
+                || body.starts_with("00-00-")
                 || body == "01/01/1901"
                 || body == "1901-01-01"
                 || body == "1901/01/01"
@@ -2372,6 +2430,10 @@ fn convert_wildcard_literal(lit: &str) -> Option<String> {
                 out.push('_');
                 found = true;
             }
+            // Gene - Dec 26, 2026: Escape literal SQL LIKE metacharacters when converting Magic wildcards
+            '%' => out.push_str("[%]"),
+            '_' => out.push_str("[_]"),
+            '[' => out.push_str("[[]"),
             c => out.push(c),
         }
         i += 1;
@@ -2541,26 +2603,87 @@ fn negate_simple_is_not_null(expr: &str) -> Option<String> {
 }
 
 fn collect_referenced_params(text: &str) -> Vec<String> {
+    // Gene - Dec 26, 2026: Skip SQL comments, strings, @@ globals, email addresses, and local DECLARE variables
     let bytes = text.as_bytes();
+    let mut local_declared: HashSet<String> = HashSet::new();
     let mut out = Vec::new();
     let mut seen = HashSet::new();
     let mut i = 0usize;
+    let mut expect_declare_var = false;
     while i < bytes.len() {
         if bytes[i] == b'\'' {
             i = end_of_string_literal(text, i);
+            expect_declare_var = false;
             continue;
         }
-        if bytes[i] == b'@' && i + 1 < bytes.len() && is_ident_start(bytes[i + 1]) {
-            let mut j = i + 1;
+        if i + 1 < bytes.len() && bytes[i] == b'-' && bytes[i + 1] == b'-' {
+            i += 2;
+            while i < bytes.len() && bytes[i] != b'\n' {
+                i += 1;
+            }
+            continue;
+        }
+        if i + 1 < bytes.len() && bytes[i] == b'/' && bytes[i + 1] == b'*' {
+            i += 2;
+            while i + 1 < bytes.len() && !(bytes[i] == b'*' && bytes[i + 1] == b'/') {
+                i += 1;
+            }
+            if i + 1 < bytes.len() {
+                i += 2;
+            }
+            continue;
+        }
+        if is_ident_start(bytes[i]) {
+            let mut j = i;
             while j < bytes.len() && is_ident_part(bytes[j]) {
                 j += 1;
             }
-            let name = text[i + 1..j].to_string();
-            if seen.insert(name.clone()) {
-                out.push(name);
+            if text[i..j].eq_ignore_ascii_case("DECLARE") {
+                expect_declare_var = true;
+            } else if text[i..j].eq_ignore_ascii_case("SELECT")
+                || text[i..j].eq_ignore_ascii_case("SET")
+                || text[i..j].eq_ignore_ascii_case("INSERT")
+                || text[i..j].eq_ignore_ascii_case("UPDATE")
+                || text[i..j].eq_ignore_ascii_case("DELETE")
+            {
+                expect_declare_var = false;
             }
             i = j;
             continue;
+        }
+        if bytes[i] == b';' {
+            expect_declare_var = false;
+            i += 1;
+            continue;
+        }
+        if bytes[i] == b'@' {
+            // Skip @@IDENTITY / @@ROWCOUNT / @@TRANCOUNT system globals
+            if i + 1 < bytes.len() && bytes[i + 1] == b'@' {
+                i += 2;
+                while i < bytes.len() && is_ident_part(bytes[i]) {
+                    i += 1;
+                }
+                continue;
+            }
+            // Skip email addresses like user@domain.com
+            if i > 0 && (is_ident_part(bytes[i - 1]) || bytes[i - 1] == b'.') {
+                i += 1;
+                continue;
+            }
+            if i + 1 < bytes.len() && is_ident_start(bytes[i + 1]) {
+                let mut j = i + 1;
+                while j < bytes.len() && is_ident_part(bytes[j]) {
+                    j += 1;
+                }
+                let name = text[i + 1..j].to_string();
+                if expect_declare_var {
+                    local_declared.insert(name.to_ascii_lowercase());
+                } else if !local_declared.contains(&name.to_ascii_lowercase()) && seen.insert(name.clone()) {
+                    out.push(name);
+                }
+                i = j;
+                continue;
+            }
         }
         let ch = text[i..].chars().next().unwrap();
         i += ch.len_utf8();
@@ -3293,23 +3416,27 @@ fn walk_sql_task(
         if !lu.level.is_empty() && lu.level != "R" && lu.level != "T" {
             continue;
         }
-        let mut skipped_depth = 0usize;
+        let mut block_skips: Vec<bool> = Vec::new();
         for op in &lu.ops {
             match op {
                 RawLogicOp::Block {
                     disabled,
                     always_false,
+                    is_else,
                 } => {
-                    if skipped_depth > 0 || *disabled || *always_false {
-                        skipped_depth += 1;
+                    let skip_here = *disabled || *always_false;
+                    if *is_else {
+                        if let Some(top) = block_skips.last_mut() {
+                            *top = skip_here;
+                        }
+                    } else {
+                        block_skips.push(skip_here);
                     }
                 }
                 RawLogicOp::EndBlock => {
-                    if skipped_depth > 0 {
-                        skipped_depth -= 1;
-                    }
+                    block_skips.pop();
                 }
-                RawLogicOp::Update(upd) if skipped_depth == 0 => {
+                RawLogicOp::Update(upd) if !block_skips.iter().any(|&s| s) => {
                     if upd.disabled || upd.always_false || upd.has_parent {
                         continue;
                     }
@@ -3343,23 +3470,27 @@ fn walk_sql_task(
         if lu.disabled || lu.always_false {
             continue;
         }
-        let mut skipped_depth = 0usize;
+        let mut block_skips: Vec<bool> = Vec::new();
         for op in &lu.ops {
             match op {
                 RawLogicOp::Block {
                     disabled,
                     always_false,
+                    is_else,
                 } => {
-                    if skipped_depth > 0 || *disabled || *always_false {
-                        skipped_depth += 1;
+                    let skip_here = *disabled || *always_false;
+                    if *is_else {
+                        if let Some(top) = block_skips.last_mut() {
+                            *top = skip_here;
+                        }
+                    } else {
+                        block_skips.push(skip_here);
                     }
                 }
                 RawLogicOp::EndBlock => {
-                    if skipped_depth > 0 {
-                        skipped_depth -= 1;
-                    }
+                    block_skips.pop();
                 }
-                RawLogicOp::Call(call) if skipped_depth == 0 => {
+                RawLogicOp::Call(call) if !block_skips.iter().any(|&s| s) => {
                     if call.disabled || call.always_false {
                         continue;
                     }
@@ -3582,18 +3713,16 @@ fn walk_sql_task(
     let order_by: Vec<OrderByTerm> = {
         let mut sort_terms = Vec::new();
         for seg in &task.sort_segs {
-            let col_opt = seg
-                .field
-                .parse::<usize>()
-                .ok()
-                .and_then(|pos| {
+            // Gene - Dec 26, 2026: Prefer exact FieldID lookup before falling back to 1-based record ordinal
+            let col_opt = col_by_fid.get(&seg.field).or_else(|| {
+                seg.field.parse::<usize>().ok().and_then(|pos| {
                     if pos >= 1 && pos <= records.len() {
                         col_by_fid.get(&records[pos - 1].field_id)
                     } else {
                         None
                     }
                 })
-                .or_else(|| col_by_fid.get(&seg.field));
+            });
             if let Some(col) = col_opt {
                 sort_terms.push(OrderByTerm {
                     table_name: col.table_alias.clone(),
@@ -3713,6 +3842,9 @@ fn walk_sql_task(
                     let p = if a.parent.is_empty() { "0" } else { &a.parent };
                     if p != "0" {
                         resolve_field_ref_str(p, &a.variable, &field_refs, gen_chain, main_globals)
+                    } else if let Some(exact) = field_refs.get(&a.variable) {
+                        // Gene - Dec 26, 2026: Prefer exact FieldID match before 1-based ordinal fallback on Direct SQL INARG
+                        exact.clone()
                     } else if let Some(pos) = a.variable.parse::<usize>().ok().filter(|&n| n >= 1 && n <= records.len()) {
                         field_refs
                             .get(&records[pos - 1].field_id)
@@ -3817,13 +3949,23 @@ fn walk_sql_task(
         } else if main_table_name.is_empty()
             && joins.first().is_some_and(|j| j.is_write())
         {
-            let j = &joins[0];
-            if j.mode == "A" || j.mode == "C" {
-                task_kind = "insert".to_string();
-                write_insert_sql(&mut sql, j, &selected_cols, &assignments);
+            // Gene - Dec 26, 2026: Emit all Link Create/Write joins when a task has no Main Source instead of dropping joins[1..]
+            let write_joins: Vec<&TableJoin> = joins.iter().filter(|j| j.is_write()).collect();
+            let first = write_joins[0];
+            task_kind = if first.mode == "A" || first.mode == "C" {
+                "insert".to_string()
             } else {
-                task_kind = "upsert".to_string();
-                write_upsert_sql(&mut sql, j, &selected_cols, &assignments);
+                "upsert".to_string()
+            };
+            for (wj_idx, wj) in write_joins.iter().enumerate() {
+                if wj_idx > 0 {
+                    sql.push('\n');
+                }
+                if wj.mode == "A" || wj.mode == "C" {
+                    write_insert_sql(&mut sql, wj, &selected_cols, &assignments);
+                } else {
+                    write_upsert_sql(&mut sql, wj, &selected_cols, &assignments);
+                }
             }
         } else {
             task_kind = "select".to_string();
@@ -4010,6 +4152,11 @@ fn write_insert_sql(
     }
     for a in assignments.iter().filter(|a| a.table_alias == join.alias) {
         if !a.cond_expr.is_empty() {
+            let cond_sql = if looks_boolean_expr(&a.cond_expr) {
+                a.cond_expr.clone()
+            } else {
+                format!("({}) = 1", a.cond_expr)
+            };
             let fallback = values
                 .iter()
                 .find(|(ek, _)| ek == &a.col_name)
@@ -4018,7 +4165,7 @@ fn write_insert_sql(
             upsert_kv(
                 &mut values,
                 a.col_name.clone(),
-                format!("CASE WHEN {} THEN {} ELSE {} END", a.cond_expr, a.expr, fallback),
+                format!("CASE WHEN {} THEN {} ELSE {} END", cond_sql, a.expr, fallback),
             );
         } else {
             upsert_kv(&mut values, a.col_name.clone(), a.expr.clone());
@@ -4092,6 +4239,11 @@ fn write_upsert_sql(
             a.expr.clone()
         };
         if !a.cond_expr.is_empty() {
+            let cond_sql = if looks_boolean_expr(&a.cond_expr) {
+                a.cond_expr.clone()
+            } else {
+                format!("({}) = 1", a.cond_expr)
+            };
             let fallback = set_exprs
                 .iter()
                 .find(|(ek, _)| ek == &a.col_name)
@@ -4100,7 +4252,7 @@ fn write_upsert_sql(
             upsert_kv(
                 &mut set_exprs,
                 a.col_name.clone(),
-                format!("CASE WHEN {} THEN {} ELSE {} END", a.cond_expr, rhs, fallback),
+                format!("CASE WHEN {} THEN {} ELSE {} END", cond_sql, rhs, fallback),
             );
         } else {
             upsert_kv(&mut set_exprs, a.col_name.clone(), rhs);
@@ -4115,6 +4267,11 @@ fn write_upsert_sql(
     }
     for a in assignments.iter().filter(|a| a.table_alias == join.alias) {
         if !a.cond_expr.is_empty() {
+            let cond_sql = if looks_boolean_expr(&a.cond_expr) {
+                a.cond_expr.clone()
+            } else {
+                format!("({}) = 1", a.cond_expr)
+            };
             let fallback = ins_vals
                 .iter()
                 .find(|(ek, _)| ek == &a.col_name)
@@ -4123,7 +4280,7 @@ fn write_upsert_sql(
             upsert_kv(
                 &mut ins_vals,
                 a.col_name.clone(),
-                format!("CASE WHEN {} THEN {} ELSE {} END", a.cond_expr, a.expr, fallback),
+                format!("CASE WHEN {} THEN {} ELSE {} END", cond_sql, a.expr, fallback),
             );
         } else {
             upsert_kv(&mut ins_vals, a.col_name.clone(), a.expr.clone());
@@ -4776,5 +4933,74 @@ mod tests {
             "resolved_calls = {:?}",
             res.resolved_calls
         );
+    }
+
+    // Gene - Dec 26, 2026: verify collect_referenced_params, DVal, IF predicate wrapping, zero-date, wildcard escaping, TaskForms skip, and multi-write links
+    #[test]
+    fn handles_param_filtering_dval_if_wildcards_taskforms_and_multiple_write_links() {
+        let params = collect_referenced_params(
+            "DECLARE @localId INT;\n-- @commentParam\n/* @blockParam */\nSELECT @@IDENTITY, @@ROWCOUNT, 'user@example.com', @p_Real, @localId WHERE email <> 'a@b.com'",
+        );
+        assert_eq!(params, vec!["p_Real".to_string()]);
+
+        assert_eq!(
+            translate_to_tsql("IF(@Flag,'Yes','No')"),
+            "CASE WHEN (@Flag) = 1 THEN 'Yes' ELSE 'No' END"
+        );
+        assert_eq!(
+            translate_to_tsql("DVal(@s,'YYYY-MM-DD')"),
+            "TRY_CONVERT(DATETIME, @s, 23)"
+        );
+        assert_eq!(
+            translate_to_tsql("DVal(@s,'MM/DD/YYYY')"),
+            "TRY_CONVERT(DATETIME, @s, 101)"
+        );
+        assert_eq!(
+            translate_to_tsql("'00-00-0000'DATE"),
+            "CONVERT(DATETIME, '1901-01-01', 120)"
+        );
+        assert_eq!(
+            convert_wildcard_literal("'100%_A[1]*'"),
+            Some("'100[%][_]A[[]1]%'".to_string())
+        );
+
+        let ds = sample_ds();
+        let prg_xml = r#"
+        <Application><ProgramsRepository><Programs>
+          <Task>
+            <Header Description="Multi Write + TaskForms" id="55" ISN_2="1"/>
+            <TaskForms>
+              <FormEntry id="1">
+                <Column id="99" name="BogusFormCol"/>
+                <Expression id="99"><ExpSyntax val="'SHOULD_IGNORE'"/></Expression>
+              </FormEntry>
+            </TaskForms>
+            <TaskLogic>
+              <LogicUnit><Level val="R"/><Type val="M"/>
+                <LogicLines>
+                  <LogicLine><DATAVIEW_SRC Type="M"/></LogicLine>
+                  <LogicLine><LNK Mode="A" Key="1"><DB comp="-1" obj="7"/></LNK></LogicLine>
+                  <LogicLine><Select FieldID="1"><Column val="1"/><Type val="R"/><ASS val="2"/></Select></LogicLine>
+                  <LogicLine><END_LINK/></LogicLine>
+                  <LogicLine><LNK Mode="W" Key="1"><DB comp="-1" obj="9"/></LNK></LogicLine>
+                  <LogicLine><Select FieldID="2"><Column val="1"/><Type val="R"/><Locate MIN="2" MAX="2"/></Select></LogicLine>
+                  <LogicLine><Select FieldID="3"><Column val="3"/><Type val="R"/><ASS val="3"/></Select></LogicLine>
+                  <LogicLine><END_LINK/></LogicLine>
+                </LogicLines>
+              </LogicUnit>
+            </TaskLogic>
+            <Expressions>
+              <Expression id="1"/>
+              <Expression id="2"><ExpSyntax val="100"/></Expression>
+              <Expression id="3"><ExpSyntax val="'Acme'"/></Expression>
+            </Expressions>
+          </Task>
+        </Programs></ProgramsRepository></Application>"#;
+        let res = parse_program_for_sql(55, prg_xml, false, false, &ds, &HashMap::new(), &HashMap::new());
+        let sql = &res.tasks[0].sql_text;
+        assert!(sql.contains("INSERT INTO [dJobs]"), "missing first write join: {sql}");
+        assert!(sql.contains("INSERT INTO [dCustomers]"), "missing second write join: {sql}");
+        assert!(sql.contains("'Acme'"), "empty Expression shifted index: {sql}");
+        assert!(!sql.contains("SHOULD_IGNORE"), "TaskForms leaked into SQL: {sql}");
     }
 }

@@ -566,7 +566,7 @@ import {
   Workflow,
   X
 } from 'lucide-vue-next'
-import { computed, onMounted, reactive, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import ActionIconButton from '@/components/shared/ActionIconButton.vue'
 import EmailDocumentModal from '@/components/shared/EmailDocumentModal.vue'
 // Gene - Dec 22, 2026: Reusable per-record audit history drawer
@@ -790,13 +790,13 @@ async function handleBuilderSave(payload) {
         method: 'PATCH',
         body: {
           content_md: nextMd,
+          expected_version: editingItem.value.edit_version || undefined,
           change_note: 'Updated workflow diagram'
         }
       })
       ui.notify('Workflow updated')
       closeBuilder()
       emit('refresh-counts')
-      studioStore.loadAnalytics(true)
       searchStore.loadSearchIndex(true)
       await loadWorkflows()
     } catch (err) {
@@ -851,7 +851,6 @@ async function submitNewWorkflow() {
     ui.notify(saveForm.status === 'published' ? 'Workflow saved and published' : 'Workflow saved as draft')
     closeBuilder()
     emit('refresh-counts')
-    studioStore.loadAnalytics(true)
     searchStore.loadSearchIndex(true)
     await loadWorkflows()
   } catch (err) {
@@ -888,13 +887,13 @@ async function submitDetailsUpdate() {
         category_id: detailsForm.category_id,
         audience: detailsForm.audience,
         status: detailsForm.status,
+        expected_version: detailsTarget.value.edit_version || undefined,
         change_note: 'Updated workflow details'
       }
     })
     detailsTarget.value = null
     ui.notify('Workflow details updated')
     emit('refresh-counts')
-    studioStore.loadAnalytics(true)
     searchStore.loadSearchIndex(true)
     await loadWorkflows()
   } catch (err) {
@@ -909,7 +908,6 @@ async function duplicateWorkflow(item) {
     const copy = await apiRequest(`/api/v1/articles/${item.id}/duplicate`, { method: 'POST' })
     ui.notify(`Created draft copy "${copy.title}"`)
     emit('refresh-counts')
-    studioStore.loadAnalytics(true)
     await loadWorkflows()
   } catch (err) {
     ui.notify(err.message || 'Failed to copy workflow', 'error')
@@ -917,12 +915,17 @@ async function duplicateWorkflow(item) {
 }
 
 async function removeWorkflow(item) {
-  if (!window.confirm(`Delete "${item.title}" permanently?`)) return
+  const ok = await ui.confirm({
+    title: 'Delete Workflow?',
+    message: `Permanently delete "${item.title}"? This cannot be undone.`,
+    confirmLabel: 'Delete',
+    tone: 'danger'
+  })
+  if (!ok) return
   try {
     await apiRequest(`/api/v1/articles/${item.id}`, { method: 'DELETE' })
     ui.notify('Workflow deleted')
     emit('refresh-counts')
-    studioStore.loadAnalytics(true)
     searchStore.loadSearchIndex(true)
     await loadWorkflows()
   } catch (err) {
@@ -939,4 +942,6 @@ onMounted(async () => {
   }
   await loadWorkflows()
 })
+
+onBeforeUnmount(() => clearTimeout(searchTimer))
 </script>

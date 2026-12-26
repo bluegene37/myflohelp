@@ -21,7 +21,15 @@ $PyCmd = Get-Command python -ErrorAction SilentlyContinue
 if (-not $PyCmd) {
     throw "Python 3.10+ was not found in PATH. Install Python 3.12+ and re-run install.bat."
 }
-$PyVer = & python -c "import sys; print(f'{sys.version_info.major}.{sys.version_info.minor}')"
+$PyVer = (& python -c "import sys; print(f'{sys.version_info.major}.{sys.version_info.minor}')").Trim()
+if ($LASTEXITCODE -ne 0 -or -not $PyVer) {
+    throw "Failed to query Python version."
+}
+# Gene - Dec 26, 2026: Enforce minimum Python 3.10 requirement upfront
+$PyParts = $PyVer.Split(".")
+if ([int]$PyParts[0] -lt 3 -or ([int]$PyParts[0] -eq 3 -and [int]$PyParts[1] -lt 10)) {
+    throw "Python $PyVer is unsupported. Install Python 3.10 or newer and re-run install.bat."
+}
 Write-Host "Detected Python $PyVer"
 
 # 2. Create portable .venv
@@ -31,6 +39,9 @@ $VenvPip = Join-Path $VenvDir "Scripts\pip.exe"
 if (-not (Test-Path $VenvPy)) {
     Write-Host "Creating Python virtual environment..."
     & python -m venv $VenvDir
+    if ($LASTEXITCODE -ne 0) {
+        throw "Failed to create Python virtual environment (exit code $LASTEXITCODE)."
+    }
 }
 
 # 3. Install backend dependencies (auto-use offline wheels folder if bundled)
@@ -42,6 +53,9 @@ if (Test-Path $WheelsDir) {
 } else {
     Write-Host "Installing Python dependencies..."
     & $VenvPip install -r $ReqFile
+}
+if ($LASTEXITCODE -ne 0) {
+    throw "pip install failed with exit code $LASTEXITCODE."
 }
 
 # 4. Generate portable .env with random JWT secret if missing
@@ -79,7 +93,9 @@ if (-not (Test-Path $EnvFile)) {
     if ($AllowedOrigins.Trim()) {
         $Content = $Content -replace "MYFLO_ALLOWED_ORIGINS=.*", "MYFLO_ALLOWED_ORIGINS=$($AllowedOrigins.Trim())"
     }
-    Set-Content -Path $EnvFile -Value $Content -Encoding UTF8
+    # Gene - Dec 26, 2026: Write .env as UTF-8 without BOM so batch parsers and dotenv never see a BOM prefix
+    $Utf8NoBom = New-Object System.Text.UTF8Encoding($false)
+    [System.IO.File]::WriteAllText($EnvFile, $Content, $Utf8NoBom)
     $FirstInstall = $true
 } else {
     $FirstInstall = $false
@@ -94,7 +110,13 @@ if (-not $SkipFrontendBuild -and -not (Test-Path $DistIndex)) {
         Push-Location (Join-Path $Root "frontend")
         try {
             & npm install
+            if ($LASTEXITCODE -ne 0) {
+                throw "npm install failed with exit code $LASTEXITCODE."
+            }
             & npm run build
+            if ($LASTEXITCODE -ne 0) {
+                throw "npm run build failed with exit code $LASTEXITCODE."
+            }
         } finally {
             Pop-Location
         }
@@ -108,6 +130,9 @@ Write-Host "Initializing SQLite WAL + FTS5 database..."
 Push-Location (Join-Path $Root "backend")
 try {
     & $VenvPy -m app.init_db
+    if ($LASTEXITCODE -ne 0) {
+        throw "app.init_db failed with exit code $LASTEXITCODE."
+    }
 } finally {
     Pop-Location
 }

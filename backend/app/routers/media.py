@@ -2,6 +2,7 @@
 import re
 from typing import Any
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from pydantic import BaseModel, Field
 # from ..auth import require_permission, require_roles, require_staff
 # Gene - Dec, 19, 2026: enforce audience access when reading or updating categorized images
 from ..auth import (
@@ -123,6 +124,10 @@ def list_media(
     allowed = set(allowed_list)
     cat_filter = (category or "").strip().lower()
 
+    # Gene - Dec 26, 2026: Track visible storage totals (used vs unused) for Media Library storage insights
+    total_visible_bytes = 0
+    unused_visible_count = 0
+    unused_visible_bytes = 0
     items: list[dict[str, Any]] = []
     for r in rows:
         if r["category_audience"] and r["category_audience"] not in allowed:
@@ -136,41 +141,36 @@ def list_media(
             ):
                 continue
         refs = usage_map.get(r["storage_path"], [])
-        if unused_only and len(refs) > 0:
-            continue
         if needle:
             # hay = f"{r['filename']} {r['alt_text']} {r['storage_path']}".lower()
             hay = f"{r['filename']} {r['alt_text']} {r['storage_path']} {r['category_name'] or ''}".lower()
             if needle not in hay:
                 continue
-        # items.append(
-        #     {
-        #         "id": r["id"],
-        #         "sha256": r["sha256"],
-        #         "filename": r["filename"],
-        #         "mime_type": r["mime_type"],
-        #         "width": r["width"],
-        #         "height": r["height"],
-        #         "size_bytes": r["size_bytes"],
-        #         "storage_path": r["storage_path"],
-        #         "url": f"/media/{r['storage_path']}",
-        #         "alt_text": r["alt_text"],
-        #         "created_at": r["created_at"],
-        #         "usage_count": len(refs),
-        #         "used_in": refs[:5],
-        #     }
-        # )
-        items.append(
-            {
-                **_serialize_media_row(r),
-                "usage_count": len(refs),
-                "used_in": refs[:5],
-            }
-        )
-        if len(items) >= limit:
-            break
+        sz = int(r["size_bytes"] or 0)
+        total_visible_bytes += sz
+        if len(refs) == 0:
+            unused_visible_count += 1
+            unused_visible_bytes += sz
+        if unused_only and len(refs) > 0:
+            continue
+        if len(items) < limit:
+            items.append(
+                {
+                    **_serialize_media_row(r),
+                    "usage_count": len(refs),
+                    "used_in": refs[:10],
+                }
+            )
 
-    return {"items": items, "total": len(items)}
+    return {
+        "items": items,
+        "total": len(items),
+        "stats": {
+            "total_bytes": total_visible_bytes,
+            "unused_count": unused_visible_count,
+            "unused_bytes": unused_visible_bytes,
+        },
+    }
 
 
 @router.patch("/{media_id}")
@@ -267,25 +267,25 @@ def delete_media(
     if existing["category_audience"]:
         ensure_can_access_audience(user, existing["category_audience"])
 
-    usage_map = _collect_usage_map(conn)
-    refs = usage_map.get(existing["storage_path"], [])
-    if refs and not force:
+    # Gene - Dec 26, 2026: Prevent cross-audience force-deletion and avoid leaking restricted article counts
+    allowed_list = allowed_audiences_for_user(user)
+    all_usage_map = _collect_usage_map(conn)
+    visible_usage_map = _collect_usage_map(conn, allowed_list)
+    all_refs = all_usage_map.get(existing["storage_path"], [])
+    visible_refs = visible_usage_map.get(existing["storage_path"], [])
+    restricted_ref_count = max(0, len(all_refs) - len(visible_refs))
+    if restricted_ref_count > 0:
+        raise HTTPException(
+            status_code=403,
+            detail="Cannot delete media asset referenced by a restricted-audience document.",
+        )
+    if visible_refs and not force:
         raise HTTPException(
             status_code=409,
-            detail=f"Image is currently referenced by {len(refs)} article(s). Pass force=true to delete anyway.",
+            detail=f"Image is currently referenced by {len(visible_refs)} article(s). Pass force=true to delete anyway.",
         )
 
     conn.execute("DELETE FROM media_assets WHERE id = ?", (media_id,))
-
-    settings = get_settings()
-    media_root = settings.media_dir.resolve()
-    target_file = (media_root / existing["storage_path"]).resolve()
-    if target_file.is_relative_to(media_root) and target_file.is_file():
-        try:
-            target_file.unlink()
-        except OSError:
-            pass
-
     log_audit(
         conn,
         action="media.delete",
@@ -295,6 +295,86 @@ def delete_media(
         summary=f"Deleted media asset '{existing['filename']}'",
         user=user,
         request=request,
-        details={"force": force, "removed_refs": len(refs)},
+        details={"force": force, "removed_refs": len(visible_refs), "category_id": existing["category_id"]},
+        commit=True,
     )
-    return {"ok": True, "deleted_id": media_id, "removed_refs": len(refs)}
+
+    # Gene - Dec 26, 2026: Unlink file on disk only after DB deletion and audit row commit cleanly
+    settings = get_settings()
+    media_root = settings.media_dir.resolve()
+    target_file = (media_root / existing["storage_path"]).resolve()
+    if target_file.is_relative_to(media_root) and target_file.is_file():
+        try:
+            target_file.unlink()
+        except OSError:
+            pass
+
+    return {"ok": True, "deleted_id": media_id, "removed_refs": len(visible_refs)}
+
+
+# Gene - Dec 26, 2026: Bulk-prune unused orphan screenshots in Media Library safely within caller audience scope
+class MediaBulkDeleteRequest(BaseModel):
+    media_ids: list[int] = Field(min_length=1, max_length=200)
+
+
+@router.post("/bulk-delete")
+def bulk_delete_unused_media(
+    body: MediaBulkDeleteRequest,
+    request: Request,
+    user=Depends(require_permission("media.delete")),
+    conn=Depends(get_db),
+):
+    allowed_set = set(allowed_audiences_for_user(user))
+    all_usage_map = _collect_usage_map(conn)
+    settings = get_settings()
+    media_root = settings.media_dir.resolve()
+
+    deleted_ids: list[int] = []
+    skipped_in_use: list[int] = []
+    skipped_restricted: list[int] = []
+    files_to_unlink: list[str] = []
+    reclaimed_bytes = 0
+
+    for mid in body.media_ids:
+        existing = _fetch_media_row(conn, mid)
+        if not existing:
+            continue
+        if existing["category_audience"] and existing["category_audience"] not in allowed_set:
+            skipped_restricted.append(mid)
+            continue
+        if all_usage_map.get(existing["storage_path"]):
+            skipped_in_use.append(mid)
+            continue
+        conn.execute("DELETE FROM media_assets WHERE id = ?", (mid,))
+        deleted_ids.append(mid)
+        files_to_unlink.append(existing["storage_path"])
+        reclaimed_bytes += int(existing["size_bytes"] or 0)
+
+    if deleted_ids:
+        log_audit(
+            conn,
+            action="media.bulk_delete",
+            entity_type="media",
+            target_label=f"{len(deleted_ids)} unused asset(s)",
+            summary=f"Pruned {len(deleted_ids)} unused media asset(s) ({reclaimed_bytes} bytes)",
+            user=user,
+            request=request,
+            details={"deleted_ids": deleted_ids[:50], "reclaimed_bytes": reclaimed_bytes},
+            commit=True,
+        )
+        for rel in files_to_unlink:
+            target_file = (media_root / rel).resolve()
+            if target_file.is_relative_to(media_root) and target_file.is_file():
+                try:
+                    target_file.unlink()
+                except OSError:
+                    pass
+
+    return {
+        "ok": True,
+        "deleted_count": len(deleted_ids),
+        "deleted_ids": deleted_ids,
+        "skipped_in_use": skipped_in_use,
+        "skipped_restricted": skipped_restricted,
+        "reclaimed_bytes": reclaimed_bytes,
+    }

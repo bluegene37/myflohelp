@@ -2,7 +2,8 @@
 import re
 from fastapi import APIRouter, Depends, Query
 from ..auth import allowed_audiences_for_user, get_current_user_optional
-from ..database import get_db
+# Gene - Dec 26, 2026: Promote due scheduled guides before resolving Chips screen context
+from ..database import get_db, promote_due_scheduled_articles
 from .articles import serialize_article
 
 router = APIRouter(prefix="/api/v1/context", tags=["context"])
@@ -13,6 +14,7 @@ def lookup_screen_context(
     screen: str = Query(default="", max_length=120),
     legacyDocId: str = Query(default="", max_length=64),
     q: str = Query(default="", max_length=150),
+    track_view: bool = Query(default=True),
     user=Depends(get_current_user_optional),
     conn=Depends(get_db),
 ):
@@ -20,6 +22,7 @@ def lookup_screen_context(
     Resolve a MyFlo screen key (PageID / PRGNAME) or legacy Chips Doc ID into the primary
     help article and related guides, strictly respecting caller audience permissions.
     """
+    promote_due_scheduled_articles(conn)
     allowed = allowed_audiences_for_user(user)
     placeholders = ",".join("?" for _ in allowed)
 
@@ -76,7 +79,27 @@ def lookup_screen_context(
                 """,
                 (fts_expr, *allowed),
             ).fetchall()
+            # Gene - Dec 26, 2026: Fall back to OR matching for multi-token screen keys (e.g. PRG_JOB_SCHEDULER)
+            if not rows and len(tokens) > 1:
+                or_expr = " OR ".join(f'"{t}"*' for t in tokens[:8])
+                rows = conn.execute(
+                    f"""
+                    SELECT a.*, c.name AS category_name, c.slug AS category_slug, 0 AS is_primary
+                    FROM articles_fts f
+                    JOIN articles a ON a.id = CAST(f.article_id AS INTEGER)
+                    LEFT JOIN categories c ON c.id = a.category_id
+                    WHERE articles_fts MATCH ?
+                      AND a.status = 'published'
+                      AND a.audience IN ({placeholders})
+                    ORDER BY bm25(articles_fts, 0.0, 10.0, 5.0, 4.0, 6.0, 6.0, 1.0)
+                    LIMIT 5
+                    """,
+                    (or_expr, *allowed),
+                ).fetchall()
 
+    # Gene - Dec 26, 2026: Count Chips contextual help opens in article view_count analytics
+    if rows and track_view:
+        conn.execute("UPDATE articles SET view_count = view_count + 1 WHERE id = ?", (rows[0]["id"],))
     primary = serialize_article(conn, rows[0], user, include_content=True) if rows else None
     related = [serialize_article(conn, r, user, include_content=False) for r in rows[1:6]]
 

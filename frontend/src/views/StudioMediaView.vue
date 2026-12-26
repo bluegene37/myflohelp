@@ -58,7 +58,24 @@
         <input v-model="unusedOnly" @change="load" type="checkbox" class="rounded text-[#0A8F5C]" />
         Unused Images Only
       </label>
-      <span class="ml-auto font-mono text-[#4B6359] dark:text-[#98B3A7]">{{ items.length }} item(s)</span>
+      <!-- Gene - Dec 26, 2026: Show storage stats and one-click orphan media pruning -->
+      <div class="ml-auto flex flex-wrap items-center gap-2">
+        <span class="font-mono text-[#4B6359] dark:text-[#98B3A7]">
+          {{ items.length }} item(s) &bull; {{ ((stats.total_bytes || 0) / 1048576).toFixed(2) }} MB
+          <template v-if="stats.unused_count > 0">
+            ({{ stats.unused_count }} unused, {{ ((stats.unused_bytes || 0) / 1048576).toFixed(2) }} MB)
+          </template>
+        </span>
+        <button
+          v-if="canDelete && unusedVisibleIds.length > 0"
+          type="button"
+          :disabled="pruningUnused"
+          @click="pruneUnusedAssets"
+          class="rounded-lg border border-red-200 bg-red-50 px-2.5 py-1 text-[11px] font-semibold text-red-700 hover:bg-red-100 disabled:opacity-50 dark:border-red-900/60 dark:bg-red-950/40 dark:text-red-300"
+        >
+          {{ pruningUnused ? 'Pruning...' : `Prune ${unusedVisibleIds.length} Unused` }}
+        </button>
+      </div>
     </div>
 
     <div v-if="loading" class="py-12 text-center text-xs text-[#4B6359]">Loading screenshots...</div>
@@ -133,6 +150,10 @@
         <div class="flex items-center justify-between gap-2 border-t border-[#E2EDE7] bg-[#F6FAF8]/60 px-3.5 py-2 text-[11px] dark:border-[#1E332B] dark:bg-[#0B1411]">
           <div class="flex items-center gap-1.5">
             <!-- Gene - Dec, 22, 2026: Swap text-only media actions for icon buttons with tooltips -->
+            <!-- Gene - Dec 26, 2026: One-click Copy Markdown snippet for inserting screenshots into guides -->
+            <ActionIconButton variant="neutral" tooltip="Copy Markdown image syntax" @click="copyMarkdown(item)">
+              <Copy class="h-3.5 w-3.5" :stroke-width="1.85" />
+            </ActionIconButton>
             <!-- Gene - Dec 22, 2026: Open per-record audit history drawer for this media item -->
             <ActionIconButton variant="neutral" tooltip="View audit history" @click="historyMedia = item">
               <History class="h-3.5 w-3.5" :stroke-width="1.85" />
@@ -178,7 +199,7 @@
 // import { Upload } from 'lucide-vue-next'
 // Gene - Dec, 22, 2026: Icons, tooltip button, and timer cleanup for copy feedback
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
-import { History, Trash2, Upload } from 'lucide-vue-next'
+import { Copy, History, Trash2, Upload } from 'lucide-vue-next'
 import ActionIconButton from '@/components/shared/ActionIconButton.vue'
 // Gene - Dec 22, 2026: Reusable per-record audit history drawer
 import RecordHistoryDrawer from '@/components/shared/RecordHistoryDrawer.vue'
@@ -190,6 +211,8 @@ const auth = useAuthStore()
 const ui = useUiStore()
 
 const items = ref([])
+const stats = ref({ total_bytes: 0, unused_count: 0, unused_bytes: 0 })
+const pruningUnused = ref(false)
 // Gene - Dec, 19, 2026: track available categories, active filter, and upload target
 const categories = ref([])
 const loading = ref(true)
@@ -207,6 +230,7 @@ let timer = null
 // const canDelete = computed(() => ['admin', 'editor'].includes(auth.user?.role))
 const canUploadMedia = computed(() => auth.hasPermission('media.upload'))
 const canDelete = computed(() => auth.hasPermission('media.delete'))
+const unusedVisibleIds = computed(() => items.value.filter((i) => Number(i.usage_count || 0) === 0).map((i) => i.id))
 
 async function loadCategories() {
   try {
@@ -226,8 +250,47 @@ async function load() {
     if (unusedOnly.value) qs.set('unused_only', 'true')
     const res = await apiRequest(`/api/v1/media?${qs.toString()}`)
     items.value = res.items || []
+    stats.value = res.stats || { total_bytes: 0, unused_count: 0, unused_bytes: 0 }
+  } catch (err) {
+    ui.notify(err?.message || 'Failed to load screenshots', 'error')
   } finally {
     loading.value = false
+  }
+}
+
+async function copyMarkdown(item) {
+  const alt = (item.alt_text || item.filename || 'Screenshot').replace(/[\[\]]/g, '')
+  const snippet = `![${alt}](${item.url})`
+  try {
+    await navigator.clipboard.writeText(snippet)
+    ui.notify('Copied Markdown image snippet')
+  } catch {
+    ui.notify('Copy failed. Select the URL manually.', 'error')
+  }
+}
+
+async function pruneUnusedAssets() {
+  const ids = unusedVisibleIds.value
+  if (!ids.length || pruningUnused.value) return
+  const ok = await ui.confirm({
+    title: 'Prune Unused Screenshots?',
+    message: `Permanently delete ${ids.length} unused screenshot(s) shown in the current view? Only images with zero article references will be removed.`,
+    confirmLabel: 'Prune Unused',
+    tone: 'danger'
+  })
+  if (!ok) return
+  pruningUnused.value = true
+  try {
+    const res = await apiRequest('/api/v1/media/bulk-delete', {
+      method: 'POST',
+      body: { media_ids: ids }
+    })
+    ui.notify(`Pruned ${res.deleted_count || 0} unused screenshot(s)`)
+    await load()
+  } catch (err) {
+    ui.notify(err?.message || 'Unable to prune unused screenshots', 'error')
+  } finally {
+    pruningUnused.value = false
   }
 }
 
@@ -307,7 +370,13 @@ async function deleteAsset(item) {
   const warn = item.usage_count > 0
     ? `"${item.filename}" is still used in ${item.usage_count} article(s). Delete it anyway?`
     : `Delete "${item.filename}" permanently?`
-  if (!window.confirm(warn)) return
+  const ok = await ui.confirm({
+    title: 'Delete Media Asset?',
+    message: warn,
+    confirmLabel: 'Delete',
+    tone: 'danger'
+  })
+  if (!ok) return
   try {
     await apiRequest(`/api/v1/media/${item.id}?force=${item.usage_count > 0 ? 'true' : 'false'}`, {
       method: 'DELETE'

@@ -8,6 +8,25 @@ import zlib
 from ..database import utc_now_iso
 
 
+def _unique_table_key(
+    tables_map: dict[str, dict[str, Any]],
+    table_name: str,
+    xml_id: Any,
+    fallback_id: Any,
+) -> str:
+    # Gene - Dec 26, 2026: Disambiguate duplicate table names deterministically instead of overwriting earlier entries
+    base = table_name.lower()
+    if base not in tables_map:
+        return base
+    suffix = f"#{xml_id}" if xml_id is not None else f"#{fallback_id}"
+    candidate = f"{base}{suffix}"
+    n = 2
+    while candidate in tables_map:
+        candidate = f"{base}{suffix}_{n}"
+        n += 1
+    return candidate
+
+
 def build_digest_from_scan(conn: sqlite3.Connection, scan_id: int) -> dict[str, Any]:
     """Build a compact structural digest from a stored schema_scans record."""
     scan = conn.execute("SELECT * FROM schema_scans WHERE id = ?", (scan_id,)).fetchone()
@@ -15,15 +34,23 @@ def build_digest_from_scan(conn: sqlite3.Connection, scan_id: int) -> dict[str, 
         raise ValueError("Scan not found")
 
     tables_rows = conn.execute(
-        "SELECT id, xml_id, name, physical_name, folder_name, sql_schema, in_xml, in_sql FROM schema_tables WHERE scan_id = ?",
+        """
+        SELECT id, xml_id, name, physical_name, folder_name, sql_schema, in_xml, in_sql
+        FROM schema_tables
+        WHERE scan_id = ?
+        ORDER BY CASE WHEN xml_id IS NULL THEN 1 ELSE 0 END, xml_id ASC, id ASC
+        """,
         (scan_id,),
     ).fetchall()
     table_name_by_id: dict[int, str] = {}
+    table_key_by_id: dict[int, str] = {}
     tables_map: dict[str, dict[str, Any]] = {}
     for t in tables_rows:
         tname = str(t["name"] or "")
-        key = tname.lower()
-        table_name_by_id[int(t["id"])] = tname
+        tid = int(t["id"])
+        key = _unique_table_key(tables_map, tname, t["xml_id"], tid)
+        table_name_by_id[tid] = tname
+        table_key_by_id[tid] = key
         tables_map[key] = {
             "name": tname,
             "physical_name": str(t["physical_name"] or ""),
@@ -42,10 +69,10 @@ def build_digest_from_scan(conn: sqlite3.Connection, scan_id: int) -> dict[str, 
         """,
         (scan_id,),
     ).fetchall():
-        tname = table_name_by_id.get(int(c["table_id"]), "")
-        if not tname:
+        tkey = table_key_by_id.get(int(c["table_id"]), "")
+        if not tkey:
             continue
-        tentry = tables_map.get(tname.lower())
+        tentry = tables_map.get(tkey)
         if not tentry:
             continue
         cname = str(c["name"] or "")
@@ -66,8 +93,8 @@ def build_digest_from_scan(conn: sqlite3.Connection, scan_id: int) -> dict[str, 
         """,
         (scan_id,),
     ).fetchall():
-        tname = table_name_by_id.get(int(idx["table_id"]), "")
-        tentry = tables_map.get(tname.lower()) if tname else None
+        tkey = table_key_by_id.get(int(idx["table_id"]), "")
+        tentry = tables_map.get(tkey) if tkey else None
         if not tentry:
             continue
         iname = str(idx["name"] or "")
@@ -146,7 +173,11 @@ def build_digest_from_payload(payload: dict[str, Any], label: str = "Uploaded Sn
     """Build a structural digest directly from a raw scanner or exported snapshot JSON payload."""
     tables_map: dict[str, dict[str, Any]] = {}
     name_by_xml: dict[int, str] = {}
-    for t in payload.get("tables") or []:
+    sorted_tables = sorted(
+        enumerate(payload.get("tables") or []),
+        key=lambda item: (1 if item[1].get("xml_id") is None else 0, int(item[1].get("xml_id") or 0), item[0]),
+    )
+    for pos_idx, t in sorted_tables:
         tname = str(t.get("name") or "")
         if not tname:
             continue
@@ -162,7 +193,8 @@ def build_digest_from_payload(payload: dict[str, Any], label: str = "Uploaded Sn
                 "db_column_name": str(c.get("db_column_name") or ""),
                 "data_type": str(c.get("data_type") or ""),
                 "sql_data_type": str(c.get("sql_data_type") or ""),
-                "nullable": bool(c.get("nullable", True)),
+                # Gene - Dec 26, 2026: Align payload default nullable=False with DB schema_columns default 0
+                "nullable": bool(c.get("nullable", False)),
                 "is_pk": bool(c.get("is_pk_xml") or c.get("is_pk_sql")),
                 "is_fk": bool(c.get("is_fk_sql")),
             }
@@ -181,7 +213,8 @@ def build_digest_from_payload(payload: dict[str, Any], label: str = "Uploaded Sn
                 "is_unique": bool(idx.get("is_unique")),
                 "columns": col_names,
             }
-        tables_map[tname.lower()] = {
+        tkey = _unique_table_key(tables_map, tname, t.get("xml_id"), pos_idx)
+        tables_map[tkey] = {
             "name": tname,
             "physical_name": str(t.get("physical_name") or ""),
             "folder_name": str(t.get("folder_name") or ""),
@@ -349,6 +382,7 @@ def compute_schema_diff(from_digest: dict[str, Any], to_digest: dict[str, Any]) 
     cols_modified: list[dict[str, Any]] = []
     idxs_added: list[dict[str, Any]] = []
     idxs_removed: list[dict[str, Any]] = []
+    idxs_modified: list[dict[str, Any]] = []
 
     for k in sorted(set(from_tables.keys()) & set(to_tables.keys())):
         ft = from_tables[k]
@@ -403,6 +437,27 @@ def compute_schema_diff(from_digest: dict[str, Any], to_digest: dict[str, Any]) 
         for ik, idx in sorted(tidxs.items()):
             if ik not in fidxs:
                 idxs_added.append({"table_name": tname, "index_name": idx["name"], "columns": idx.get("columns") or []})
+            else:
+                # Gene - Dec 26, 2026: Detect modified index definitions (columns, PK, uniqueness)
+                prev_idx = fidxs[ik]
+                idx_changes: list[str] = []
+                prev_cols = [str(c) for c in (prev_idx.get("columns") or [])]
+                curr_cols = [str(c) for c in (idx.get("columns") or [])]
+                if [c.lower() for c in prev_cols] != [c.lower() for c in curr_cols]:
+                    idx_changes.append(f"columns ({', '.join(prev_cols)}) -> ({', '.join(curr_cols)})")
+                if bool(prev_idx.get("is_primary")) != bool(idx.get("is_primary")):
+                    idx_changes.append(f"PK {bool(prev_idx.get('is_primary'))} -> {bool(idx.get('is_primary'))}")
+                if bool(prev_idx.get("is_unique")) != bool(idx.get("is_unique")):
+                    idx_changes.append(f"unique {bool(prev_idx.get('is_unique'))} -> {bool(idx.get('is_unique'))}")
+                if idx_changes:
+                    idxs_modified.append(
+                        {
+                            "table_name": tname,
+                            "index_name": idx["name"],
+                            "columns": curr_cols,
+                            "changes": idx_changes,
+                        }
+                    )
         for ik, idx in sorted(fidxs.items()):
             if ik not in tidxs:
                 idxs_removed.append({"table_name": tname, "index_name": idx["name"], "columns": idx.get("columns") or []})
@@ -419,6 +474,33 @@ def compute_schema_diff(from_digest: dict[str, Any], to_digest: dict[str, Any]) 
         for k, p in sorted(from_progs.items(), key=lambda kv: int(kv[1]["program_id"]))
         if k not in to_progs
     ]
+    # Gene - Dec 26, 2026: Detect modified programs (renames, folder moves, table/link/SQL task count drift)
+    progs_modified: list[dict[str, Any]] = []
+    for k in sorted(set(from_progs.keys()) & set(to_progs.keys()), key=lambda pk: int(to_progs[pk]["program_id"])):
+        fp = from_progs[k]
+        tp = to_progs[k]
+        p_changes: list[str] = []
+        if str(fp.get("name") or "") != str(tp.get("name") or ""):
+            p_changes.append(f"name '{fp.get('name')}' -> '{tp.get('name')}'")
+        if str(fp.get("public_name") or "") != str(tp.get("public_name") or ""):
+            p_changes.append(f"public_name '{fp.get('public_name')}' -> '{tp.get('public_name')}'")
+        if str(fp.get("folder_name") or "") != str(tp.get("folder_name") or ""):
+            p_changes.append(f"folder '{fp.get('folder_name')}' -> '{tp.get('folder_name')}'")
+        if int(fp.get("table_count") or 0) != int(tp.get("table_count") or 0):
+            p_changes.append(f"tables {int(fp.get('table_count') or 0)} -> {int(tp.get('table_count') or 0)}")
+        if int(fp.get("link_count") or 0) != int(tp.get("link_count") or 0):
+            p_changes.append(f"links {int(fp.get('link_count') or 0)} -> {int(tp.get('link_count') or 0)}")
+        if int(fp.get("sql_task_count") or 0) != int(tp.get("sql_task_count") or 0):
+            p_changes.append(f"SQL tasks {int(fp.get('sql_task_count') or 0)} -> {int(tp.get('sql_task_count') or 0)}")
+        if p_changes:
+            progs_modified.append(
+                {
+                    "program_id": tp["program_id"],
+                    "name": tp["name"],
+                    "folder_name": tp["folder_name"],
+                    "changes": p_changes,
+                }
+            )
 
     from_links = set(from_digest.get("links") or [])
     to_links = set(to_digest.get("links") or [])
@@ -434,14 +516,31 @@ def compute_schema_diff(from_digest: dict[str, Any], to_digest: dict[str, Any]) 
             "columns_modified": len(cols_modified),
             "indexes_added": len(idxs_added),
             "indexes_removed": len(idxs_removed),
+            "indexes_modified": len(idxs_modified),
             "programs_added": len(progs_added),
             "programs_removed": len(progs_removed),
+            "programs_modified": len(progs_modified),
             "links_added": len(links_added),
             "links_removed": len(links_removed),
         },
+        "truncated": {
+            "tables_added": len(tables_added) > 200,
+            "tables_removed": len(tables_removed) > 200,
+            "columns_added": len(cols_added) > 300,
+            "columns_removed": len(cols_removed) > 300,
+            "columns_modified": len(cols_modified) > 300,
+            "indexes_added": len(idxs_added) > 200,
+            "indexes_removed": len(idxs_removed) > 200,
+            "indexes_modified": len(idxs_modified) > 200,
+            "programs_added": len(progs_added) > 300,
+            "programs_removed": len(progs_removed) > 300,
+            "programs_modified": len(progs_modified) > 300,
+            "links_added": len(links_added) > 300,
+            "links_removed": len(links_removed) > 300,
+        },
         "tables": {"added": tables_added[:200], "removed": tables_removed[:200]},
         "columns": {"added": cols_added[:300], "removed": cols_removed[:300], "modified": cols_modified[:300]},
-        "indexes": {"added": idxs_added[:200], "removed": idxs_removed[:200]},
-        "programs": {"added": progs_added[:300], "removed": progs_removed[:300]},
+        "indexes": {"added": idxs_added[:200], "removed": idxs_removed[:200], "modified": idxs_modified[:200]},
+        "programs": {"added": progs_added[:300], "removed": progs_removed[:300], "modified": progs_modified[:300]},
         "links": {"added": links_added[:300], "removed": links_removed[:300]},
     }

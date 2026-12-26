@@ -1,12 +1,16 @@
 # Gene - Dec 12, 2026: SHA-256 deduplicated image storage and Pillow optimization
 import hashlib
 import io
+import logging
 import sqlite3
 from PIL import Image, ImageOps
 from ..config import get_settings
 from ..database import utc_now_iso
 
 MAX_IMAGE_WIDTH = 1600
+# Gene - Dec 26, 2026: Bound Pillow pixel count to prevent decompression bombs on uploaded or embedded images
+Image.MAX_IMAGE_PIXELS = 40_000_000
+_logger = logging.getLogger(__name__)
 
 
 def save_image_bytes(
@@ -80,8 +84,13 @@ def save_image_bytes(
                 ext = "webp"
                 mime_type = "image/webp"
             out_bytes = buf.getvalue()
-    except Exception:
-        # Gene - Dec 12, 2026: Fall back to original extension if Pillow cannot decode image format (e.g., EMF/SVG)
+    except Exception as exc:
+        # Gene - Dec 26, 2026: Log Pillow decode failures and refuse unsafe SVG/HTML payloads in fallback path
+        _logger.warning("Pillow failed decoding image '%s': %s", original_name, exc)
+        head_low = raw_bytes[:512].lstrip().lower()
+        if head_low.startswith((b"<svg", b"<!doctype", b"<html", b"<script")) or b"<svg" in head_low:
+            raise ValueError("Unsafe SVG or HTML payload rejected by media store")
+        # Gene - Dec 12, 2026: Fall back to original extension if Pillow cannot decode image format (e.g., EMF)
         low_name = (original_name or "").lower()
         for candidate, m in (
             (".png", "image/png"),

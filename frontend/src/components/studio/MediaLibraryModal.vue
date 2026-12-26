@@ -5,7 +5,7 @@
       class="fixed inset-0 z-[75] flex items-center justify-center bg-black/55 p-4 backdrop-blur-sm"
       @click.self="$emit('close')"
     >
-      <div class="flex max-h-[85vh] w-full max-w-4xl flex-col overflow-hidden rounded-2xl border border-[#DCEAE2] bg-white shadow-2xl dark:border-[#1E332B] dark:bg-[#121F1A]">
+      <div role="dialog" aria-modal="true" aria-label="Media Library" class="flex max-h-[85vh] w-full max-w-4xl flex-col overflow-hidden rounded-2xl border border-[#DCEAE2] bg-white shadow-2xl dark:border-[#1E332B] dark:bg-[#121F1A]">
         <div class="flex flex-wrap items-center justify-between gap-3 border-b border-[#E2EDE7] px-5 py-3.5 dark:border-[#1E332B]">
           <div>
             <h3 class="text-base font-bold text-[#10221B] dark:text-[#EDF5F0]">Media Library</h3>
@@ -130,7 +130,7 @@
 // Gene - Dec, 16, 2026: Media Library browser state, inline caption save, and image upload
 // import { onMounted, ref } from 'vue'
 // Gene - Dec, 19, 2026: check media.upload permission and accept defaultCategoryId prop
-import { computed, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { Upload, X } from 'lucide-vue-next'
 import { apiRequest } from '@/services/api'
 import { useAuthStore } from '@/stores/auth'
@@ -257,10 +257,20 @@ async function saveCategory(item, event) {
   }
 }
 
+function handleEscape(e) {
+  if (e.key === 'Escape') emit('close')
+}
+
 // onMounted(loadMedia)
 // Gene - Dec, 19, 2026: load category options before rendering media cards
 onMounted(async () => {
+  window.addEventListener('keydown', handleEscape)
   await loadCategories()
   await loadMedia()
+})
+
+onBeforeUnmount(() => {
+  clearTimeout(searchTimer)
+  window.removeEventListener('keydown', handleEscape)
 })
 </script>

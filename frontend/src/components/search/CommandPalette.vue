@@ -147,7 +147,12 @@
                 : 'hover:bg-[#F6FAF8] dark:hover:bg-[#182922]'"
             >
               <div class="flex items-center justify-between gap-2">
-                <span class="font-semibold text-sm text-[#10221B] dark:text-[#EDF5F0]">{{ item.title }}</span>
+                <span
+                  v-if="item.titleHtml"
+                  class="font-semibold text-sm text-[#10221B] dark:text-[#EDF5F0]"
+                  v-html="item.titleHtml"
+                ></span>
+                <span v-else class="font-semibold text-sm text-[#10221B] dark:text-[#EDF5F0]">{{ item.title }}</span>
                 <div class="flex items-center gap-1.5 shrink-0">
                   <span
                     v-if="item.audience !== 'public'"
@@ -190,7 +195,7 @@
 // Gene - Dec 12, 2026: Hybrid Tier-1 MiniSearch + Tier-2 FTS5 Command Palette
 // Gene - Dec, 25, 2026: add recent searches, quick actions, audience scope pills, and scroll-into-view
 import DOMPurify from 'dompurify'
-import { computed, nextTick, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { History, Search, X } from 'lucide-vue-next'
 import { useAuthStore } from '@/stores/auth'
@@ -213,6 +218,9 @@ const loadingDeep = ref(false)
 const activeIndex = ref(0)
 
 let debounceTimer = null
+// Gene - Dec 26, 2026: Track search request sequence and mount state to prevent stale updates and unmount rejections
+let searchSeq = 0
+let isUnmounted = false
 
 const allowedAudiences = computed(() => {
   const list = auth.user?.audiences
@@ -231,7 +239,24 @@ const quickActions = computed(() => {
     }
   ]
   if (auth.isAuthenticated) {
-    actions.push({ id: 'studio', label: 'Open Authoring Studio', hint: '/studio', run: () => router.push('/studio') })
+    // Gene - Dec 26, 2026: Expose permission-aware Studio quick-navigation shortcuts in CommandPalette
+    const studioShortcuts = [
+      ['dashboard', 'studio', 'Studio Dashboard', '/studio'],
+      ['articles', 'studio-articles', 'Studio: All Articles', '/studio/articles'],
+      ['triage', 'studio-triage', 'Studio: Import Triage', '/studio/triage'],
+      ['workflows', 'studio-workflows', 'Studio: Workflows', '/studio/workflows'],
+      ['schema_map', 'studio-schema', 'Studio: Database Map', '/studio/schema-map'],
+      ['dev_playbook', 'studio-playbook', 'Studio: Dev Playbook', '/studio/dev-playbook'],
+      ['media', 'studio-media', 'Studio: Media Library', '/studio/media'],
+      ['audit_logs', 'studio-audit', 'Studio: Audit & Email Logs', '/studio/audit-logs'],
+      ['release_notes', 'studio-releases', 'Studio: Release Notes', '/studio/release-notes'],
+      ['settings', 'studio-settings', 'Studio: Settings & Backup', '/studio/settings']
+    ]
+    for (const [menuKey, id, label, path] of studioShortcuts) {
+      if (auth.hasMenu(menuKey)) {
+        actions.push({ id, label, hint: path, run: () => router.push(path) })
+      }
+    }
     if (auth.canEdit) {
       actions.push({ id: 'new-guide', label: 'Create New Guide', hint: '/studio/editor', run: () => router.push('/studio/editor') })
     }
@@ -243,11 +268,13 @@ const combinedResults = computed(() => {
   if (ftsResults.value.length > 0) {
     return ftsResults.value.map((r) => ({
       ...r,
+      titleHtml: r.title_highlight ? DOMPurify.sanitize(r.title_highlight, { ALLOWED_TAGS: ['mark'] }) : '',
       snippetHtml: DOMPurify.sanitize(r.snippet || '', { ALLOWED_TAGS: ['mark'] })
     }))
   }
   return fuzzyResults.value.map((r) => ({
     ...r,
+    titleHtml: '',
     snippetHtml: ''
   }))
 })
@@ -259,29 +286,47 @@ const activeOptionId = computed(() => {
 
 function runSearch(val) {
   activeIndex.value = 0
+  clearTimeout(debounceTimer)
+  const reqSeq = ++searchSeq
   if (!val.trim()) {
     fuzzyResults.value = []
     ftsResults.value = []
     tookMs.value = null
+    loadingDeep.value = false
     return
   }
   fuzzyResults.value = search.fuzzySuggest(val, 8, selectedAudience.value)
-  clearTimeout(debounceTimer)
   debounceTimer = setTimeout(async () => {
+    if (isUnmounted || reqSeq !== searchSeq) return
     loadingDeep.value = true
     try {
+      // Gene - Dec 26, 2026: Suppress search_logs recording on live autocomplete keystrokes
       const res = await search.deepSearch({
         q: val,
         audience: selectedAudience.value || undefined,
-        limit: 10
+        limit: 10,
+        log: false
       })
-      ftsResults.value = res.items || []
-      tookMs.value = res.took_ms ?? null
+      if (isUnmounted || reqSeq !== searchSeq) return
+      ftsResults.value = res?.items || []
+      tookMs.value = res?.took_ms ?? null
+    } catch {
+      if (!isUnmounted && reqSeq === searchSeq) {
+        ftsResults.value = []
+        tookMs.value = null
+      }
     } finally {
-      loadingDeep.value = false
+      if (!isUnmounted && reqSeq === searchSeq) {
+        loadingDeep.value = false
+      }
     }
   }, 90)
 }
+
+onBeforeUnmount(() => {
+  isUnmounted = true
+  clearTimeout(debounceTimer)
+})
 
 watch(() => search.paletteOpen, (open) => {
   if (open) {

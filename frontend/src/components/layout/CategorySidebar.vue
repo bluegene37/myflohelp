@@ -69,11 +69,16 @@ const articlesByCat = reactive({})
 const loadingSlug = ref('')
 
 async function loadCategories() {
-  const res = await apiRequest('/api/v1/categories')
-  categories.value = res.items || []
-  if (props.activeCategorySlug) {
-    expanded[props.activeCategorySlug] = true
-    await ensureArticles(props.activeCategorySlug)
+  try {
+    const res = await apiRequest('/api/v1/categories')
+    categories.value = res.items || []
+    if (props.activeCategorySlug) {
+      expanded[props.activeCategorySlug] = true
+      await ensureArticles(props.activeCategorySlug)
+    }
+  } catch {
+    // Gene - Dec 26, 2026: Keep sidebar resilient if category API is temporarily unavailable
+    categories.value = []
   }
 }
 
@@ -83,6 +88,8 @@ async function ensureArticles(slug) {
   try {
     const res = await apiRequest(`/api/v1/articles?category=${encodeURIComponent(slug)}&limit=50`)
     articlesByCat[slug] = res.items || []
+  } catch {
+    articlesByCat[slug] = []
   } finally {
     loadingSlug.value = ''
   }

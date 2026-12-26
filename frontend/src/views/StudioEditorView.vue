@@ -166,7 +166,7 @@
           <Save class="h-3.5 w-3.5" />
           {{ saving ? 'Saving...' : 'Save Changes' }}
         </button>
-        <button type="button" :disabled="saving" @click="saveArticle('published')" class="myflo-btn-primary !text-xs">
+        <button v-if="canPublish" type="button" :disabled="saving" @click="saveArticle('published')" class="myflo-btn-primary !text-xs">
           <Send class="h-3.5 w-3.5" />
           Save &amp; Publish
         </button>
@@ -249,8 +249,8 @@
                 <option value="triage">Triage</option>
                 <option value="draft">Draft</option>
                 <option value="in_review">In Review</option>
-                <option value="published">Published</option>
-                <option value="archived">Archived</option>
+                <option v-if="canPublish || form.status === 'published'" value="published">Published</option>
+                <option v-if="canPublish || form.status === 'archived'" value="archived">Archived</option>
               </select>
             </div>
             <div>
@@ -295,6 +295,26 @@
           <div>
             <label class="block font-semibold mb-1">URL Slug</label>
             <input v-model="form.slug" type="text" placeholder="auto-generated-from-title" class="w-full rounded-lg border border-[#DCEAE2] bg-[#F6FAF8] px-2.5 py-2 font-mono dark:border-[#1E332B] dark:bg-[#0B1411]" />
+            <!-- Gene - Dec 26, 2026: Display and manage automatic legacy URL slug redirects -->
+            <div v-if="isEdit && slugRedirects.length > 0" class="mt-2 space-y-1 rounded-lg border border-[#DCEAE2] bg-[#F6FAF8] p-2 dark:border-[#1E332B] dark:bg-[#0B1411]">
+              <div class="text-[10px] font-bold uppercase tracking-wider text-[#4B6359] dark:text-[#98B3A7]">
+                Active Redirects ({{ slugRedirects.length }})
+              </div>
+              <div
+                v-for="redir in slugRedirects"
+                :key="redir.old_slug"
+                class="flex items-center justify-between gap-1.5 text-[11px]"
+              >
+                <code class="truncate font-mono text-[#077349] dark:text-[#72CA9B]">/docs/{{ redir.old_slug }}</code>
+                <button
+                  type="button"
+                  @click="removeSlugRedirect(redir.old_slug)"
+                  class="shrink-0 text-red-600 hover:underline text-[10px] font-semibold"
+                >
+                  Remove
+                </button>
+              </div>
+            </div>
           </div>
 
           <div>
@@ -328,7 +348,18 @@
           <!-- Gene - Dec, 25, 2026: review due date and optional scheduled publish date -->
           <div class="grid grid-cols-1 gap-3 border-t border-[#E2EDE7] pt-3 dark:border-[#1E332B]">
             <div>
-              <label class="block font-semibold mb-1">Next Review Due Date</label>
+              <div class="flex items-center justify-between gap-2 mb-1">
+                <label class="block font-semibold">Next Review Due Date</label>
+                <button
+                  v-if="isEdit"
+                  type="button"
+                  :disabled="markingReviewed"
+                  @click="markGuideReviewed"
+                  class="text-[11px] font-bold text-[#0A8F5C] hover:underline disabled:opacity-50"
+                >
+                  {{ markingReviewed ? 'Updating...' : 'Mark Reviewed (+90d)' }}
+                </button>
+              </div>
               <input
                 v-model="form.review_due_at"
                 type="date"
@@ -419,6 +450,9 @@
         @click.self="showSaveTemplate = false"
       >
         <form
+          role="dialog"
+          aria-modal="true"
+          aria-label="Save as Reusable Template"
           @submit.prevent="submitSaveTemplate"
           class="w-full max-w-md rounded-2xl border border-[#DCEAE2] bg-white p-6 space-y-4 shadow-2xl text-xs dark:border-[#1E332B] dark:bg-[#121F1A]"
         >
@@ -492,6 +526,7 @@ import {
 } from 'lucide-vue-next'
 import { apiRequest } from '@/services/api'
 import ActionIconButton from '@/components/shared/ActionIconButton.vue'
+import { useAuthStore } from '@/stores/auth'
 import { useRuntimeStore } from '@/stores/runtime'
 import { useSearchStore } from '@/stores/search'
 import { useUiStore } from '@/stores/ui'
@@ -505,11 +540,13 @@ import TemplatePickerModal from '@/components/studio/TemplatePickerModal.vue'
 const emit = defineEmits(['refresh-counts'])
 const route = useRoute()
 const router = useRouter()
+const auth = useAuthStore()
 const ui = useUiStore()
 const runtime = useRuntimeStore()
 const searchStore = useSearchStore()
 
 const isEdit = computed(() => Boolean(route.params.id))
+const canPublish = computed(() => auth.hasPermission('articles.publish'))
 const categories = ref([])
 const saving = ref(false)
 const showRevisions = ref(false)
@@ -532,6 +569,9 @@ const pendingConflictStatus = ref(undefined)
 const scheduledPublishInput = ref('')
 const checkingHealth = ref(false)
 const healthReport = ref(null)
+// Gene - Dec 26, 2026: Track slug redirects and Mark Reviewed action state
+const slugRedirects = ref([])
+const markingReviewed = ref(false)
 let autosaveTimer = null
 
 const tplForm = reactive({
@@ -706,7 +746,7 @@ function addScreenKey() {
   form.screen_keys.push({ screen_key: '', legacy_doc_id: '', is_primary: form.screen_keys.length === 0 })
 }
 
-function applyTemplate(tpl) {
+async function applyTemplate(tpl) {
   showTemplatePicker.value = false
   if (!tpl) {
     if (!isEdit.value) {
@@ -717,8 +757,14 @@ function applyTemplate(tpl) {
     }
     return
   }
-  if (form.content_md.trim() && !window.confirm(`Replace current editor content with template "${tpl.name}"?`)) {
-    return
+  if (form.content_md.trim()) {
+    const ok = await ui.confirm({
+      title: 'Replace Editor Content?',
+      message: `Replace current editor content with template "${tpl.name}"?`,
+      confirmLabel: 'Replace Content',
+      tone: 'warning'
+    })
+    if (!ok) return
   }
   if (!form.title.trim()) form.title = tpl.name
   form.summary = form.summary || tpl.description || ''
@@ -784,8 +830,15 @@ async function saveArticle(overrideStatus, options = {}) {
   conflictError.value = ''
   try {
     const nextStatus = overrideStatus || form.status
+    // Gene - Dec 26, 2026: Normalize blank superseded_by_id inputs to null before PATCH/POST
+    const rawSuperseded = form.superseded_by_id
+    const normalizedSuperseded =
+      rawSuperseded === '' || rawSuperseded === null || rawSuperseded === undefined || Number.isNaN(Number(rawSuperseded))
+        ? null
+        : Number(rawSuperseded)
     const payload = {
       ...form,
+      superseded_by_id: normalizedSuperseded,
       status: nextStatus,
       tags: tagsText.value.split(',').map((t) => t.trim()).filter(Boolean),
       slug: form.slug.trim() || null,
@@ -808,6 +861,7 @@ async function saveArticle(overrideStatus, options = {}) {
     }
     form.slug = res.slug
     form.status = res.status
+    form.superseded_by_id = res.superseded_by_id ?? null
     form.review_due_at = (res.review_due_at || '').slice(0, 10)
     scheduledPublishInput.value = formatIsoToDatetimeLocal(res.scheduled_publish_at)
     editVersion.value = Number(res.edit_version || editVersion.value + 1)
@@ -815,6 +869,9 @@ async function saveArticle(overrideStatus, options = {}) {
     pendingConflictStatus.value = undefined
     clearLocalDraft()
     markCleanSnapshot()
+    if (isEdit.value) {
+      loadSlugRedirects()
+    }
     ui.notify(overrideStatus === 'published' ? 'Guide saved & published!' : 'Changes saved')
     emit('refresh-counts')
     searchStore.loadSearchIndex(true)
@@ -831,6 +888,77 @@ async function saveArticle(overrideStatus, options = {}) {
   }
 }
 
+async function loadSlugRedirects() {
+  if (!isEdit.value) {
+    slugRedirects.value = []
+    return
+  }
+  try {
+    const res = await apiRequest(`/api/v1/articles/${route.params.id}/redirects`)
+    slugRedirects.value = res.items || []
+  } catch {
+    slugRedirects.value = []
+  }
+}
+
+async function removeSlugRedirect(oldSlug) {
+  if (!isEdit.value) return
+  try {
+    await apiRequest(`/api/v1/articles/${route.params.id}/redirects/${encodeURIComponent(oldSlug)}`, {
+      method: 'DELETE'
+    })
+    slugRedirects.value = slugRedirects.value.filter((r) => r.old_slug !== oldSlug)
+    ui.notify(`Removed redirect /docs/${oldSlug}`)
+  } catch (err) {
+    ui.notify(err?.message || 'Unable to remove redirect', 'error')
+  }
+}
+
+async function markGuideReviewed() {
+  if (!isEdit.value || markingReviewed.value) return
+  markingReviewed.value = true
+  try {
+    const res = await apiRequest(`/api/v1/articles/${route.params.id}/mark-reviewed`, {
+      method: 'POST',
+      body: { next_review_days: 90 }
+    })
+    form.review_due_at = (res.review_due_at || '').slice(0, 10)
+    if (res.edit_version) editVersion.value = Number(res.edit_version)
+    markCleanSnapshot()
+    ui.notify(`Marked reviewed (next due ${form.review_due_at})`)
+  } catch (err) {
+    ui.notify(err?.message || 'Unable to mark guide reviewed', 'error')
+  } finally {
+    markingReviewed.value = false
+  }
+}
+
+function resetEditorForm() {
+  form.title = ''
+  form.slug = ''
+  form.summary = ''
+  form.category_id = categories.value[0]?.id ?? null
+  form.audience = 'public'
+  form.doc_type = 'user_guide'
+  form.status = 'draft'
+  form.is_workflow = false
+  form.superseded_by_id = null
+  form.version_label = '1.0'
+  form.content_md = ''
+  form.screen_keys = []
+  form.review_due_at = ''
+  form.change_note = ''
+  tagsText.value = ''
+  scheduledPublishInput.value = ''
+  editVersion.value = 1
+  conflictError.value = ''
+  pendingConflictStatus.value = undefined
+  healthReport.value = null
+  slugRedirects.value = []
+  recoverableDraft.value = null
+  lastAutosavedAt.value = ''
+}
+
 async function loadArticleFromServer() {
   const art = await apiRequest(`/api/v1/articles/${route.params.id}?track_view=false`)
   form.title = art.title
@@ -842,7 +970,7 @@ async function loadArticleFromServer() {
   form.status = art.status
   // Gene - Dec, 17, 2026: Populate workflow menu checkbox from article record
   form.is_workflow = Boolean(art.is_workflow)
-  form.superseded_by_id = art.superseded_by_id
+  form.superseded_by_id = art.superseded_by_id ?? null
   form.version_label = art.version_label
   form.content_md = art.content_md || ''
   form.screen_keys = art.screen_keys || []
@@ -851,7 +979,9 @@ async function loadArticleFromServer() {
   editVersion.value = Number(art.edit_version || 1)
   tagsText.value = (art.tags || []).join(', ')
   conflictError.value = ''
+  healthReport.value = null
   markCleanSnapshot()
+  loadSlugRedirects()
 }
 
 async function reloadLatestFromServer() {
@@ -866,19 +996,32 @@ async function reloadLatestFromServer() {
 }
 
 async function handleRollback(revId) {
-  const res = await apiRequest(`/api/v1/articles/${route.params.id}/revisions/${revId}/rollback`, {
-    method: 'POST'
-  })
-  form.title = res.title
-  form.content_md = res.content_md
-  showRevisions.value = false
-  ui.notify('Rolled back to selected revision')
+  // Gene - Dec 26, 2026: Catch rollback errors and sync editVersion/clean snapshot to prevent false 409 conflicts
+  try {
+    const res = await apiRequest(`/api/v1/articles/${route.params.id}/revisions/${revId}/rollback`, {
+      method: 'POST'
+    })
+    form.title = res.title
+    form.content_md = res.content_md
+    if (res.status) form.status = res.status
+    if (res.edit_version) editVersion.value = Number(res.edit_version)
+    scheduledPublishInput.value = formatIsoToDatetimeLocal(res.scheduled_publish_at)
+    conflictError.value = ''
+    showRevisions.value = false
+    clearLocalDraft()
+    markCleanSnapshot()
+    ui.notify('Rolled back to selected revision')
+  } catch (err) {
+    ui.notify(err?.message || 'Unable to roll back revision', 'error')
+  }
 }
 
 function handleSaveShortcut(e) {
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
     e.preventDefault()
     saveArticle()
+  } else if (e.key === 'Escape' && showSaveTemplate.value) {
+    showSaveTemplate.value = false
   }
 }
 
@@ -886,6 +1029,32 @@ function handleBeforeUnload(e) {
   if (!isDirty.value) return
   e.preventDefault()
   e.returnValue = ''
+}
+
+async function initializeRouteState() {
+  clearTimeout(autosaveTimer)
+  lastSavedSnapshot.value = ''
+  recoverableDraft.value = null
+  if (isEdit.value) {
+    try {
+      await loadArticleFromServer()
+    } catch (err) {
+      ui.notify(err?.message || 'Unable to load guide', 'error')
+      return
+    }
+  } else {
+    resetEditorForm()
+    if (route.query.template) {
+      try {
+        const tpl = await apiRequest(`/api/v1/templates/${encodeURIComponent(String(route.query.template))}`)
+        await applyTemplate(tpl)
+      } catch {
+        // Ignore invalid template ID
+      }
+    }
+    markCleanSnapshot()
+  }
+  checkRecoverableDraft()
 }
 
 watch(
@@ -906,9 +1075,24 @@ watch(
   }
 )
 
-onBeforeRouteLeave(() => {
+// Gene - Dec 26, 2026: Reload editor cleanly when switching article IDs or opening New Article while already in StudioEditorView
+watch(
+  () => [route.params.id, route.query.template],
+  ([nextId, nextTpl], [prevId, prevTpl]) => {
+    if (nextId !== prevId || nextTpl !== prevTpl) {
+      initializeRouteState()
+    }
+  }
+)
+
+onBeforeRouteLeave(async () => {
   if (isDirty.value) {
-    return window.confirm('You have unsaved changes. Leave this editor anyway?')
+    return ui.confirm({
+      title: 'Unsaved Changes',
+      message: 'You have unsaved changes in this guide. Leave the editor without saving?',
+      confirmLabel: 'Leave Editor',
+      tone: 'warning'
+    })
   }
   return true
 })
@@ -916,25 +1100,13 @@ onBeforeRouteLeave(() => {
 onMounted(async () => {
   window.addEventListener('keydown', handleSaveShortcut)
   window.addEventListener('beforeunload', handleBeforeUnload)
-  const catRes = await apiRequest('/api/v1/categories')
-  categories.value = catRes.items || []
-  if (!isEdit.value && categories.value.length) {
-    form.category_id = categories.value[0].id
+  try {
+    const catRes = await apiRequest('/api/v1/categories')
+    categories.value = catRes.items || []
+  } catch {
+    categories.value = []
   }
-  if (isEdit.value) {
-    await loadArticleFromServer()
-  } else {
-    if (route.query.template) {
-      try {
-        const tpl = await apiRequest(`/api/v1/templates/${encodeURIComponent(String(route.query.template))}`)
-        applyTemplate(tpl)
-      } catch {
-        // Ignore invalid template ID
-      }
-    }
-    markCleanSnapshot()
-  }
-  checkRecoverableDraft()
+  await initializeRouteState()
 })
 
 onBeforeUnmount(() => {

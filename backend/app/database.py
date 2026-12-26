@@ -60,7 +60,8 @@ def open_connection(db_path=None) -> sqlite3.Connection:
     #     pass
     conn.execute("PRAGMA foreign_keys=ON")
     conn.execute("PRAGMA synchronous=NORMAL")
-    conn.execute("PRAGMA busy_timeout=5000")
+    # Gene - Dec 26, 2026: Align busy_timeout (15000ms) with sqlite3.connect(timeout=15.0) to prevent premature lock errors
+    conn.execute("PRAGMA busy_timeout=15000")
     # Gene - Dec 22, 2026: Larger page cache and in-memory temp tables for faster schema_map sorts and joins
     conn.execute("PRAGMA cache_size=-16000")
     conn.execute("PRAGMA temp_store=MEMORY")
@@ -262,10 +263,24 @@ CREATE TABLE IF NOT EXISTS article_feedback (
     helpful INTEGER NOT NULL DEFAULT 1,
     comment TEXT NOT NULL DEFAULT '',
     screen_key TEXT NOT NULL DEFAULT '',
+    -- Gene - Dec 26, 2026: Editorial triage status and resolution notes on reader feedback
+    status TEXT NOT NULL DEFAULT 'open' CHECK(status IN ('open','resolved','dismissed')),
+    resolution_note TEXT NOT NULL DEFAULT '',
+    resolved_at TEXT,
+    resolved_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
     created_at TEXT NOT NULL
 );
 
 CREATE INDEX IF NOT EXISTS idx_feedback_article ON article_feedback(article_id);
+
+-- Gene - Dec 26, 2026: Automatic slug redirect history so renaming an article never breaks Chips links or bookmarks
+CREATE TABLE IF NOT EXISTS article_slug_redirects (
+    old_slug TEXT PRIMARY KEY,
+    article_id INTEGER NOT NULL REFERENCES articles(id) ON DELETE CASCADE,
+    created_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_slug_redirects_article ON article_slug_redirects(article_id);
 
 CREATE TABLE IF NOT EXISTS search_logs (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -274,6 +289,9 @@ CREATE TABLE IF NOT EXISTS search_logs (
     audience_scope TEXT NOT NULL DEFAULT 'public',
     created_at TEXT NOT NULL
 );
+
+CREATE INDEX IF NOT EXISTS idx_search_logs_created ON search_logs(created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_search_logs_zero ON search_logs(result_count, id DESC);
 
 CREATE TABLE IF NOT EXISTS app_settings (
     key TEXT PRIMARY KEY,
@@ -809,6 +827,10 @@ CREATE TABLE IF NOT EXISTS background_jobs (
 
 CREATE INDEX IF NOT EXISTS idx_background_jobs_created ON background_jobs(created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_background_jobs_status ON background_jobs(status, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_background_jobs_user ON background_jobs(created_by, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_media_assets_storage_path ON media_assets(storage_path);
+CREATE INDEX IF NOT EXISTS idx_revisions_created ON article_revisions(created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_schema_table_usages_prog_mode ON schema_table_usages(scan_id, program_id, access_mode);
 """
 
 
@@ -817,6 +839,10 @@ def init_schema(conn: sqlite3.Connection) -> None:
     # Gene - Dec, 16, 2026: Enable WAL mode once during DB init instead of every connection
     try:
         conn.execute("PRAGMA journal_mode=WAL")
+        # Gene - Dec 26, 2026: Enable incremental auto-vacuum on new databases so old schema scans reclaim disk space
+        page_cnt = conn.execute("PRAGMA page_count").fetchone()[0]
+        if int(page_cnt or 0) <= 2:
+            conn.execute("PRAGMA auto_vacuum=INCREMENTAL")
     except sqlite3.OperationalError:
         pass
     conn.executescript(SCHEMA_SQL)
@@ -919,6 +945,24 @@ def init_schema(conn: sqlite3.Connection) -> None:
     pb_cols = {r["name"] for r in conn.execute("PRAGMA table_info(dev_playbook_items)").fetchall()}
     if "edit_version" not in pb_cols:
         conn.execute("ALTER TABLE dev_playbook_items ADD COLUMN edit_version INTEGER NOT NULL DEFAULT 1")
+    # Gene - Dec 26, 2026: Add feedback triage columns and missing hot-path indexes on existing SQLite DBs
+    fb_cols = {r["name"] for r in conn.execute("PRAGMA table_info(article_feedback)").fetchall()}
+    if "status" not in fb_cols:
+        conn.execute("ALTER TABLE article_feedback ADD COLUMN status TEXT NOT NULL DEFAULT 'open'")
+    if "resolution_note" not in fb_cols:
+        conn.execute("ALTER TABLE article_feedback ADD COLUMN resolution_note TEXT NOT NULL DEFAULT ''")
+    if "resolved_at" not in fb_cols:
+        conn.execute("ALTER TABLE article_feedback ADD COLUMN resolved_at TEXT")
+    if "resolved_by" not in fb_cols:
+        conn.execute("ALTER TABLE article_feedback ADD COLUMN resolved_by INTEGER REFERENCES users(id) ON DELETE SET NULL")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_feedback_status ON article_feedback(status, id DESC)")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_search_logs_created ON search_logs(created_at DESC)")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_search_logs_zero ON search_logs(result_count, id DESC)")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_media_assets_storage_path ON media_assets(storage_path)")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_background_jobs_user ON background_jobs(created_by, created_at DESC)")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_revisions_created ON article_revisions(created_at DESC)")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_users_access_level ON users(access_level_id)")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_schema_table_usages_prog_mode ON schema_table_usages(scan_id, program_id, access_mode)")
     pb_count = conn.execute("SELECT COUNT(*) FROM dev_playbook_items").fetchone()[0]
     pb_fts_count = conn.execute("SELECT COUNT(*) FROM dev_playbook_fts").fetchone()[0]
     if pb_count > 0 and pb_fts_count == 0:
@@ -973,7 +1017,13 @@ def rebuild_dev_playbook_fts(conn: sqlite3.Connection) -> None:
         sync_dev_playbook_fts(conn, int(r["id"]))
 
 
-def sync_article_fts(conn: sqlite3.Connection, article_id: int) -> None:
+def sync_article_fts(
+    conn: sqlite3.Connection,
+    article_id: int,
+    *,
+    precomputed_toc: list[dict] | None = None,
+    precomputed_plain_body: str | None = None,
+) -> None:
     """Refresh FTS5 search entry for an article from its current content, tags, and screen keys."""
     row = conn.execute(
         """
@@ -988,7 +1038,7 @@ def sync_article_fts(conn: sqlite3.Connection, article_id: int) -> None:
         return
 
     try:
-        toc = json.loads(row["toc_json"] or "[]")
+        toc = precomputed_toc if precomputed_toc is not None else json.loads(row["toc_json"] or "[]")
     except json.JSONDecodeError:
         toc = []
     try:
@@ -996,8 +1046,13 @@ def sync_article_fts(conn: sqlite3.Connection, article_id: int) -> None:
     except json.JSONDecodeError:
         tags = []
 
-    _, computed_toc, plain_body = render_markdown_to_html_and_toc(row["content_md"] or "")
-    headings = extract_headings_text(toc or computed_toc)
+    # Gene - Dec 26, 2026: Reuse already-rendered plain body and TOC when called from save_article_content_and_sync
+    if precomputed_plain_body is not None:
+        plain_body = precomputed_plain_body
+        headings = extract_headings_text(toc)
+    else:
+        _, computed_toc, plain_body = render_markdown_to_html_and_toc(row["content_md"] or "")
+        headings = extract_headings_text(toc or computed_toc)
 
     sk_rows = conn.execute(
         "SELECT screen_key, legacy_doc_id FROM article_screen_keys WHERE article_id = ?",
@@ -1031,13 +1086,13 @@ def save_article_content_and_sync(
     content_md: str,
 ) -> tuple[str, list[dict]]:
     """Render Markdown to HTML & TOC, persist on article row, and sync FTS5."""
-    html, toc, _ = render_markdown_to_html_and_toc(content_md)
+    html, toc, plain_body = render_markdown_to_html_and_toc(content_md)
     toc_str = toc_to_json(toc)
     conn.execute(
         "UPDATE articles SET content_md = ?, content_html = ?, toc_json = ? WHERE id = ?",
         (content_md, html, toc_str, article_id),
     )
-    sync_article_fts(conn, article_id)
+    sync_article_fts(conn, article_id, precomputed_toc=toc, precomputed_plain_body=plain_body)
     return html, toc
 
 
@@ -1059,12 +1114,14 @@ def promote_due_scheduled_articles(conn: sqlite3.Connection) -> int:
         return 0
     for r in due_rows:
         aid = int(r["id"])
+        # Gene - Dec 26, 2026: Also increment edit_version when scheduled auto-publish promotes a guide
         conn.execute(
             """
             UPDATE articles
             SET status = 'published',
                 published_at = COALESCE(published_at, ?),
                 scheduled_publish_at = NULL,
+                edit_version = COALESCE(edit_version, 1) + 1,
                 updated_at = ?
             WHERE id = ?
             """,

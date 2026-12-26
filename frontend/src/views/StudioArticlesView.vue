@@ -303,7 +303,7 @@
 <script setup>
 // Gene - Dec 12, 2026: Article list filter and delete actions
 // Gene - Dec, 16, 2026: Added search, bulk actions, duplicate, and template picker modal
-import { computed, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 // Gene - Dec, 22, 2026: Icons and tooltip button for article actions
 import {
@@ -432,21 +432,25 @@ function changePage(nextPage) {
 // }
 // Gene - Dec, 25, 2026: pass sort, pagination, and needs_review params to /api/v1/articles
 async function loadArticles() {
-  const qs = new URLSearchParams({
-    status: statusFilter.value,
-    sort: sortKey.value,
-    page: String(page.value),
-    limit: String(pageSize)
-  })
-  if (audienceFilter.value) qs.set('audience', audienceFilter.value)
-  if (categoryFilter.value) qs.set('category', categoryFilter.value)
-  if (workflowFilter.value !== '') qs.set('is_workflow', workflowFilter.value)
-  if (needsReviewOnly.value) qs.set('needs_review', 'true')
-  if (qFilter.value.trim()) qs.set('q', qFilter.value.trim())
-  const res = await apiRequest(`/api/v1/articles?${qs.toString()}`)
-  articles.value = res.items || []
-  totalCount.value = Number(res.total ?? articles.value.length)
-  selectedIds.value = []
+  try {
+    const qs = new URLSearchParams({
+      status: statusFilter.value,
+      sort: sortKey.value,
+      page: String(page.value),
+      limit: String(pageSize)
+    })
+    if (audienceFilter.value) qs.set('audience', audienceFilter.value)
+    if (categoryFilter.value) qs.set('category', categoryFilter.value)
+    if (workflowFilter.value !== '') qs.set('is_workflow', workflowFilter.value)
+    if (needsReviewOnly.value) qs.set('needs_review', 'true')
+    if (qFilter.value.trim()) qs.set('q', qFilter.value.trim())
+    const res = await apiRequest(`/api/v1/articles?${qs.toString()}`)
+    articles.value = res.items || []
+    totalCount.value = Number(res.total ?? articles.value.length)
+    selectedIds.value = []
+  } catch (err) {
+    ui.notify(err?.message || 'Failed to load articles', 'error')
+  }
 }
 
 function debouncedLoad() {
@@ -456,7 +460,15 @@ function debouncedLoad() {
 
 async function runBulk(action) {
   if (!selectedIds.value.length) return
-  if (action === 'delete' && !window.confirm(`Delete ${selectedIds.value.length} selected article(s) permanently?`)) return
+  if (action === 'delete') {
+    const ok = await ui.confirm({
+      title: 'Delete Articles?',
+      message: `Permanently delete ${selectedIds.value.length} selected article(s)? This cannot be undone.`,
+      confirmLabel: 'Delete Articles',
+      tone: 'danger'
+    })
+    if (!ok) return
+  }
   try {
     await apiRequest('/api/v1/articles/bulk-action', {
       method: 'POST',
@@ -464,7 +476,6 @@ async function runBulk(action) {
     })
     ui.notify(`Updated ${selectedIds.value.length} article(s)`)
     emit('refresh-counts')
-    studioStore.loadAnalytics(true)
     searchStore.loadSearchIndex(true)
     await loadArticles()
   } catch (err) {
@@ -477,7 +488,6 @@ async function duplicateArticle(art) {
     const copy = await apiRequest(`/api/v1/articles/${art.id}/duplicate`, { method: 'POST' })
     ui.notify(`Created draft copy "${copy.title}"`)
     emit('refresh-counts')
-    studioStore.loadAnalytics(true)
     await loadArticles()
   } catch (err) {
     ui.notify(err.message || 'Duplicate failed', 'error')
@@ -485,18 +495,33 @@ async function duplicateArticle(art) {
 }
 
 async function removeArticle(art) {
-  if (!confirm(`Delete "${art.title}" permanently?`)) return
-  await apiRequest(`/api/v1/articles/${art.id}`, { method: 'DELETE' })
-  ui.notify('Article deleted')
-  emit('refresh-counts')
-  studioStore.loadAnalytics(true)
-  searchStore.loadSearchIndex(true)
-  await loadArticles()
+  const ok = await ui.confirm({
+    title: 'Delete Article?',
+    message: `Permanently delete "${art.title}"? This cannot be undone.`,
+    confirmLabel: 'Delete',
+    tone: 'danger'
+  })
+  if (!ok) return
+  try {
+    await apiRequest(`/api/v1/articles/${art.id}`, { method: 'DELETE' })
+    ui.notify('Article deleted')
+    emit('refresh-counts')
+    searchStore.loadSearchIndex(true)
+    await loadArticles()
+  } catch (err) {
+    ui.notify(err?.message || 'Delete failed', 'error')
+  }
 }
 
 onMounted(async () => {
-  const catRes = await apiRequest('/api/v1/categories')
-  categories.value = catRes.items || []
+  try {
+    const catRes = await apiRequest('/api/v1/categories')
+    categories.value = catRes.items || []
+  } catch {
+    categories.value = []
+  }
   await loadArticles()
 })
+
+onBeforeUnmount(() => clearTimeout(searchTimer))
 </script>

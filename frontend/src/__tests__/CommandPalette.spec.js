@@ -87,4 +87,33 @@ describe('components/search/CommandPalette', () => {
     expect(pushMock).toHaveBeenCalledWith('/search')
     expect(search.paletteOpen).toBe(false)
   })
+
+  // Gene - Dec 26, 2026: Ensure palette deep search disables analytics logging (log: false) and cleans up timers on unmount
+  it('passes log: false to deepSearch and cancels pending debounce on unmount', async () => {
+    vi.useFakeTimers()
+    try {
+      const search = useSearchStore()
+      search.paletteOpen = true
+      vi.spyOn(search, 'fuzzySuggest').mockReturnValue([])
+      const deepSpy = vi.spyOn(search, 'deepSearch').mockResolvedValue({ items: [], took_ms: 2 })
+
+      const wrapper = mount(CommandPalette, {
+        global: { stubs: { Teleport: true } }
+      })
+      const input = wrapper.find('input[type="text"]')
+      await input.setValue('billing')
+      vi.advanceTimersByTime(300)
+      await flushPromises()
+      expect(deepSpy).toHaveBeenCalledWith(expect.objectContaining({ q: 'billing', log: false }))
+
+      deepSpy.mockClear()
+      await input.setValue('invoices')
+      wrapper.unmount()
+      vi.advanceTimersByTime(500)
+      await flushPromises()
+      expect(deepSpy).not.toHaveBeenCalled()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
 })

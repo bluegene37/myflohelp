@@ -1,7 +1,8 @@
 // Gene - Dec 12, 2026: Pinia auth store managing staff session and RBAC role helpers
 import { defineStore } from 'pinia'
 import { computed, ref } from 'vue'
-import { apiRequest } from '@/services/api'
+import { apiRequest, setUnauthorizedHandler } from '@/services/api'
+import { useSearchStore } from '@/stores/search'
 
 export const useAuthStore = defineStore('auth', () => {
   const user = ref(null)
@@ -110,13 +111,39 @@ export const useAuthStore = defineStore('auth', () => {
     })
     user.value = res.user
     initialized.value = true
+    // Gene - Dec 26, 2026: Refresh MiniSearch index after login so newly authorized internal/developer guides appear
+    try {
+      const searchStore = useSearchStore()
+      if (searchStore.indexLoaded) {
+        searchStore.loadSearchIndex(true)
+      }
+    } catch {
+      // Ignore if search store is unavailable
+    }
     return res.user
   }
 
   async function logout() {
-    await apiRequest('/api/v1/auth/logout', { method: 'POST' })
-    user.value = null
+    // Gene - Dec 26, 2026: Always clear local user state and purge restricted MiniSearch entries even if logout request fails
+    try {
+      await apiRequest('/api/v1/auth/logout', { method: 'POST' })
+    } catch {
+      // Proceed with local session teardown on 401/403/502
+    } finally {
+      user.value = null
+      try {
+        useSearchStore().loadSearchIndex(true)
+      } catch {
+        // Ignore if search store is unavailable
+      }
+    }
   }
+
+  setUnauthorizedHandler(() => {
+    if (user.value) {
+      user.value = null
+    }
+  })
 
   return {
     user,

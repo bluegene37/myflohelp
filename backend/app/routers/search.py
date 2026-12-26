@@ -21,11 +21,20 @@ _search_log_writes = 0
 
 
 def _build_fts_query(raw_q: str) -> str:
-    tokens = re.findall(r"[a-zA-Z0-9]+", raw_q.strip())
-    if not tokens:
+    # Gene - Dec 26, 2026: Preserve quoted "exact phrases" alongside prefix tokens for cleaner technical search
+    cleaned = raw_q.strip()
+    if not cleaned:
         return ""
-    # Prefix wildcard matching on last token for instant search-as-you-type
-    parts = [f'"{t}"*' for t in tokens[:8]]
+    parts: list[str] = []
+    consumed = cleaned
+    for phrase_m in re.finditer(r'"([^"]+)"', cleaned):
+        phrase_tokens = re.findall(r"[a-zA-Z0-9]+", phrase_m.group(1))
+        if phrase_tokens:
+            parts.append('"' + " ".join(phrase_tokens[:8]) + '"')
+    consumed = re.sub(r'"[^"]+"', " ", consumed)
+    tokens = re.findall(r"[a-zA-Z0-9]+", consumed)
+    for t in tokens[: max(0, 8 - len(parts))]:
+        parts.append(f'"{t}"*')
     return " AND ".join(parts)
 
 
@@ -128,6 +137,8 @@ def search_articles(
     sort: str = Query(default="relevance"),
     page: int = Query(default=1, ge=1),
     limit: int = Query(default=25, ge=1, le=100),
+    # Gene - Dec 26, 2026: Allow live CommandPalette autocomplete calls to pass log=false so partial keystrokes do not pollute search_logs
+    log: bool = Query(default=True),
     user=Depends(get_current_user_optional),
     conn=Depends(get_db),
 ):
@@ -181,7 +192,8 @@ def search_articles(
     order_sql = order_map.get(sort, "rank_score ASC, a.updated_at DESC")
     candidate_cap = 500
 
-    rows: list[Any] = conn.execute(
+    # Gene - Dec 26, 2026: Compute cross-facet counts from base audience+keyword rows so selecting a facet chip does not hide sibling choices
+    base_rows = conn.execute(
         f"""
         SELECT a.id, a.slug, a.title, a.summary, a.audience, a.doc_type, a.source_year,
                a.updated_at, a.view_count, a.toc_json, a.tags_json,
@@ -195,20 +207,19 @@ def search_articles(
         WHERE articles_fts MATCH ?
           AND a.status = 'published'
           AND a.audience IN ({aud_placeholders})
-          {extra_sql}
         ORDER BY {order_sql}
         LIMIT ?
         """,
-        (fts_expr, *target_audiences, *extra_params, candidate_cap),
+        (fts_expr, *target_audiences, candidate_cap),
     ).fetchall()
 
     q_tokens = [t.lower() for t in re.findall(r"[a-zA-Z0-9]+", q)]
     fuzzy_fallback = False
 
     # Fallback OR-search if strict AND yields zero matches (handles multi-word typos/synonyms)
-    if not rows and len(q_tokens) > 1:
+    if not base_rows and len(q_tokens) > 1:
         or_expr = " OR ".join(f'"{t}"*' for t in q_tokens[:8])
-        rows = conn.execute(
+        base_rows = conn.execute(
             f"""
             SELECT a.id, a.slug, a.title, a.summary, a.audience, a.doc_type, a.source_year,
                    a.updated_at, a.view_count, a.toc_json, a.tags_json,
@@ -223,16 +234,15 @@ def search_articles(
             WHERE articles_fts MATCH ?
               AND a.status = 'published'
               AND a.audience IN ({aud_placeholders})
-              {extra_sql}
             ORDER BY {order_sql}
             LIMIT ?
             """,
-            (or_expr, *target_audiences, *extra_params, candidate_cap),
+            (or_expr, *target_audiences, candidate_cap),
         ).fetchall()
 
     # Single-word or zero-hit fuzzy similarity fallback
-    if not rows and q_tokens:
-        fuzzy_rows = _fuzzy_fallback_rows(conn, q_tokens, target_audiences, extra_sql, extra_params)
+    if not base_rows and q_tokens:
+        fuzzy_rows = _fuzzy_fallback_rows(conn, q_tokens, target_audiences, "", [])
         if fuzzy_rows:
             fuzzy_fallback = True
             if sort == "updated":
@@ -241,21 +251,35 @@ def search_articles(
                 fuzzy_rows.sort(key=lambda r: int(r.get("view_count") or 0), reverse=True)
             elif sort == "title":
                 fuzzy_rows.sort(key=lambda r: (r.get("title") or "").lower())
-            rows = fuzzy_rows
+            base_rows = fuzzy_rows
+
+    def _matches(r: Any, *, ignore: str = "") -> bool:
+        if ignore != "category" and category and (r["category_slug"] or "") != category:
+            return False
+        if ignore != "doc_type" and doc_type and r["doc_type"] != doc_type:
+            return False
+        if ignore != "year" and year and r["source_year"] != year:
+            return False
+        return True
 
     facet_categories: dict[str, int] = {}
     facet_doc_types: dict[str, int] = {}
     facet_audiences: dict[str, int] = {}
     facet_years: dict[str, int] = {}
+    rows: list[Any] = []
 
-    for r in rows:
+    for r in base_rows:
         cat_slug = r["category_slug"] or "general"
-        facet_categories[cat_slug] = facet_categories.get(cat_slug, 0) + 1
-        facet_doc_types[r["doc_type"]] = facet_doc_types.get(r["doc_type"], 0) + 1
-        facet_audiences[r["audience"]] = facet_audiences.get(r["audience"], 0) + 1
-        if r["source_year"]:
+        if _matches(r, ignore="category"):
+            facet_categories[cat_slug] = facet_categories.get(cat_slug, 0) + 1
+        if _matches(r, ignore="doc_type"):
+            facet_doc_types[r["doc_type"]] = facet_doc_types.get(r["doc_type"], 0) + 1
+        if _matches(r, ignore="year") and r["source_year"]:
             yr_key = str(r["source_year"])
             facet_years[yr_key] = facet_years.get(yr_key, 0) + 1
+        if _matches(r):
+            rows.append(r)
+            facet_audiences[r["audience"]] = facet_audiences.get(r["audience"], 0) + 1
 
     total = len(rows)
     offset = (page - 1) * limit
@@ -280,6 +304,8 @@ def search_articles(
                 "id": r["id"],
                 "slug": r["slug"],
                 "title": r["title"],
+                # Gene - Dec 26, 2026: Expose SQL-computed title_highlight for search result cards
+                "title_highlight": r["title_highlight"] if "title_highlight" in r.keys() else r["title"],
                 "summary": r["summary"],
                 "audience": r["audience"],
                 "doc_type": r["doc_type"],
@@ -299,8 +325,9 @@ def search_articles(
     #         (q.strip()[:200], len(items), ",".join(target_audiences), utc_now_iso()),
     #     )
     # Gene - Dec, 25, 2026: throttle search_logs inserts per IP and prune rows older than 180 days
+    # Gene - Dec 26, 2026: Skip logging when log=false (live autocomplete keystrokes)
     global _search_log_writes
-    if q.strip() and page == 1 and search_log_limiter.allow(request):
+    if log and q.strip() and page == 1 and search_log_limiter.allow(request):
         conn.execute(
             "INSERT INTO search_logs (query, result_count, audience_scope, created_at) VALUES (?, ?, ?, ?)",
             (q.strip()[:200], total, ",".join(target_audiences), utc_now_iso()),
@@ -342,6 +369,33 @@ def client_search_index(
     allowed = allowed_audiences_for_user(user)
     placeholders = ",".join("?" for _ in allowed)
 
+    # Gene - Dec 26, 2026: Fast lightweight fingerprint check to return 304 Not Modified before scanning all rows
+    fp_art = conn.execute(
+        f"""
+        SELECT COUNT(*) AS cnt, COALESCE(MAX(updated_at), '') AS max_upd,
+               COALESCE(SUM(COALESCE(edit_version, 1)), 0) AS sum_ver
+        FROM articles
+        WHERE status = 'published' AND audience IN ({placeholders})
+        """,
+        (*allowed,),
+    ).fetchone()
+    fp_cat = conn.execute("SELECT COUNT(*) AS cnt, COALESCE(MAX(id), 0) AS max_id FROM categories").fetchone()
+    fp_sk = conn.execute("SELECT COUNT(*) AS cnt, COALESCE(MAX(id), 0) AS max_id FROM article_screen_keys").fetchone()
+    etag = build_weak_etag(
+        "search-index-v2",
+        sorted(allowed),
+        fp_art["cnt"],
+        fp_art["max_upd"],
+        fp_art["sum_ver"],
+        fp_cat["cnt"],
+        fp_cat["max_id"],
+        fp_sk["cnt"],
+        fp_sk["max_id"],
+    )
+    not_modified = check_not_modified(request, response, etag)
+    if not_modified is not None:
+        return not_modified
+
     rows = conn.execute(
         f"""
         SELECT a.id, a.slug, a.title, a.summary, a.audience, a.doc_type, a.source_year,
@@ -355,7 +409,15 @@ def client_search_index(
         (*allowed,),
     ).fetchall()
 
-    sk_rows = conn.execute("SELECT article_id, screen_key FROM article_screen_keys").fetchall()
+    sk_rows = conn.execute(
+        f"""
+        SELECT sk.article_id, sk.screen_key
+        FROM article_screen_keys sk
+        JOIN articles a ON a.id = sk.article_id
+        WHERE a.status = 'published' AND a.audience IN ({placeholders})
+        """,
+        (*allowed,),
+    ).fetchall()
     sk_map: dict[int, list[str]] = {}
     for sr in sk_rows:
         sk_map.setdefault(sr["article_id"], []).append(sr["screen_key"])
@@ -387,11 +449,4 @@ def client_search_index(
             }
         )
 
-    # return {"items": docs}
-    # Gene - Dec, 25, 2026: emit weak ETag and return 304 when search index is unchanged
-    payload = {"items": docs}
-    etag = build_weak_etag("search-index", sorted(allowed), payload)
-    not_modified = check_not_modified(request, response, etag)
-    if not_modified is not None:
-        return not_modified
-    return payload
+    return {"items": docs}

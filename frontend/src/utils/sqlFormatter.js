@@ -128,10 +128,11 @@ export function collectUniqueParams(tasks, activeCaller = null) {
   })
 }
 
-// Replace @param tokens outside SQL string literals and comments
+// Replace @param tokens outside SQL string literals, comments, and @@ system globals
 function replaceParamsInSql(sqlText, valueMap) {
   if (!valueMap.size) return sqlText
-  const tokenRe = /--[^\n]*|\/\*[\s\S]*?\*\/|'(?:''|[^'])*'|@([A-Za-z_][A-Za-z0-9_]*)/g
+  // Gene - Dec 26, 2026: Skip @@ system globals (@@ROWCOUNT, @@IDENTITY) and non-boundary @ tokens
+  const tokenRe = /--[^\n]*|\/\*[\s\S]*?\*\/|'(?:''|[^'])*'|@@[A-Za-z_][A-Za-z0-9_]*|(?<![A-Za-z0-9_@])@([A-Za-z_][A-Za-z0-9_]*)/g
   return sqlText.replace(tokenRe, (match, paramName) => {
     if (!paramName) return match
     const replacement = valueMap.get(paramName.toLowerCase())
@@ -160,8 +161,11 @@ function replaceDirectSqlArgs(sqlText, directArgs, valueMap) {
   }
   if (!argByIdx.size) return sqlText
 
-  return sqlText.replace(/':(\d+)'|:(\d+)\b/g, (match, quotedIdx, bareIdx) => {
+  // Gene - Dec 26, 2026: Skip SQL comments and ordinary quoted strings (such as '12:30:00') while replacing :N and ':N'
+  const tokenRe = /--[^\n]*|\/\*[\s\S]*?\*\/|':(\d+)'|'(?:''|[^'])*'|:(\d+)\b/g
+  return sqlText.replace(tokenRe, (match, quotedIdx, bareIdx) => {
     const idx = quotedIdx || bareIdx
+    if (!idx) return match
     const val = argByIdx.get(idx)
     if (val === undefined) return match
     if (quotedIdx) {
@@ -246,6 +250,27 @@ export function buildTaskTreeMeta(tasks) {
     entry.hasChildren = childrenSet.has(entry.hierarchy)
   }
   return meta
+}
+
+// Gene - Dec 26, 2026: Remove redundant leading -- Task header already printed by buildProgramSql
+function stripRedundantTaskBanner(rawBody) {
+  const trimmed = String(rawBody || '').trimStart()
+  if (!trimmed) return ''
+  const lines = trimmed.split(/\r?\n/)
+  if (
+    lines.length >= 3 &&
+    /^--\s*-{10,}\s*$/.test(lines[0]) &&
+    /^--\s*Task\b/i.test(lines[1]) &&
+    /^--\s*-{10,}\s*$/.test(lines[2])
+  ) {
+    const rest = lines.slice(3).join('\n').trimStart()
+    return rest || trimmed
+  }
+  if (lines.length >= 2 && /^--\s*Task\s+#\d+/i.test(lines[0])) {
+    const rest = lines.slice(1).join('\n').trimStart()
+    return rest || trimmed
+  }
+  return String(rawBody || '')
 }
 
 export function buildProgramSql({
@@ -352,7 +377,7 @@ export function buildProgramSql({
       const meta = [t.initial_mode, taskKindLabel(t.task_kind), t.main_table].filter(Boolean).join(' | ')
       lines.push(`-- Task ${pathLabel}${t.description ? ` - ${t.description}` : ''}${meta ? ` (${meta})` : ''}`)
       lines.push('-- ------------------------------------------------------------')
-      let body = String(t.sql_text || '').trimEnd()
+      let body = stripRedundantTaskBanner(String(t.sql_text || '').trimEnd())
       if (!body) {
         lines.push('-- No SQL generated for this task.')
       } else {
@@ -395,29 +420,59 @@ function escapeWithSearch(text, needleLower, counter) {
 }
 
 export function highlightSqlLines(sql, searchQuery = '') {
+  // Gene - Dec 26, 2026: Track multiline /* ... */ comments across lines and distinguish @@ globals from @params
   const tokenRe =
-    /(--[^\n]*)|('(?:''|[^'])*')|(@[A-Za-z_][A-Za-z0-9_]*)|(\[[^\]]+\])|(\b\d+(?:\.\d+)?\b)|(\b[A-Za-z_][A-Za-z0-9_]*\b)/g
+    /(--[^\n]*)|(\/\*[\s\S]*?\*\/)|(\/\*)|('(?:''|[^'])*')|(@@[A-Za-z_][A-Za-z0-9_]*)|((?<![A-Za-z0-9_@])@[A-Za-z_][A-Za-z0-9_]*)|(\[[^\]]+\])|(\b\d+(?:\.\d+)?\b)|(\b[A-Za-z_][A-Za-z0-9_]*\b)/g
   const needleLower = String(searchQuery || '').trim().toLowerCase()
+  let inBlockComment = false
 
   return String(sql || '')
     .split('\n')
     .map((line, idx) => {
       const counter = { hits: 0 }
       let html = ''
-      let lastIndex = 0
-      tokenRe.lastIndex = 0
+      let pos = 0
+
+      if (inBlockComment) {
+        const endIdx = line.indexOf('*/')
+        if (endIdx === -1) {
+          html += `<span class="text-[#789689] italic">${escapeWithSearch(line, needleLower, counter)}</span>`
+          return {
+            num: idx + 1,
+            html: html || ' ',
+            matchCount: counter.hits
+          }
+        }
+        const closedPart = line.slice(0, endIdx + 2)
+        html += `<span class="text-[#789689] italic">${escapeWithSearch(closedPart, needleLower, counter)}</span>`
+        pos = endIdx + 2
+        inBlockComment = false
+      }
+
+      tokenRe.lastIndex = pos
+      let lastIndex = pos
       let m
       while ((m = tokenRe.exec(line)) !== null) {
         if (m.index > lastIndex) {
           html += escapeWithSearch(line.slice(lastIndex, m.index), needleLower, counter)
         }
-        const [full, comment, str, param, bracket, num, word] = m
-        if (comment) {
-          const isHeader = /^--\s*(?:===|---|Task\b|Program:|Caller Context:|Showing\b)/.test(comment)
+        const [full, lineComment, blockComment, openBlock, str, sysGlobal, param, bracket, num, word] = m
+        if (lineComment) {
+          const isHeader = /^--\s*(?:===|---|Task\b|Program:|Caller Context:|Showing\b)/.test(lineComment)
           const cls = isHeader ? 'text-[#72CA9B] font-semibold' : 'text-[#789689] italic'
-          html += `<span class="${cls}">${escapeWithSearch(comment, needleLower, counter)}</span>`
+          html += `<span class="${cls}">${escapeWithSearch(lineComment, needleLower, counter)}</span>`
+        } else if (blockComment) {
+          html += `<span class="text-[#789689] italic">${escapeWithSearch(blockComment, needleLower, counter)}</span>`
+        } else if (openBlock) {
+          const rest = line.slice(m.index)
+          html += `<span class="text-[#789689] italic">${escapeWithSearch(rest, needleLower, counter)}</span>`
+          inBlockComment = true
+          lastIndex = line.length
+          break
         } else if (str) {
           html += `<span class="text-amber-300">${escapeWithSearch(str, needleLower, counter)}</span>`
+        } else if (sysGlobal) {
+          html += `<span class="text-cyan-300 font-semibold">${escapeWithSearch(sysGlobal, needleLower, counter)}</span>`
         } else if (param) {
           html += `<span class="text-sky-300 font-semibold">${escapeWithSearch(param, needleLower, counter)}</span>`
         } else if (bracket) {

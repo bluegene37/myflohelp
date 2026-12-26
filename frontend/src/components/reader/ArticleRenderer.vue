@@ -22,6 +22,7 @@
 import DOMPurify from 'dompurify'
 // Gene - Dec, 17, 2026: Render workflow SVGs and Chart.js blocks with zoom and PNG export
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { useRouter } from 'vue-router'
 import { useUiStore } from '@/stores/ui'
 import {
   exportSvgElementToPngDataUrl,
@@ -33,9 +34,13 @@ import {
 import LightboxModal from './LightboxModal.vue'
 
 const props = defineProps({
-  html: { type: String, default: '' }
+  html: { type: String, default: '' },
+  // Gene - Dec 26, 2026: Enable internal doc-link interception for chromeless Chips embeds
+  embedMode: { type: Boolean, default: false }
 })
+const emit = defineEmits(['navigate-doc'])
 
+const router = useRouter()
 const ui = useUiStore()
 const containerRef = ref(null)
 // Gene - Dec, 16, 2026: Pass full article image gallery to upgraded LightboxModal
@@ -44,6 +49,9 @@ const containerRef = ref(null)
 const lightboxImages = ref([])
 const lightboxIndex = ref(0)
 const mountedCharts = []
+// Gene - Dec 26, 2026: Guard async Mermaid and Chart.js rendering against stale races and unmount
+let enhanceSeq = 0
+let isUnmounted = false
 
 function destroyMountedCharts() {
   while (mountedCharts.length > 0) {
@@ -161,7 +169,9 @@ function buildDiagramCardShell(kind, titleText) {
 }
 
 async function enhanceArticleDom() {
+  const seq = ++enhanceSeq
   await nextTick()
+  if (isUnmounted || seq !== enhanceSeq) return
   const el = containerRef.value
   if (!el) return
   destroyMountedCharts()
@@ -174,6 +184,7 @@ async function enhanceArticleDom() {
   let mermaidApi = null
   if (hasMermaid) {
     const { default: mermaid } = await import('mermaid')
+    if (isUnmounted || seq !== enhanceSeq) return
     // Gene - Dec, 17, 2026: Pin strict securityLevel for Mermaid SVG output
     mermaid.initialize({
       startOnLoad: false,
@@ -185,6 +196,7 @@ async function enhanceArticleDom() {
   }
 
   for (const node of diagramNodes) {
+    if (isUnmounted || seq !== enhanceSeq) return
     const isExistingCard = node.classList.contains('myflo-diagram-card')
     const kind = isExistingCard
       ? node.dataset.diagramKind
@@ -233,7 +245,13 @@ async function enhanceArticleDom() {
         node.replaceWith(card)
         try {
           const ch = await renderChartToCanvas(canvas, parsed.spec, { dark: ui.dark })
-          if (ch) mountedCharts.push(ch)
+          if (ch) {
+            if (isUnmounted || seq !== enhanceSeq) {
+              try { ch.destroy() } catch { /* ignore */ }
+            } else {
+              mountedCharts.push(ch)
+            }
+          }
         } catch (err) {
           wrap.textContent = err?.message || 'Unable to render chart'
         }
@@ -251,7 +269,12 @@ async function enhanceArticleDom() {
       try {
         const id = `mmd-${Math.random().toString(36).slice(2, 9)}`
         const { svg } = await mermaidApi.render(id, sourceText)
-        body.innerHTML = svg
+        if (isUnmounted || seq !== enhanceSeq) return
+        // Gene - Dec 26, 2026: Sanitize Mermaid SVG output via DOMPurify as defense-in-depth
+        body.innerHTML = DOMPurify.sanitize(svg, {
+          USE_PROFILES: { svg: true, svgFilters: true },
+          ADD_TAGS: ['foreignObject']
+        })
         node.replaceWith(card)
       } catch {
         node.dataset.mermaidDone = 'err'
@@ -267,7 +290,9 @@ async function enhanceArticleDom() {
     const btn = document.createElement('button')
     btn.type = 'button'
     btn.textContent = 'Copy'
-    btn.className = 'no-print absolute right-2 top-2 rounded-md border border-white/20 bg-slate-800/80 px-2 py-0.5 text-[11px] font-medium text-white opacity-0 transition group-hover:opacity-100 hover:bg-[#0A8F5C]'
+    btn.setAttribute('aria-label', 'Copy code block')
+    // Gene - Dec 26, 2026: Keep Copy button reachable for touch and keyboard focus users
+    btn.className = 'no-print absolute right-2 top-2 rounded-md border border-white/20 bg-slate-800/80 px-2 py-0.5 text-[11px] font-medium text-white opacity-90 sm:opacity-0 transition group-hover:opacity-100 focus:opacity-100 hover:bg-[#0A8F5C]'
     // btn.onclick = async () => {
     //   await navigator.clipboard.writeText(pre.innerText.replace(/Copy$/, '').trim())
     //   btn.textContent = 'Copied!'
@@ -276,7 +301,10 @@ async function enhanceArticleDom() {
     // Gene - Dec, 25, 2026: guard clipboard copy failures in restricted or non-HTTPS contexts
     btn.onclick = async () => {
       try {
-        await navigator.clipboard.writeText(pre.innerText.replace(/Copy$/, '').trim())
+        // Gene - Dec 26, 2026: Read <code> textContent directly so Copy button text is never copied
+        const codeEl = pre.querySelector('code')
+        const rawCode = codeEl ? (codeEl.textContent || '') : pre.innerText.replace(/Copy$/, '')
+        await navigator.clipboard.writeText(rawCode.trim())
         btn.textContent = 'Copied!'
         setTimeout(() => { btn.textContent = 'Copy' }, 1500)
       } catch {
@@ -317,6 +345,31 @@ async function enhanceArticleDom() {
 }
 
 function handleContainerClick(e) {
+  // Gene - Dec 26, 2026: Intercept internal help links for SPA navigation or in-iframe embed navigation
+  const anchor = e.target.closest('a[href]')
+  if (anchor && !e.ctrlKey && !e.metaKey && !e.shiftKey && !e.altKey && anchor.target !== '_blank') {
+    const rawHref = anchor.getAttribute('href') || ''
+    if (rawHref.startsWith('#')) {
+      const targetEl = document.getElementById(rawHref.slice(1))
+      if (targetEl) {
+        e.preventDefault()
+        targetEl.scrollIntoView({ behavior: 'smooth', block: 'start' })
+        return
+      }
+    } else if (/^\/(docs|category|search|workflows)(\/|$|\?|#)/i.test(rawHref)) {
+      e.preventDefault()
+      if (props.embedMode) {
+        const docMatch = /^\/docs\/([^/?#]+)(?:#(.+))?$/i.exec(rawHref)
+        if (docMatch) {
+          emit('navigate-doc', decodeURIComponent(docMatch[1]), docMatch[2] || '')
+          return
+        }
+      }
+      router.push(rawHref)
+      return
+    }
+  }
+
   const img = e.target.closest('img')
   if (img && img.src) {
     // Gene - Dec, 16, 2026: Build article image list for prev/next navigation in lightbox
@@ -335,5 +388,8 @@ function handleContainerClick(e) {
 watch(() => props.html, enhanceArticleDom)
 watch(() => ui.dark, enhanceArticleDom)
 onMounted(enhanceArticleDom)
-onBeforeUnmount(destroyMountedCharts)
+onBeforeUnmount(() => {
+  isUnmounted = true
+  destroyMountedCharts()
+})
 </script>

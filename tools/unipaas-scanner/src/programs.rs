@@ -63,27 +63,65 @@ fn sql_insert_cols_re() -> &'static Regex {
     })
 }
 
-fn strip_sql_single_quoted(stmt: &str) -> String {
+// Gene - Dec 26, 2026: Word-boundary Direct SQL DML keyword matcher (after stripping comments/strings)
+fn direct_sql_dml_re() -> &'static Regex {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| Regex::new(r"(?i)\b(?:INSERT|UPDATE|DELETE|MERGE)\b").unwrap())
+}
+
+fn strip_sql_comments_and_strings(stmt: &str) -> String {
+    let bytes = stmt.as_bytes();
     let mut out = String::with_capacity(stmt.len());
-    let mut chars = stmt.chars().peekable();
-    let mut in_quote = false;
-    while let Some(ch) = chars.next() {
-        if ch == '\'' {
-            if in_quote && chars.peek() == Some(&'\'') {
-                chars.next();
-                out.push(' ');
-                out.push(' ');
-            } else {
-                in_quote = !in_quote;
-                out.push(' ');
-            }
-        } else if in_quote {
+    let mut i = 0usize;
+    while i < bytes.len() {
+        if bytes[i] == b'\'' {
             out.push(' ');
-        } else {
-            out.push(ch);
+            i += 1;
+            while i < bytes.len() {
+                if bytes[i] == b'\'' {
+                    if i + 1 < bytes.len() && bytes[i + 1] == b'\'' {
+                        i += 2;
+                        out.push(' ');
+                    } else {
+                        i += 1;
+                        out.push(' ');
+                        break;
+                    }
+                } else {
+                    i += 1;
+                    out.push(' ');
+                }
+            }
+            continue;
         }
+        if i + 1 < bytes.len() && bytes[i] == b'-' && bytes[i + 1] == b'-' {
+            i += 2;
+            while i < bytes.len() && bytes[i] != b'\n' {
+                i += 1;
+            }
+            out.push(' ');
+            continue;
+        }
+        if i + 1 < bytes.len() && bytes[i] == b'/' && bytes[i + 1] == b'*' {
+            i += 2;
+            while i + 1 < bytes.len() && !(bytes[i] == b'*' && bytes[i + 1] == b'/') {
+                i += 1;
+            }
+            if i + 1 < bytes.len() {
+                i += 2;
+            }
+            out.push(' ');
+            continue;
+        }
+        let ch = stmt[i..].chars().next().unwrap();
+        out.push(ch);
+        i += ch.len_utf8();
     }
     out
+}
+
+fn strip_sql_single_quoted(stmt: &str) -> String {
+    strip_sql_comments_and_strings(stmt)
 }
 
 fn extract_direct_sql_write_cols(cleaned: &str) -> HashSet<String> {
@@ -633,7 +671,9 @@ fn parse_prg_xml(xml: &str) -> Result<Vec<RawTask>, String> {
     let mut lu_disabled = false;
     let mut lu_always_false = false;
     let mut skipped_block_depth: usize = 0;
-    let mut cur_block: Option<bool> = None;
+    // Gene - Dec 26, 2026: Stack of active block skip states so <BLOCK Type="E"> (Else) switches sibling branch cleanly
+    let mut block_skip_stack: Vec<bool> = Vec::new();
+    let mut cur_block: Option<(bool, bool)> = None;
     let mut cur_sel_disabled = false;
     // Gene - Dec 22, 2026: Track numeric Parent depth instead of boolean discard
     let mut cur_upd_parent_depth: usize = 0;
@@ -738,6 +778,7 @@ fn parse_prg_xml(xml: &str) -> Result<Vec<RawTask>, String> {
                             .is_some_and(|v| v == "1" || v.eq_ignore_ascii_case("Y"));
                         lu_always_false = false;
                         skipped_block_depth = 0;
+                        block_skip_stack.clear();
                         cur_block = None;
                         link_stack.clear();
                     }
@@ -775,10 +816,11 @@ fn parse_prg_xml(xml: &str) -> Result<Vec<RawTask>, String> {
                         });
                     }
                     b"BLOCK" if in_logic_unit => {
+                        let is_else = attr_val(e, b"Type").as_deref() == Some("E");
                         let d = attr_val(e, b"Disabled")
                             .as_deref()
                             .is_some_and(|v| v == "1" || v.eq_ignore_ascii_case("Y"));
-                        cur_block = Some(d);
+                        cur_block = Some((d, is_else));
                     }
                     b"Update" if in_logic_unit => {
                         cur_upd_parent_depth = 0;
@@ -869,21 +911,34 @@ fn parse_prg_xml(xml: &str) -> Result<Vec<RawTask>, String> {
                             t.isn2 = attr_val(e, b"ISN_2").and_then(|s| s.parse().ok()).unwrap_or(0);
                         }
                     }
+                    b"Expression" if in_expressions => {
+                        // Gene - Dec 26, 2026: Push placeholder for empty <Expression/> so 1-based expression positions never shift
+                        if let Some(t) = stack.last_mut() {
+                            t.expressions.push(String::new());
+                        }
+                    }
                     b"END_LINK" if in_logic_unit && lu_level == "R" && lu_type == "M" => {
                         link_stack.pop();
                     }
                     b"BLOCK" if in_logic_unit => {
+                        let is_else = attr_val(e, b"Type").as_deref() == Some("E");
                         let d = attr_val(e, b"Disabled")
                             .as_deref()
                             .is_some_and(|v| v == "1" || v.eq_ignore_ascii_case("Y"));
-                        if skipped_block_depth > 0 || d {
-                            skipped_block_depth += 1;
+                        if is_else {
+                            // Gene - Dec 26, 2026: Block Else switches sibling branch instead of pushing a second nesting level
+                            if let Some(top) = block_skip_stack.last_mut() {
+                                *top = d;
+                            }
+                            skipped_block_depth = block_skip_stack.iter().filter(|&&s| s).count();
+                        } else {
+                            block_skip_stack.push(d);
+                            skipped_block_depth = block_skip_stack.iter().filter(|&&s| s).count();
                         }
                     }
                     b"END_BLK" if in_logic_unit => {
-                        if skipped_block_depth > 0 {
-                            skipped_block_depth -= 1;
-                        }
+                        block_skip_stack.pop();
+                        skipped_block_depth = block_skip_stack.iter().filter(|&&s| s).count();
                     }
                     b"Argument" if cur_call.is_none() && cur_invoke.is_some() => {
                         if let Some(ref mut inv) = cur_invoke {
@@ -986,17 +1041,24 @@ fn parse_prg_xml(xml: &str) -> Result<Vec<RawTask>, String> {
                         link_stack.push(lnk);
                     }
                 }
+                b"END_LINK" if in_logic_unit && lu_level == "R" && lu_type == "M" => {
+                    link_stack.pop();
+                }
                 b"BLOCK" if cur_block.is_some() => {
-                    if let Some(skip_blk) = cur_block.take() {
-                        if skipped_block_depth > 0 || skip_blk {
-                            skipped_block_depth += 1;
+                    if let Some((skip_blk, is_else)) = cur_block.take() {
+                        if is_else {
+                            if let Some(top) = block_skip_stack.last_mut() {
+                                *top = skip_blk;
+                            }
+                        } else {
+                            block_skip_stack.push(skip_blk);
                         }
+                        skipped_block_depth = block_skip_stack.iter().filter(|&&s| s).count();
                     }
                 }
                 b"END_BLK" if in_logic_unit => {
-                    if skipped_block_depth > 0 {
-                        skipped_block_depth -= 1;
-                    }
+                    block_skip_stack.pop();
+                    skipped_block_depth = block_skip_stack.iter().filter(|&&s| s).count();
                 }
                 b"Select" if cur_select.is_some() => {
                     if let (Some(t), Some(sel)) = (stack.last_mut(), cur_select.take()) {
@@ -1094,6 +1156,7 @@ fn parse_prg_xml(xml: &str) -> Result<Vec<RawTask>, String> {
                     lu_disabled = false;
                     lu_always_false = false;
                     skipped_block_depth = 0;
+                    block_skip_stack.clear();
                     cur_block = None;
                     link_stack.clear();
                 }
@@ -1141,7 +1204,7 @@ fn handle_inner_tag(
     lu_type: &mut String,
     lu_disabled: &mut bool,
     lu_always_false: &mut bool,
-    cur_block: &mut Option<bool>,
+    cur_block: &mut Option<(bool, bool)>,
     cur_sel_disabled: &mut bool,
     cur_upd_parent_depth: &mut usize,
     in_pending_link: bool,
@@ -1285,7 +1348,7 @@ fn handle_inner_tag(
                 _ => {}
             }
         }
-        if let Some(ref mut skip_blk) = cur_block {
+        if let Some((ref mut skip_blk, _)) = cur_block {
             match tag.as_ref() {
                 b"Condition" => {
                     if attr_val(e, b"val")
@@ -1786,14 +1849,15 @@ fn walk_task<'a>(
 
     // Direct SQL statements
     for stmt in &task.sql_stmts {
-        let upper = stmt.to_ascii_uppercase();
-        let acc = if upper.contains("INSERT") || upper.contains("UPDATE") || upper.contains("DELETE") {
+        // Gene - Dec 26, 2026: Strip comments and strings and use word boundaries for Direct SQL write detection
+        let cleaned = strip_sql_comments_and_strings(stmt);
+        let acc = if direct_sql_dml_re().is_match(&cleaned) {
             "W"
         } else {
             "R"
         };
         let mut matched_tids: HashSet<i64> = HashSet::new();
-        for caps in direct_sql_table_re().captures_iter(stmt) {
+        for caps in direct_sql_table_re().captures_iter(&cleaned) {
             let tbl_name = caps[1].to_ascii_lowercase();
             if let Some(&tid) = ds.table_id_by_lower_name.get(&tbl_name) {
                 matched_tids.insert(tid);
@@ -1810,7 +1874,6 @@ fn walk_task<'a>(
         }
         // Gene - Dec 22, 2026: Extract column references and UPDATE SET / INSERT target writes from Direct SQL
         if !matched_tids.is_empty() {
-            let cleaned = strip_sql_single_quoted(stmt);
             let tokens: HashSet<String> = sql_ident_re()
                 .find_iter(&cleaned)
                 .map(|m| m.as_str().to_ascii_lowercase())
@@ -2033,7 +2096,8 @@ fn walk_task<'a>(
                     break;
                 };
                 if let Some(var_fid) = arg.variable_fid {
-                    if let Some(r) = resolve_ref(ancestor_stack, 0, var_fid) {
+                    // Gene - Dec 26, 2026: Respect arg.parent_depth when binding subtask arguments from ancestor tasks
+                    if let Some(r) = resolve_ref(ancestor_stack, arg.parent_depth, var_fid) {
                         if r.resolution == "direct" {
                             entry.entry(child_pfid).or_insert((r.table_id, r.col_id));
                         }
@@ -2211,7 +2275,8 @@ pub fn scan_programs_parallel(
         all_unused: bool,
     }
     let mut col_usage_buckets: HashMap<(i64, i64, i64), ColUsageBucket> = HashMap::new();
-    let mut seen_table_usages: HashSet<(i64, i64, String, String)> = HashSet::new();
+    // Gene - Dec 26, 2026: Map deduplicated table_usages to their index so WRITE upgrades READ on the same task/kind
+    let mut seen_table_usages: HashMap<(i64, i64, String, String), usize> = HashMap::new();
     let mut table_usages: Vec<OutTableUsage> = Vec::new();
     // Gene - Dec 19, 2026: Index included programs so program_calls only reference active scanned programs
     let mut included_meta_by_id: HashMap<i64, &ProgramMeta> = HashMap::new();
@@ -2300,7 +2365,13 @@ pub fn scan_programs_parallel(
 
         for u in &file_res.table_usages {
             let key = (u.table_id, meta.program_id, u.task_path.clone(), u.usage_kind.clone());
-            if seen_table_usages.insert(key) {
+            if let Some(&existing_idx) = seen_table_usages.get(&key) {
+                if u.access_mode == "W" && table_usages[existing_idx].access_mode != "W" {
+                    table_usages[existing_idx].access_mode = "W".to_string();
+                }
+            } else {
+                let idx = table_usages.len();
+                seen_table_usages.insert(key, idx);
                 let tname = ds.table_by_id.get(&u.table_id).map(|&i| ds.tables[i].name.clone()).unwrap_or_default();
                 table_usages.push(OutTableUsage {
                     table_xml_id: u.table_id,
@@ -2331,14 +2402,15 @@ pub fn scan_programs_parallel(
             });
             bucket.via_kinds.insert(l.via.clone());
             bucket.link_modes.insert(l.link_mode.clone());
-            if l.match_kind == "exact" || l.match_kind == "init" {
-                bucket.exact_count += 1;
-            } else {
-                bucket.range_count += 1;
-            }
             bucket.program_ids.insert(meta.program_id);
             let ukey = (meta.program_id, l.task_path.clone(), l.via.clone(), l.link_mode.clone());
+            // Gene - Dec 26, 2026: Count exact/range only on deduplicated usages so exact_count + range_count == occurrence_count
             if bucket.seen_usage_keys.insert(ukey) {
+                if l.match_kind == "exact" || l.match_kind == "init" {
+                    bucket.exact_count += 1;
+                } else {
+                    bucket.range_count += 1;
+                }
                 bucket.usages.push(OutLinkUsage {
                     program_id: meta.program_id,
                     program_name: meta.name.clone(),
@@ -3005,5 +3077,121 @@ mod tests {
         let (kc2, wc2) = find_all(20, 2);
         assert!(kc2.contains("init"));
         assert!(wc2);
+    }
+
+    // Gene - Dec 26, 2026: verify Block Else, empty Expression placeholder, Direct SQL read vs write, END_LINK end tag, and grandparent arg depth
+    #[test]
+    fn handles_block_else_empty_expression_direct_sql_comments_and_grandparent_args() {
+        let ds_xml = r#"
+        <Application>
+          <DataSourceRepository>
+            <DataObjects>
+              <DataObject id="10" name="dJobs" PhysicalName="dJobs">
+                <Columns>
+                  <Column id="1" name="jobID"><PropertyList model="FIELD"><Model attr_obj="FIELD_NUMERIC"/><DbColumnName val="jobID"/></PropertyList></Column>
+                  <Column id="2" name="last_updated_at"><PropertyList model="FIELD"><Model attr_obj="FIELD_ALPHA"/><DbColumnName val="last_updated_at"/></PropertyList></Column>
+                  <Column id="3" name="is_deleted"><PropertyList model="FIELD"><Model attr_obj="FIELD_LOGICAL"/><DbColumnName val="is_deleted"/></PropertyList></Column>
+                </Columns>
+                <Indexes>
+                  <Index id="1" name="pk_jobs"><Mode val="S"/><Primary val="Y"/><Segments><Segment><Column val="1"/><Order val="A"/></Segment></Segments></Index>
+                </Indexes>
+              </DataObject>
+              <DataObject id="20" name="dTasks" PhysicalName="dTasks">
+                <Columns>
+                  <Column id="1" name="taskJobID"><PropertyList model="FIELD"><Model attr_obj="FIELD_NUMERIC"/><DbColumnName val="taskJobID"/></PropertyList></Column>
+                </Columns>
+              </DataObject>
+            </DataObjects>
+          </DataSourceRepository>
+        </Application>"#;
+        let ds = parse_datasources_str(ds_xml, &HashMap::new()).unwrap();
+
+        let prg_xml = r#"
+        <Application>
+          <ProgramsRepository>
+            <Programs>
+              <Task>
+                <Header Description="Edge Cases" ISN_2="1"/>
+                <Information><DB comp="-1" obj="10"/><InitialMode val="E"/></Information>
+                <SQL_FORM DB="MyFlo">
+                  <SQL_STMT_U val="SELECT jobID, last_updated_at, is_deleted FROM dJobs -- UPDATE dJobs SET is_deleted=1"/>
+                </SQL_FORM>
+                <TaskLogic>
+                  <LogicUnit>
+                    <Level val="R"/><Type val="M"/>
+                    <LogicLines>
+                      <LogicLine><Select FieldID="1"><Column val="1"/><Type val="R"/></Select></LogicLine>
+                      <LogicLine><LNK Mode="R"><DB comp="-1" obj="20"/></LNK></LogicLine>
+                      <LogicLine><Select FieldID="2"><Column val="1"/><Type val="R"/><Locate MIN="2" MAX="2"/></Select></LogicLine>
+                      <LogicLine><END_LINK></END_LINK></LogicLine>
+                    </LogicLines>
+                  </LogicUnit>
+                  <LogicUnit>
+                    <Level val="R"/><Type val="S"/>
+                    <LogicLines>
+                      <LogicLine><BLOCK Type="I"><Condition val="N"/></BLOCK></LogicLine>
+                      <LogicLine><CallTask><OperationType val="P"/><TaskID comp="-1" obj="777"/></CallTask></LogicLine>
+                      <LogicLine><BLOCK Type="E"></BLOCK></LogicLine>
+                      <LogicLine><CallTask><OperationType val="P"/><TaskID comp="-1" obj="888"/></CallTask></LogicLine>
+                      <LogicLine><END_BLK/></LogicLine>
+                      <LogicLine><CallTask><OperationType val="P"/><TaskID comp="-1" obj="999"/></CallTask></LogicLine>
+                    </LogicLines>
+                  </LogicUnit>
+                </TaskLogic>
+                <Expressions>
+                  <Expression id="1"/>
+                  <Expression id="2"><ExpSyntax val="{0,1}"/></Expression>
+                </Expressions>
+                <Task>
+                  <Header Description="MidTask" ISN_2="2"/>
+                  <TaskLogic>
+                    <LogicUnit>
+                      <Level val="R"/><Type val="S"/>
+                      <LogicLines>
+                        <LogicLine>
+                          <CallTask>
+                            <OperationType val="T"/>
+                            <TaskID comp="-1" obj="3"/>
+                            <Arguments><Argument><Variable val="1"/><Parent val="1"/></Argument></Arguments>
+                          </CallTask>
+                        </LogicLine>
+                      </LogicLines>
+                    </LogicUnit>
+                  </TaskLogic>
+                  <Task>
+                    <Header Description="LeafTask" ISN_2="3"/>
+                    <Information><DB comp="-1" obj="20"/><InitialMode val="E"/></Information>
+                    <TaskLogic>
+                      <LogicUnit>
+                        <Level val="R"/><Type val="M"/>
+                        <LogicLines>
+                          <LogicLine><Select FieldID="1"><Column val="1"/><Type val="V"/><IsParameter val="Y"/></Select></LogicLine>
+                          <LogicLine><Select FieldID="2"><Column val="1"/><Type val="R"/><Range MIN="1" MAX="1"/></Select></LogicLine>
+                        </LogicLines>
+                      </LogicUnit>
+                    </TaskLogic>
+                    <Expressions>
+                      <Expression id="1"><ExpSyntax val="{0,1}"/></Expression>
+                    </Expressions>
+                  </Task>
+                </Task>
+              </Task>
+            </Programs>
+          </ProgramsRepository>
+        </Application>"#;
+
+        let res = scan_prg_str(prg_xml, false, false, &ds);
+        // Direct SQL SELECT with last_updated_at / is_deleted and commented UPDATE must be Read ("R")
+        let dsql = res.table_usages.iter().find(|u| u.usage_kind == "direct_sql" && u.table_id == 10).unwrap();
+        assert_eq!(dsql.access_mode, "R");
+        // Block If(N) skipped 777; Block Else ran 888; after single END_BLK, 999 also ran
+        let pids: HashSet<i64> = res.prog_calls.iter().filter_map(|c| c.target_program_id).collect();
+        assert!(!pids.contains(&777));
+        assert!(pids.contains(&888));
+        assert!(pids.contains(&999));
+        // Empty <Expression id="1"/> preserved index 2 for {0,1} locate link dJobs.jobID -> dTasks.taskJobID
+        assert!(res.links.iter().any(|l| l.from_table_id == 10 && l.from_col_id == 1 && l.to_table_id == 20 && l.to_col_id == 1 && l.via == "locate"));
+        // Grandparent arg (<Parent val="1"/>) bound into LeafTask range link dJobs.jobID -> dTasks.taskJobID
+        assert!(res.links.iter().any(|l| l.from_table_id == 10 && l.from_col_id == 1 && l.to_table_id == 20 && l.to_col_id == 1 && l.via == "range"));
     }
 }

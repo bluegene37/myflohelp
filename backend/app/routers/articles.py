@@ -239,33 +239,108 @@ def _serialize_articles_batch(
 
 
 def get_article_row(conn: sqlite3.Connection, slug_or_id: str) -> sqlite3.Row | None:
+    # Gene - Dec 26, 2026: Support numeric slugs cleanly (try id match first, then fallback to exact slug)
     if slug_or_id.isdigit():
-        cond = "a.id = ?"
-        param: Any = int(slug_or_id)
-    else:
-        cond = "a.slug = ?"
-        param = slug_or_id
+        row = conn.execute(
+            """
+            SELECT a.*, c.name AS category_name, c.slug AS category_slug
+            FROM articles a
+            LEFT JOIN categories c ON c.id = a.category_id
+            WHERE a.id = ?
+            """,
+            (int(slug_or_id),),
+        ).fetchone()
+        if row:
+            return row
     return conn.execute(
-        f"""
+        """
         SELECT a.*, c.name AS category_name, c.slug AS category_slug
         FROM articles a
         LEFT JOIN categories c ON c.id = a.category_id
-        WHERE {cond}
+        WHERE a.slug = ?
         """,
-        (param,),
+        (slug_or_id,),
     ).fetchone()
 
 
+# Gene - Dec 26, 2026: Resolve an article by ID, current slug, or historical renamed slug redirect
+def resolve_article_with_redirect(
+    conn: sqlite3.Connection, slug_or_id: str
+) -> tuple[sqlite3.Row | None, str | None]:
+    row = get_article_row(conn, slug_or_id)
+    if row is not None:
+        return row, None
+    redir = conn.execute(
+        "SELECT article_id FROM article_slug_redirects WHERE old_slug = ?",
+        (slug_or_id,),
+    ).fetchone()
+    if not redir:
+        return None, None
+    target = get_article_row(conn, str(redir["article_id"]))
+    if not target:
+        return None, None
+    return target, slug_or_id
+
+
+def _record_slug_redirect(conn: sqlite3.Connection, article_id: int, old_slug: str, new_slug: str, now: str) -> None:
+    """Persist old_slug -> article_id redirect on rename and clear any stale redirect matching new_slug."""
+    old_clean = (old_slug or "").strip()
+    new_clean = (new_slug or "").strip()
+    if new_clean:
+        conn.execute("DELETE FROM article_slug_redirects WHERE old_slug = ?", (new_clean,))
+    if old_clean and new_clean and old_clean != new_clean:
+        conn.execute(
+            """
+            INSERT INTO article_slug_redirects (old_slug, article_id, created_at)
+            VALUES (?, ?, ?)
+            ON CONFLICT(old_slug) DO UPDATE SET article_id = excluded.article_id, created_at = excluded.created_at
+            """,
+            (old_clean, article_id, now),
+        )
+
+
+def _validate_article_fk_refs(
+    conn: sqlite3.Connection,
+    *,
+    article_id: int | None,
+    category_id: int | None,
+    superseded_by_id: int | None,
+    companion_article_id: int | None,
+) -> None:
+    """Validate optional foreign-key references upfront so bad IDs return 400 instead of 500."""
+    if category_id is not None:
+        if not conn.execute("SELECT 1 FROM categories WHERE id = ?", (category_id,)).fetchone():
+            raise HTTPException(status_code=400, detail="Category not found")
+    if superseded_by_id is not None:
+        if article_id is not None and superseded_by_id == article_id:
+            raise HTTPException(status_code=400, detail="An article cannot supersede itself")
+        if not conn.execute("SELECT 1 FROM articles WHERE id = ?", (superseded_by_id,)).fetchone():
+            raise HTTPException(status_code=400, detail="Superseded-by article not found")
+    if companion_article_id is not None:
+        if article_id is not None and companion_article_id == article_id:
+            raise HTTPException(status_code=400, detail="An article cannot be its own companion guide")
+        if not conn.execute("SELECT 1 FROM articles WHERE id = ?", (companion_article_id,)).fetchone():
+            raise HTTPException(status_code=400, detail="Companion article not found")
+
+
 # Gene - Dec, 25, 2026: normalize review/schedule dates and evaluate broken doc/media links
-_DOC_LINK_RE = re.compile(r"/docs/([A-Za-z0-9][A-Za-z0-9\-_]*)")
+# Gene - Dec 26, 2026: Capture optional #anchor fragments and strip fenced/inline code before scanning /docs/ links
+_DOC_LINK_RE = re.compile(r"/docs/([A-Za-z0-9][A-Za-z0-9\-_]*)(?:#([A-Za-z0-9\-_]+))?")
 _MEDIA_LINK_RE = re.compile(r"/media/([A-Za-z0-9._-]+)")
+_FENCED_CODE_RE = re.compile(r"```[\s\S]*?```")
+_INLINE_CODE_RE = re.compile(r"`[^`\n]+`")
+_ISO_DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:\d{2}(?::\d{2})?(?:Z|[+-]\d{2}:?\d{2})?)?$")
 
 
 def _clean_optional_date(val: str | None) -> str | None:
     if val is None:
         return None
     s = str(val).strip()
-    return s or None
+    if not s:
+        return None
+    if not _ISO_DATE_RE.match(s):
+        raise HTTPException(status_code=400, detail=f"Invalid ISO date/time format: '{s}'")
+    return s
 
 
 def _is_review_overdue(review_due_at: str | None) -> bool:
@@ -275,6 +350,11 @@ def _is_review_overdue(review_due_at: str | None) -> bool:
     return str(review_due_at)[:10] <= today
 
 
+def _strip_code_from_md(content_md: str) -> str:
+    stripped = _FENCED_CODE_RE.sub(" ", content_md or "")
+    return _INLINE_CODE_RE.sub(" ", stripped)
+
+
 def _evaluate_article_health(
     conn: sqlite3.Connection,
     *,
@@ -282,19 +362,72 @@ def _evaluate_article_health(
     summary: str,
     content_md: str,
     review_due_at: str | None,
-    existing_slugs: set[str] | None = None,
+    allowed_audiences: list[str] | None = None,
+    article_meta_by_slug: dict[str, dict[str, Any]] | None = None,
+    redirect_slugs: set[str] | None = None,
     existing_media: set[str] | None = None,
 ) -> dict[str, Any]:
     settings = get_settings()
-    if existing_slugs is None:
-        existing_slugs = {str(r["slug"]) for r in conn.execute("SELECT slug FROM articles").fetchall()}
+    # Gene - Dec 26, 2026: Scope slug lookup to caller's allowed audiences so check-health cannot act as a restricted-slug oracle
+    if article_meta_by_slug is None:
+        if allowed_audiences:
+            ph = ",".join("?" for _ in allowed_audiences)
+            art_rows = conn.execute(
+                f"SELECT slug, status, audience, toc_json FROM articles WHERE audience IN ({ph})",
+                allowed_audiences,
+            ).fetchall()
+        else:
+            art_rows = conn.execute("SELECT slug, status, audience, toc_json FROM articles").fetchall()
+        article_meta_by_slug = {}
+        for ar in art_rows:
+            try:
+                toc_ids = {str(h.get("id") or "") for h in json.loads(ar["toc_json"] or "[]") if isinstance(h, dict)}
+            except json.JSONDecodeError:
+                toc_ids = set()
+            article_meta_by_slug[str(ar["slug"])] = {
+                "status": ar["status"],
+                "audience": ar["audience"],
+                "toc_ids": toc_ids,
+            }
+    if redirect_slugs is None:
+        if allowed_audiences:
+            ph = ",".join("?" for _ in allowed_audiences)
+            redirect_slugs = {
+                str(r["old_slug"])
+                for r in conn.execute(
+                    f"""
+                    SELECT r.old_slug FROM article_slug_redirects r
+                    JOIN articles a ON a.id = r.article_id
+                    WHERE a.audience IN ({ph})
+                    """,
+                    allowed_audiences,
+                ).fetchall()
+            }
+        else:
+            redirect_slugs = {
+                str(r["old_slug"]) for r in conn.execute("SELECT old_slug FROM article_slug_redirects").fetchall()
+            }
     if existing_media is None:
         existing_media = {str(r["storage_path"]) for r in conn.execute("SELECT storage_path FROM media_assets").fetchall()}
 
-    referenced_docs = sorted(set(_DOC_LINK_RE.findall(content_md or "")))
-    broken_doc_links = [slug for slug in referenced_docs if slug not in existing_slugs]
+    scannable_md = _strip_code_from_md(content_md or "")
+    doc_matches = sorted(set(_DOC_LINK_RE.findall(scannable_md)))
+    broken_doc_links: list[str] = []
+    broken_anchors: list[str] = []
+    unpublished_doc_links: list[str] = []
+    for slug, anchor in doc_matches:
+        meta = article_meta_by_slug.get(slug)
+        if meta is None:
+            if slug in redirect_slugs:
+                continue
+            broken_doc_links.append(slug)
+        else:
+            if meta["status"] != "published":
+                unpublished_doc_links.append(f"{slug} ({meta['status']})")
+            if anchor and meta["toc_ids"] and anchor not in meta["toc_ids"]:
+                broken_anchors.append(f"{slug}#{anchor}")
 
-    referenced_media = sorted(set(_MEDIA_LINK_RE.findall(content_md or "")))
+    referenced_media = sorted(set(_MEDIA_LINK_RE.findall(scannable_md)))
     missing_media: list[str] = []
     for rel in referenced_media:
         on_disk = (settings.media_dir / rel).is_file()
@@ -304,10 +437,14 @@ def _evaluate_article_health(
     missing_summary = not bool((summary or "").strip())
     review_overdue = _is_review_overdue(review_due_at)
     issues: list[dict[str, str]] = []
-    for slug in broken_doc_links:
+    for slug in sorted(set(broken_doc_links)):
         issues.append({"kind": "broken_link", "severity": "error", "message": f"Broken internal link: /docs/{slug}"})
     for rel in missing_media:
         issues.append({"kind": "missing_media", "severity": "error", "message": f"Missing media file: /media/{rel}"})
+    for ref in sorted(set(broken_anchors)):
+        issues.append({"kind": "broken_anchor", "severity": "warning", "message": f"Missing section anchor: /docs/{ref}"})
+    for ref in sorted(set(unpublished_doc_links)):
+        issues.append({"kind": "unpublished_link", "severity": "warning", "message": f"Links to non-published guide: /docs/{ref}"})
     if missing_summary:
         issues.append({"kind": "missing_summary", "severity": "warning", "message": "Summary is empty (shown on search cards)."})
     if review_overdue:
@@ -317,7 +454,9 @@ def _evaluate_article_health(
 
     return {
         "ok": len(broken_doc_links) == 0 and len(missing_media) == 0,
-        "broken_doc_links": broken_doc_links,
+        "broken_doc_links": sorted(set(broken_doc_links)),
+        "broken_anchors": sorted(set(broken_anchors)),
+        "unpublished_doc_links": sorted(set(unpublished_doc_links)),
         "missing_media": missing_media,
         "missing_summary": missing_summary,
         "review_overdue": review_overdue,
@@ -613,6 +752,7 @@ def check_article_health(
         summary=body.summary,
         content_md=body.content_md,
         review_due_at=_clean_optional_date(body.review_due_at),
+        allowed_audiences=allowed_audiences_for_user(user),
     )
 
 
@@ -627,7 +767,7 @@ def studio_content_health(
     rows = conn.execute(
         f"""
         SELECT a.id, a.slug, a.title, a.summary, a.status, a.audience, a.content_md,
-               a.review_due_at, a.scheduled_publish_at, a.updated_at,
+               a.review_due_at, a.scheduled_publish_at, a.updated_at, a.toc_json,
                COALESCE(c.name, 'General') AS category_name
         FROM articles a
         LEFT JOIN categories c ON c.id = a.category_id
@@ -636,8 +776,48 @@ def studio_content_health(
         """,
         (*allowed,),
     ).fetchall()
-    existing_slugs = {str(r["slug"]) for r in conn.execute("SELECT slug FROM articles").fetchall()}
-    existing_media = {str(r["storage_path"]) for r in conn.execute("SELECT storage_path FROM media_assets").fetchall()}
+    all_allowed_slugs = conn.execute(
+        f"SELECT slug, status, audience, toc_json FROM articles WHERE audience IN ({ph})",
+        (*allowed,),
+    ).fetchall()
+    article_meta_by_slug: dict[str, dict[str, Any]] = {}
+    for ar in all_allowed_slugs:
+        try:
+            toc_ids = {str(h.get("id") or "") for h in json.loads(ar["toc_json"] or "[]") if isinstance(h, dict)}
+        except json.JSONDecodeError:
+            toc_ids = set()
+        article_meta_by_slug[str(ar["slug"])] = {
+            "status": ar["status"],
+            "audience": ar["audience"],
+            "toc_ids": toc_ids,
+        }
+    redirect_slugs = {
+        str(r["old_slug"])
+        for r in conn.execute(
+            f"""
+            SELECT r.old_slug FROM article_slug_redirects r
+            JOIN articles a ON a.id = r.article_id
+            WHERE a.audience IN ({ph})
+            """,
+            (*allowed,),
+        ).fetchall()
+    }
+    media_rows = conn.execute(
+        f"""
+        SELECT m.storage_path, m.size_bytes
+        FROM media_assets m
+        LEFT JOIN categories c ON c.id = m.category_id
+        WHERE c.default_audience IS NULL OR c.default_audience IN ({ph})
+        """,
+        (*allowed,),
+    ).fetchall()
+    existing_media = {str(r["storage_path"]) for r in media_rows}
+
+    referenced_media_all: set[str] = set()
+    for mr in conn.execute("SELECT content_md FROM articles").fetchall():
+        referenced_media_all.update(_MEDIA_LINK_RE.findall(mr["content_md"] or ""))
+    orphan_media_count = sum(1 for r in media_rows if str(r["storage_path"]) not in referenced_media_all)
+    orphan_media_bytes = sum(int(r["size_bytes"] or 0) for r in media_rows if str(r["storage_path"]) not in referenced_media_all)
 
     broken_links_articles = 0
     missing_media_articles = 0
@@ -652,7 +832,9 @@ def studio_content_health(
             summary=r["summary"],
             content_md=r["content_md"],
             review_due_at=r["review_due_at"],
-            existing_slugs=existing_slugs,
+            allowed_audiences=allowed,
+            article_meta_by_slug=article_meta_by_slug,
+            redirect_slugs=redirect_slugs,
             existing_media=existing_media,
         )
         if res["broken_doc_links"]:
@@ -686,6 +868,8 @@ def studio_content_health(
             "missing_media_articles": missing_media_articles,
             "overdue_review_articles": overdue_review_articles,
             "missing_summary_articles": missing_summary_articles,
+            "orphan_media_count": orphan_media_count,
+            "orphan_media_bytes": orphan_media_bytes,
         },
         "items": flagged[:100],
     }
@@ -702,7 +886,8 @@ def get_article(
     conn=Depends(get_db),
 ):
     promote_due_scheduled_articles(conn)
-    row = get_article_row(conn, slug_or_id)
+    # Gene - Dec 26, 2026: Resolve renamed slugs seamlessly via article_slug_redirects
+    row, redirected_from = resolve_article_with_redirect(conn, slug_or_id)
     if not row:
         raise HTTPException(status_code=404, detail="Article not found")
     if not can_view_article(user, row):
@@ -714,6 +899,9 @@ def get_article(
         conn.execute("UPDATE articles SET view_count = view_count + 1 WHERE id = ?", (row["id"],))
         row = get_article_row(conn, str(row["id"]))
     payload = serialize_article(conn, row, user, include_content=True)
+    if redirected_from:
+        payload["redirected_from"] = redirected_from
+        payload["canonical_slug"] = row["slug"]
     # Gene - Dec, 25, 2026: attach reading time, prev/next sibling links, and related guides
     allowed = allowed_audiences_for_user(user)
     prev_art, next_art = _fetch_prev_next_articles(conn, row, allowed)
@@ -742,8 +930,17 @@ def create_article(body: ArticleCreateRequest, request: Request, user=Depends(re
     ensure_can_access_audience(user, body.audience)
     if body.status in ("published", "archived") and not has_permission(user, "articles.publish"):
         raise HTTPException(status_code=403, detail="Missing required permission: articles.publish")
+    # Gene - Dec 26, 2026: Validate FK references upfront before INSERT
+    _validate_article_fk_refs(
+        conn,
+        article_id=None,
+        category_id=body.category_id,
+        superseded_by_id=body.superseded_by_id,
+        companion_article_id=body.companion_article_id,
+    )
     now = utc_now_iso()
     slug = _unique_slug(conn, body.slug or body.title)
+    conn.execute("DELETE FROM article_slug_redirects WHERE old_slug = ?", (slug,))
     pub_at = now if body.status == "published" else None
     review_due = _clean_optional_date(body.review_due_at)
     sched_pub = None if body.status in ("published", "archived") else _clean_optional_date(body.scheduled_publish_at)
@@ -898,16 +1095,24 @@ def update_article(article_id: int, body: ArticleUpdateRequest, request: Request
     title = body.title.strip() if body.title is not None else existing["title"]
     slug = _unique_slug(conn, body.slug, exclude_id=article_id) if body.slug else existing["slug"]
     summary = body.summary.strip() if body.summary is not None else existing["summary"]
-    category_id = body.category_id if body.category_id is not None else existing["category_id"]
+    # Gene - Dec 26, 2026: Support explicitly clearing nullable fields to null via model_fields_set and validate FK refs
+    category_id = body.category_id if "category_id" in body.model_fields_set else existing["category_id"]
     audience = body.audience if body.audience is not None else existing["audience"]
     doc_type = body.doc_type if body.doc_type is not None else existing["doc_type"]
     new_status = body.status if body.status is not None else existing["status"]
     content_md = body.content_md if body.content_md is not None else existing["content_md"]
     tags_json = json.dumps(body.tags) if body.tags is not None else existing["tags_json"]
     version_label = body.version_label if body.version_label is not None else existing["version_label"]
-    source_year = body.source_year if body.source_year is not None else existing["source_year"]
-    companion_id = body.companion_article_id if body.companion_article_id is not None else existing["companion_article_id"]
-    superseded_id = body.superseded_by_id if body.superseded_by_id is not None else existing["superseded_by_id"]
+    source_year = body.source_year if "source_year" in body.model_fields_set else existing["source_year"]
+    companion_id = body.companion_article_id if "companion_article_id" in body.model_fields_set else existing["companion_article_id"]
+    superseded_id = body.superseded_by_id if "superseded_by_id" in body.model_fields_set else existing["superseded_by_id"]
+    _validate_article_fk_refs(
+        conn,
+        article_id=article_id,
+        category_id=category_id,
+        superseded_by_id=superseded_id,
+        companion_article_id=companion_id,
+    )
 
     if "review_due_at" in body.model_fields_set:
         review_due = _clean_optional_date(body.review_due_at)
@@ -957,6 +1162,8 @@ def update_article(article_id: int, body: ArticleUpdateRequest, request: Request
             next_edit_version, review_due, sched_pub, article_id,
         ),
     )
+    # Gene - Dec 26, 2026: Preserve old slug as automatic redirect when an article slug is renamed
+    _record_slug_redirect(conn, article_id, existing["slug"], slug, now)
 
     # Gene - Dec 22, 2026: Snapshot existing screen keys before replacement for field-level audit diff
     before_screen_keys: list[str] = []
@@ -1107,10 +1314,26 @@ def transition_article_status(article_id: int, body: ArticleStatusRequest, reque
     now = utc_now_iso()
     pub_at = existing["published_at"] or (now if body.status == "published" else None)
     sup_id = body.superseded_by_id if body.status == "archived" else existing["superseded_by_id"]
+    _validate_article_fk_refs(
+        conn,
+        article_id=article_id,
+        category_id=None,
+        superseded_by_id=sup_id,
+        companion_article_id=None,
+    )
+    # Gene - Dec 26, 2026: Clear scheduled_publish_at on manual publish/archive and increment edit_version
+    next_sched = None if body.status in ("published", "archived") else (
+        existing["scheduled_publish_at"] if "scheduled_publish_at" in existing.keys() else None
+    )
 
     conn.execute(
-        "UPDATE articles SET status = ?, superseded_by_id = ?, published_at = ?, updated_by_id = ?, updated_at = ? WHERE id = ?",
-        (body.status, sup_id, pub_at, user["id"], now, article_id),
+        """
+        UPDATE articles
+        SET status = ?, superseded_by_id = ?, published_at = ?, scheduled_publish_at = ?,
+            edit_version = COALESCE(edit_version, 1) + 1, updated_by_id = ?, updated_at = ?
+        WHERE id = ?
+        """,
+        (body.status, sup_id, pub_at, next_sched, user["id"], now, article_id),
     )
     sync_article_fts(conn, article_id)
     row = get_article_row(conn, str(article_id))
@@ -1309,9 +1532,18 @@ def bulk_article_action(body: ArticleBulkActionRequest, request: Request, user=D
 
         next_status = {"publish": "published", "draft": "draft", "archive": "archived"}[body.action]
         pub_at = existing["published_at"] or (now if next_status == "published" else None)
+        # Gene - Dec 26, 2026: Clear scheduled_publish_at on publish/archive and increment edit_version during bulk transitions
+        next_sched = None if next_status in ("published", "archived") else (
+            existing["scheduled_publish_at"] if "scheduled_publish_at" in existing.keys() else None
+        )
         conn.execute(
-            "UPDATE articles SET status = ?, published_at = ?, updated_by_id = ?, updated_at = ? WHERE id = ?",
-            (next_status, pub_at, user["id"], now, aid),
+            """
+            UPDATE articles
+            SET status = ?, published_at = ?, scheduled_publish_at = ?,
+                edit_version = COALESCE(edit_version, 1) + 1, updated_by_id = ?, updated_at = ?
+            WHERE id = ?
+            """,
+            (next_status, pub_at, next_sched, user["id"], now, aid),
         )
         sync_article_fts(conn, aid)
         # Gene - Dec 22, 2026: Log per-article status diff so bulk actions appear in record history
@@ -1387,8 +1619,9 @@ def rollback_revision(article_id: int, revision_id: int, request: Request, user=
         raise HTTPException(status_code=404, detail="Revision not found")
 
     now = utc_now_iso()
+    # Gene - Dec 26, 2026: Increment edit_version on revision rollback so open editor sessions detect the change
     conn.execute(
-        "UPDATE articles SET title = ?, updated_by_id = ?, updated_at = ? WHERE id = ?",
+        "UPDATE articles SET title = ?, edit_version = COALESCE(edit_version, 1) + 1, updated_by_id = ?, updated_at = ? WHERE id = ?",
         (rev["title"], user["id"], now, article_id),
     )
     save_article_content_and_sync(conn, article_id, rev["content_md"])
@@ -1435,6 +1668,85 @@ def rollback_revision(article_id: int, revision_id: int, request: Request, user=
         details={"revision_id": revision_id, "revision_number": rev["revision_number"], "changes": rollback_changes},
     )
     return serialize_article(conn, row, user, include_content=True)
+
+
+# Gene - Dec 26, 2026: Manage slug redirect history and one-click Mark Reviewed lifecycle cadence
+@router.get("/articles/{article_id}/redirects")
+def list_article_redirects(article_id: int, user=Depends(require_staff), conn=Depends(get_db)):
+    existing = conn.execute("SELECT id, audience FROM articles WHERE id = ?", (article_id,)).fetchone()
+    if not existing:
+        raise HTTPException(status_code=404, detail="Article not found")
+    ensure_can_access_audience(user, existing["audience"])
+    rows = conn.execute(
+        "SELECT old_slug, article_id, created_at FROM article_slug_redirects WHERE article_id = ? ORDER BY created_at DESC",
+        (article_id,),
+    ).fetchall()
+    return {"items": [dict(r) for r in rows]}
+
+
+@router.delete("/articles/{article_id}/redirects/{old_slug}")
+def delete_article_redirect(
+    article_id: int,
+    old_slug: str,
+    user=Depends(require_permission("articles.create_edit")),
+    conn=Depends(get_db),
+):
+    existing = conn.execute("SELECT id, audience FROM articles WHERE id = ?", (article_id,)).fetchone()
+    if not existing:
+        raise HTTPException(status_code=404, detail="Article not found")
+    ensure_can_access_audience(user, existing["audience"])
+    res = conn.execute(
+        "DELETE FROM article_slug_redirects WHERE article_id = ? AND old_slug = ?",
+        (article_id, old_slug),
+    )
+    if res.rowcount == 0:
+        raise HTTPException(status_code=404, detail="Redirect not found")
+    return {"ok": True, "deleted_slug": old_slug}
+
+
+@router.post("/articles/{article_id}/mark-reviewed")
+def mark_article_reviewed(
+    article_id: int,
+    request: Request,
+    next_review_days: int = Query(default=180, ge=0, le=1825),
+    user=Depends(require_permission("articles.create_edit")),
+    conn=Depends(get_db),
+):
+    """Mark an article as reviewed today and roll review_due_at forward (or clear when next_review_days=0)."""
+    from datetime import datetime, timedelta, timezone
+
+    existing = conn.execute("SELECT * FROM articles WHERE id = ?", (article_id,)).fetchone()
+    if not existing:
+        raise HTTPException(status_code=404, detail="Article not found")
+    ensure_can_access_audience(user, existing["audience"])
+    now = utc_now_iso()
+    next_due = (
+        (datetime.now(timezone.utc).date() + timedelta(days=next_review_days)).isoformat()
+        if next_review_days > 0
+        else None
+    )
+    conn.execute(
+        """
+        UPDATE articles
+        SET review_due_at = ?, edit_version = COALESCE(edit_version, 1) + 1,
+            updated_by_id = ?, updated_at = ?
+        WHERE id = ?
+        """,
+        (next_due, user["id"], now, article_id),
+    )
+    log_audit(
+        conn,
+        action="article.review",
+        entity_type="article",
+        entity_id=article_id,
+        target_label=existing["title"],
+        summary=f"Marked '{existing['title']}' reviewed" + (f" (next review {next_due})" if next_due else " (cleared review date)"),
+        user=user,
+        request=request,
+        details={"previous_review_due_at": existing["review_due_at"], "next_review_due_at": next_due},
+    )
+    row = get_article_row(conn, str(article_id))
+    return serialize_article(conn, row, user, include_content=False)
 
 
 # Gene - Dec, 17, 2026: Cap uploaded screenshot size at 15 MB

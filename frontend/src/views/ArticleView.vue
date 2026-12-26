@@ -383,8 +383,8 @@
 <script setup>
 // Gene - Dec 12, 2026: Article reader state and route param watcher
 // Gene - Dec, 16, 2026: Added header section jumper, sidebar collapse, and mobile guide drawer
-import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { useRoute } from 'vue-router'
+import { nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 // import { ChevronDown, Edit3, FileDown, FileText, List, Lock, Menu, PanelLeftClose, PanelLeftOpen, Printer, X } from 'lucide-vue-next'
 // Gene - Dec, 17, 2026: Import Mail icon and document email popup modal
 // import { ChevronDown, Edit3, FileDown, FileText, List, Lock, Mail, Menu, PanelLeftClose, PanelLeftOpen, Printer, X } from 'lucide-vue-next'
@@ -394,6 +394,7 @@ import EmailDocumentModal from '@/components/shared/EmailDocumentModal.vue'
 import { apiRequest } from '@/services/api'
 import { useAuthStore } from '@/stores/auth'
 import { useRuntimeStore } from '@/stores/runtime'
+import { useSearchStore } from '@/stores/search'
 import { useUiStore } from '@/stores/ui'
 import CategorySidebar from '@/components/layout/CategorySidebar.vue'
 // import RightToc from '@/components/layout/RightToc.vue'
@@ -401,8 +402,10 @@ import ArticleRenderer from '@/components/reader/ArticleRenderer.vue'
 import FeedbackWidget from '@/components/reader/FeedbackWidget.vue'
 
 const route = useRoute()
+const router = useRouter()
 const auth = useAuthStore()
 const runtime = useRuntimeStore()
+const searchStore = useSearchStore()
 const ui = useUiStore()
 
 const article = ref(null)
@@ -453,24 +456,60 @@ function handleDocumentClick(e) {
   }
 }
 
-function handleEscape(e) {
+function handleReaderKeys(e) {
   if (e.key === 'Escape') {
     tocMenuOpen.value = false
     ui.mobileSidebarOpen = false
+    return
+  }
+  // Gene - Dec 26, 2026: Reader keyboard navigation ([ prev, ] next, / quick search) outside text inputs
+  if (e.ctrlKey || e.metaKey || e.altKey || showEmailModal.value || searchStore.paletteOpen) return
+  const tag = (e.target?.tagName || '').toLowerCase()
+  if (tag === 'input' || tag === 'textarea' || tag === 'select' || e.target?.isContentEditable) return
+  if (e.key === '/') {
+    e.preventDefault()
+    searchStore.openPalette()
+  } else if (e.key === '[' && article.value?.prev_article?.slug) {
+    e.preventDefault()
+    router.push(`/docs/${article.value.prev_article.slug}`)
+  } else if (e.key === ']' && article.value?.next_article?.slug) {
+    e.preventDefault()
+    router.push(`/docs/${article.value.next_article.slug}`)
+  }
+}
+
+async function scrollToRouteHash() {
+  const rawHash = (route.hash || '').replace(/^#/, '')
+  if (!rawHash) return
+  await nextTick()
+  const el = document.getElementById(decodeURIComponent(rawHash))
+  if (el) {
+    el.scrollIntoView({ behavior: 'smooth', block: 'start' })
   }
 }
 
 async function loadArticle() {
+  // Gene - Dec 26, 2026: Avoid double-fetching right after replacing a redirected slug URL
+  if (article.value && article.value.slug === route.params.slug) {
+    await scrollToRouteHash()
+    return
+  }
   loading.value = true
   errorMsg.value = ''
   tocMenuOpen.value = false
   showEmailModal.value = false
   ui.mobileSidebarOpen = false
   try {
-    article.value = await apiRequest(`/api/v1/articles/${encodeURIComponent(route.params.slug)}`)
-    document.title = `${article.value.title} — myFLO Help Center`
+    const loaded = await apiRequest(`/api/v1/articles/${encodeURIComponent(route.params.slug)}`)
+    article.value = loaded
+    document.title = `${loaded.title} — myFLO Help Center`
     readProgress.value = 0
-    activeSectionId.value = article.value.toc?.[0]?.id || ''
+    activeSectionId.value = loaded.toc?.[0]?.id || ''
+    if (loaded.redirected_from && loaded.slug && loaded.slug !== route.params.slug) {
+      router.replace({ path: `/docs/${loaded.slug}`, hash: route.hash || undefined })
+      ui.notify('Redirected to the updated URL for this guide.', 'info')
+    }
+    await scrollToRouteHash()
   } catch (err) {
     article.value = null
     errorMsg.value = err.message || 'Unable to load article'
@@ -483,12 +522,12 @@ watch(() => route.params.slug, loadArticle)
 onMounted(() => {
   loadArticle()
   document.addEventListener('click', handleDocumentClick)
-  window.addEventListener('keydown', handleEscape)
+  window.addEventListener('keydown', handleReaderKeys)
   window.addEventListener('scroll', updateScrollSpy, { passive: true })
 })
 onBeforeUnmount(() => {
   document.removeEventListener('click', handleDocumentClick)
-  window.removeEventListener('keydown', handleEscape)
+  window.removeEventListener('keydown', handleReaderKeys)
   window.removeEventListener('scroll', updateScrollSpy)
 })
 </script>

@@ -1177,7 +1177,13 @@ async function duplicateItem(item) {
 }
 
 async function deleteItem(item) {
-  if (!window.confirm(`Delete "${item.title}" from Dev Playbook?`)) return
+  const ok = await ui.confirm({
+    title: 'Delete Playbook Item?',
+    message: `Delete "${item.title}" from Dev Playbook?`,
+    confirmLabel: 'Delete',
+    tone: 'danger'
+  })
+  if (!ok) return
   try {
     await apiRequest(`/api/v1/dev-playbook/${item.id}`, { method: 'DELETE' })
     if (activeItem.value?.id === item.id) activeItem.value = null
@@ -1192,7 +1198,10 @@ async function togglePin(item) {
   try {
     const updated = await apiRequest(`/api/v1/dev-playbook/${item.id}`, {
       method: 'PATCH',
-      body: { is_pinned: !item.is_pinned }
+      body: {
+        is_pinned: !item.is_pinned,
+        expected_version: item.edit_version || undefined
+      }
     })
     if (activeItem.value?.id === item.id) activeItem.value = updated
     await loadItems()
@@ -1247,6 +1256,7 @@ async function moveSubtask(item, idx, delta) {
     const updated = await apiRequest(`/api/v1/dev-playbook/${item.id}`, {
       method: 'PATCH',
       body: {
+        expected_version: item.edit_version || undefined,
         subtasks: list.map((st, i) => ({
           id: st.id,
           title: st.title,
@@ -1266,7 +1276,13 @@ async function moveSubtask(item, idx, delta) {
 }
 
 async function deleteSubtask(item, st) {
-  if (!window.confirm(`Delete sub-task "${st.title}"?`)) return
+  const ok = await ui.confirm({
+    title: 'Delete Sub-Task?',
+    message: `Delete sub-task "${st.title}"?`,
+    confirmLabel: 'Delete',
+    tone: 'danger'
+  })
+  if (!ok) return
   try {
     await apiRequest(`/api/v1/dev-playbook/${item.id}/subtasks/${st.id}`, { method: 'DELETE' })
     await refreshActiveItem(item.id)
@@ -1276,7 +1292,13 @@ async function deleteSubtask(item, st) {
 }
 
 async function resetSubtasks(item) {
-  if (!window.confirm(`Reset all checked steps on "${item.title}"?`)) return
+  const ok = await ui.confirm({
+    title: 'Reset Checklist?',
+    message: `Reset all checked steps on "${item.title}"?`,
+    confirmLabel: 'Reset Checklist',
+    tone: 'warning'
+  })
+  if (!ok) return
   try {
     await apiRequest(`/api/v1/dev-playbook/${item.id}/subtasks/reset`, { method: 'POST' })
     ui.notify('Checklist reset')
@@ -1287,7 +1309,13 @@ async function resetSubtasks(item) {
 }
 
 async function restoreMissingDefaults() {
-  if (!window.confirm('Restore any missing built-in Dev Playbook items? Your existing edits stay untouched.')) return
+  const ok = await ui.confirm({
+    title: 'Restore Missing Defaults?',
+    message: 'Restore any missing built-in Dev Playbook items? Your existing edits stay untouched.',
+    confirmLabel: 'Restore Defaults',
+    tone: 'primary'
+  })
+  if (!ok) return
   reseeding.value = true
   try {
     const res = await apiRequest('/api/v1/dev-playbook/reseed-missing', { method: 'POST' })
@@ -1332,6 +1360,7 @@ onMounted(() => {
 })
 
 onBeforeUnmount(() => {
+  clearTimeout(searchTimer)
   window.removeEventListener('keydown', handleKeydown)
 })
 </script>

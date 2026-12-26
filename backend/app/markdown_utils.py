@@ -7,6 +7,7 @@ import markdown as md_lib
 from bs4 import BeautifulSoup
 
 # Gene - Dec 12, 2026: Allowed HTML tags and attributes for safe knowledge base rendering
+# Gene - Dec 26, 2026: Remove raw <input> and arbitrary id from bleach whitelist (TOC heading IDs and disabled task checkboxes are injected post-sanitization)
 ALLOWED_TAGS = [
     "h1", "h2", "h3", "h4", "h5", "h6",
     "p", "br", "hr", "blockquote", "pre", "code",
@@ -14,11 +15,11 @@ ALLOWED_TAGS = [
     "strong", "b", "em", "i", "u", "s", "del", "mark", "sup", "sub", "kbd",
     "a", "img", "figure", "figcaption",
     "table", "thead", "tbody", "tfoot", "tr", "th", "td",
-    "div", "span", "details", "summary", "input", "label",
+    "div", "span", "details", "summary", "label",
 ]
 
 ALLOWED_ATTRIBUTES = {
-    "*": ["class", "id"],
+    "*": ["class"],
     "a": ["href", "title", "target", "rel"],
     "img": ["src", "alt", "title", "loading", "width", "height"],
     "td": ["colspan", "rowspan", "align"],
@@ -27,7 +28,6 @@ ALLOWED_ATTRIBUTES = {
     "pre": ["data-lang"],
     "ul": ["data-type"],
     "li": ["data-type", "data-checked"],
-    "input": ["type", "checked", "disabled"],
 }
 
 CALLOUT_RE = re.compile(
@@ -115,6 +115,8 @@ def _preprocess_mermaid_and_callouts(md_text: str) -> str:
                     inner_md,
                     extensions=["tables", "fenced_code", "nl2br"],
                 )
+                # Gene - Dec 26, 2026: Collapse raw newlines inside pre-rendered callout HTML so outer nl2br pass does not inject spurious <br> tags
+                inner_html = re.sub(r">\s*\n\s*<", "><", inner_html).replace("\n", " ")
                 label = kind.capitalize()
                 out.append(
                     f'<div class="myflo-callout myflo-callout-{kind}" data-callout="{kind}">'
@@ -201,12 +203,19 @@ def render_markdown_to_html_and_toc(md_text: str) -> tuple[str, list[dict[str, A
             toc.append({"id": anchor_id, "text": text, "level": level})
 
     # Gene - Dec, 16, 2026: Render GitHub-style - [ ] / - [x] task lists as disabled checkboxes
+    # Gene - Dec 26, 2026: Preserve inline bold/code/link children inside loose <p> task items instead of flattening to plain text
     for li in soup.find_all("li"):
         first_node = next((c for c in li.contents if str(c).strip()), None)
         if first_node is None:
             continue
-        raw_txt = first_node.get_text() if hasattr(first_node, "get_text") else str(first_node)
-        m_task = re.match(r"^\s*\[( |x|X)\]\s+(.*)$", raw_txt, re.DOTALL)
+        target_container = first_node if getattr(first_node, "name", None) == "p" else li
+        first_text = next(
+            (c for c in target_container.contents if isinstance(c, str) and c.strip()),
+            None,
+        )
+        if first_text is None:
+            continue
+        m_task = re.match(r"^\s*\[( |x|X)\]\s*(.*)$", str(first_text), re.DOTALL)
         if m_task:
             checked = m_task.group(1).lower() == "x"
             rest = m_task.group(2)
@@ -218,10 +227,7 @@ def render_markdown_to_html_and_toc(md_text: str) -> tuple[str, list[dict[str, A
             cb = soup.new_tag("input", attrs={"type": "checkbox", "disabled": "disabled"})
             if checked:
                 cb["checked"] = "checked"
-            if hasattr(first_node, "string") and first_node.string is not None:
-                first_node.string.replace_with(rest)
-            else:
-                first_node.replace_with(rest)
+            first_text.replace_with(rest)
             li.insert(0, " ")
             li.insert(0, cb)
 

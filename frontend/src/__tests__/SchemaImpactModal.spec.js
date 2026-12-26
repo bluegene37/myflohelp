@@ -74,4 +74,47 @@ describe('SchemaImpactModal', () => {
     await wrapper.find('[data-testid="export-impact-json"]').trigger('click')
     expect(global.URL.createObjectURL).toHaveBeenCalledTimes(2)
   })
+
+  // Gene - Dec 26, 2026: Verify CSV formula injection neutralization and Escape close handling
+  it('neutralizes CSV formula prefixes and closes on Escape', async () => {
+    const origBlob = global.Blob
+    const capturedBlobs = []
+    global.Blob = function MockBlob(parts, opts) {
+      capturedBlobs.push({ text: parts.join(''), type: opts?.type })
+      return new origBlob(parts, opts)
+    }
+    try {
+      apiRequest.mockResolvedValueOnce({
+        ...SAMPLE_REPORT,
+        direct_programs: [
+          {
+            program_id: 99,
+            name: '=CMD|\' /C calc\'!A0',
+            folder_name: '+Dangerous',
+            roles: ['update'],
+            access_modes: ['W'],
+            is_write: true,
+            task_count: 1
+          }
+        ]
+      })
+
+      const wrapper = mount(SchemaImpactModal, {
+        props: { open: true, tableId: 1, columnId: 2, title: 'Orders.CustCode' },
+        global: { stubs: { Teleport: true } }
+      })
+      await flushPromises()
+
+      await wrapper.find('[data-testid="export-impact-csv"]').trigger('click')
+      expect(capturedBlobs.length).toBe(1)
+      expect(capturedBlobs[0].text).toContain("'=CMD|")
+      expect(capturedBlobs[0].text).toContain("'+Dangerous")
+
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))
+      expect(wrapper.emitted('close')).toBeTruthy()
+      wrapper.unmount()
+    } finally {
+      global.Blob = origBlob
+    }
+  })
 })

@@ -136,6 +136,7 @@
                 <div class="mt-1 flex items-center gap-2 font-mono text-sm font-bold">
                   <span class="text-[#0A8F5C]">+{{ diffResult.summary.indexes_added }}</span>
                   <span class="text-rose-600 dark:text-rose-400">-{{ diffResult.summary.indexes_removed }}</span>
+                  <span v-if="diffResult.summary.indexes_modified" class="text-amber-600 dark:text-amber-400">~{{ diffResult.summary.indexes_modified }}</span>
                 </div>
               </div>
               <div class="rounded-xl border border-[#E2EDE7] bg-[#F8FBF9] p-3 dark:border-[#1E332B] dark:bg-[#0F1B16]">
@@ -143,6 +144,7 @@
                 <div class="mt-1 flex items-center gap-2 font-mono text-sm font-bold">
                   <span class="text-[#0A8F5C]">+{{ diffResult.summary.programs_added }}</span>
                   <span class="text-rose-600 dark:text-rose-400">-{{ diffResult.summary.programs_removed }}</span>
+                  <span v-if="diffResult.summary.programs_modified" class="text-amber-600 dark:text-amber-400">~{{ diffResult.summary.programs_modified }}</span>
                 </div>
               </div>
               <div class="rounded-xl border border-[#E2EDE7] bg-[#F8FBF9] p-3 dark:border-[#1E332B] dark:bg-[#0F1B16]">
@@ -236,7 +238,7 @@
               <!-- Indexes tab -->
               <div v-else-if="activeTab === 'indexes'" class="space-y-3">
                 <div v-if="diffResult.indexes.added.length">
-                  <h4 class="font-bold text-[#077349] dark:text-[#72CA9B] mb-1.5">Added Indexes ({{ diffResult.indexes.added.length }})</h4>
+                  <h4 class="font-bold text-[#077349] dark:text-[#72CA9B] mb-1.5">Added Indexes ({{ diffResult.summary.indexes_added }})</h4>
                   <ul class="divide-y divide-[#EEF4F1] rounded-xl border border-[#E2EDE7] dark:divide-[#1E332B] dark:border-[#1E332B]">
                     <li v-for="idx in diffResult.indexes.added" :key="`ia-${idx.table_name}-${idx.index_name}`" class="flex items-center justify-between px-3 py-2">
                       <span class="font-mono font-semibold">+ {{ idx.table_name }}.{{ idx.index_name }}</span>
@@ -244,8 +246,17 @@
                     </li>
                   </ul>
                 </div>
+                <div v-if="(diffResult.indexes.modified || []).length">
+                  <h4 class="font-bold text-amber-700 dark:text-amber-300 mb-1.5">Modified Indexes ({{ diffResult.summary.indexes_modified || diffResult.indexes.modified.length }})</h4>
+                  <ul class="divide-y divide-[#EEF4F1] rounded-xl border border-[#E2EDE7] dark:divide-[#1E332B] dark:border-[#1E332B]">
+                    <li v-for="idx in diffResult.indexes.modified" :key="`im-${idx.table_name}-${idx.index_name}`" class="flex flex-wrap items-center justify-between gap-2 px-3 py-2">
+                      <span class="font-mono font-semibold">~ {{ idx.table_name }}.{{ idx.index_name }}</span>
+                      <span class="font-mono text-[11px] text-amber-700 dark:text-amber-300">{{ (idx.changes || []).join(', ') }}</span>
+                    </li>
+                  </ul>
+                </div>
                 <div v-if="diffResult.indexes.removed.length">
-                  <h4 class="font-bold text-rose-700 dark:text-rose-300 mb-1.5">Removed Indexes ({{ diffResult.indexes.removed.length }})</h4>
+                  <h4 class="font-bold text-rose-700 dark:text-rose-300 mb-1.5">Removed Indexes ({{ diffResult.summary.indexes_removed }})</h4>
                   <ul class="divide-y divide-[#EEF4F1] rounded-xl border border-[#E2EDE7] dark:divide-[#1E332B] dark:border-[#1E332B]">
                     <li v-for="idx in diffResult.indexes.removed" :key="`ir-${idx.table_name}-${idx.index_name}`" class="flex items-center justify-between px-3 py-2">
                       <span class="font-mono font-semibold text-rose-700 dark:text-rose-300">- {{ idx.table_name }}.{{ idx.index_name }}</span>
@@ -253,13 +264,13 @@
                     </li>
                   </ul>
                 </div>
-                <p v-if="!diffResult.indexes.added.length && !diffResult.indexes.removed.length" class="text-[#4B6359] dark:text-[#98B3A7]">No index changes.</p>
+                <p v-if="!diffResult.indexes.added.length && !(diffResult.indexes.modified || []).length && !diffResult.indexes.removed.length" class="text-[#4B6359] dark:text-[#98B3A7]">No index changes.</p>
               </div>
 
               <!-- Programs tab -->
               <div v-else-if="activeTab === 'programs'" class="space-y-3">
                 <div v-if="diffResult.programs.added.length">
-                  <h4 class="font-bold text-[#077349] dark:text-[#72CA9B] mb-1.5">Added Programs ({{ diffResult.programs.added.length }})</h4>
+                  <h4 class="font-bold text-[#077349] dark:text-[#72CA9B] mb-1.5">Added Programs ({{ diffResult.summary.programs_added }})</h4>
                   <ul class="divide-y divide-[#EEF4F1] rounded-xl border border-[#E2EDE7] dark:divide-[#1E332B] dark:border-[#1E332B]">
                     <li v-for="p in diffResult.programs.added" :key="`pa-${p.program_id}`" class="flex items-center justify-between px-3 py-2">
                       <span class="font-semibold">+ #{{ p.program_id }} {{ p.name }}</span>
@@ -267,8 +278,17 @@
                     </li>
                   </ul>
                 </div>
+                <div v-if="(diffResult.programs.modified || []).length">
+                  <h4 class="font-bold text-amber-700 dark:text-amber-300 mb-1.5">Modified Programs ({{ diffResult.summary.programs_modified || diffResult.programs.modified.length }})</h4>
+                  <ul class="divide-y divide-[#EEF4F1] rounded-xl border border-[#E2EDE7] dark:divide-[#1E332B] dark:border-[#1E332B]">
+                    <li v-for="p in diffResult.programs.modified" :key="`pm-${p.program_id}`" class="flex flex-wrap items-center justify-between gap-2 px-3 py-2">
+                      <span class="font-semibold">~ #{{ p.program_id }} {{ p.name }}</span>
+                      <span class="font-mono text-[11px] text-amber-700 dark:text-amber-300">{{ (p.changes || []).join(', ') }}</span>
+                    </li>
+                  </ul>
+                </div>
                 <div v-if="diffResult.programs.removed.length">
-                  <h4 class="font-bold text-rose-700 dark:text-rose-300 mb-1.5">Removed Programs ({{ diffResult.programs.removed.length }})</h4>
+                  <h4 class="font-bold text-rose-700 dark:text-rose-300 mb-1.5">Removed Programs ({{ diffResult.summary.programs_removed }})</h4>
                   <ul class="divide-y divide-[#EEF4F1] rounded-xl border border-[#E2EDE7] dark:divide-[#1E332B] dark:border-[#1E332B]">
                     <li v-for="p in diffResult.programs.removed" :key="`pr-${p.program_id}`" class="flex items-center justify-between px-3 py-2">
                       <span class="font-semibold text-rose-700 dark:text-rose-300">- #{{ p.program_id }} {{ p.name }}</span>
@@ -276,7 +296,7 @@
                     </li>
                   </ul>
                 </div>
-                <p v-if="!diffResult.programs.added.length && !diffResult.programs.removed.length" class="text-[#4B6359] dark:text-[#98B3A7]">No program changes.</p>
+                <p v-if="!diffResult.programs.added.length && !(diffResult.programs.modified || []).length && !diffResult.programs.removed.length" class="text-[#4B6359] dark:text-[#98B3A7]">No program changes.</p>
               </div>
 
               <!-- Links tab -->
@@ -305,14 +325,26 @@
 
 <script setup>
 // Gene - Dec, 25, 2026: SchemaDiffModal logic for scan history diff and uploaded baseline snapshot diff
-import { computed, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { RefreshCw, Upload, X } from 'lucide-vue-next'
 import { apiRequest, apiUpload } from '@/services/api'
 
 const props = defineProps({
   open: { type: Boolean, default: false }
 })
-defineEmits(['close'])
+const emit = defineEmits(['close'])
+
+let diffSeq = 0
+
+function onKeydown(e) {
+  if (props.open && e.key === 'Escape') {
+    e.preventDefault()
+    emit('close')
+  }
+}
+
+onMounted(() => window.addEventListener('keydown', onKeydown))
+onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
 
 const mode = ref('history')
 const history = ref([])
@@ -335,8 +367,10 @@ const totalChanges = computed(() => {
     (s.columns_modified || 0) +
     (s.indexes_added || 0) +
     (s.indexes_removed || 0) +
+    (s.indexes_modified || 0) +
     (s.programs_added || 0) +
     (s.programs_removed || 0) +
+    (s.programs_modified || 0) +
     (s.links_added || 0) +
     (s.links_removed || 0)
   )
@@ -347,8 +381,8 @@ const tabs = computed(() => {
   return [
     { id: 'tables', label: 'Tables', count: (s.tables_added || 0) + (s.tables_removed || 0) },
     { id: 'columns', label: 'Columns', count: (s.columns_added || 0) + (s.columns_removed || 0) + (s.columns_modified || 0) },
-    { id: 'indexes', label: 'Indexes', count: (s.indexes_added || 0) + (s.indexes_removed || 0) },
-    { id: 'programs', label: 'Programs', count: (s.programs_added || 0) + (s.programs_removed || 0) },
+    { id: 'indexes', label: 'Indexes', count: (s.indexes_added || 0) + (s.indexes_removed || 0) + (s.indexes_modified || 0) },
+    { id: 'programs', label: 'Programs', count: (s.programs_added || 0) + (s.programs_removed || 0) + (s.programs_modified || 0) },
     { id: 'links', label: 'Links', count: (s.links_added || 0) + (s.links_removed || 0) }
   ]
 })
@@ -383,35 +417,49 @@ async function loadHistory() {
 
 async function runHistoryDiff() {
   if (!fromId.value || !toId.value) return
+  const reqId = ++diffSeq
   loading.value = true
   errorMsg.value = ''
   try {
-    diffResult.value = await apiRequest(
+    const res = await apiRequest(
       `/api/v1/schema-map/diff?from_id=${encodeURIComponent(fromId.value)}&to_id=${encodeURIComponent(toId.value)}`
     )
+    if (reqId !== diffSeq) return
+    diffResult.value = res
     pickInitialTab()
   } catch (err) {
+    if (reqId !== diffSeq) return
     errorMsg.value = err?.message || 'Failed to compute schema diff.'
   } finally {
-    loading.value = false
+    if (reqId === diffSeq) {
+      loading.value = false
+    }
   }
 }
 
 async function onFileSelect(event) {
   const file = event.target?.files?.[0]
+  // Gene - Dec 26, 2026: Reset file input so re-selecting the same baseline JSON fires change again
+  if (event.target) event.target.value = ''
   if (!file) return
+  const reqId = ++diffSeq
   uploadFileName.value = file.name
   loading.value = true
   errorMsg.value = ''
   try {
     const fd = new FormData()
     fd.append('file', file)
-    diffResult.value = await apiUpload('/api/v1/schema-map/diff-upload', fd)
+    const res = await apiUpload('/api/v1/schema-map/diff-upload', fd)
+    if (reqId !== diffSeq) return
+    diffResult.value = res
     pickInitialTab()
   } catch (err) {
+    if (reqId !== diffSeq) return
     errorMsg.value = err?.message || 'Failed to diff uploaded snapshot.'
   } finally {
-    loading.value = false
+    if (reqId === diffSeq) {
+      loading.value = false
+    }
   }
 }
 

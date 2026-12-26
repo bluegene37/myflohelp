@@ -70,13 +70,13 @@
         class="mx-auto block select-none"
       >
         <defs>
-          <marker id="sm-arrow-high" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto">
+          <marker :id="`${markerPrefix}-arrow-high`" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto">
             <polygon points="0 0, 8 3, 0 6" fill="#0A8F5C" />
           </marker>
-          <marker id="sm-arrow-medium" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto">
+          <marker :id="`${markerPrefix}-arrow-medium`" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto">
             <polygon points="0 0, 8 3, 0 6" fill="#2563EB" />
           </marker>
-          <marker id="sm-arrow-low" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto">
+          <marker :id="`${markerPrefix}-arrow-low`" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto">
             <polygon points="0 0, 8 3, 0 6" fill="#94A3B8" />
           </marker>
         </defs>
@@ -104,7 +104,7 @@
               :stroke-width="isEdgeActive(edge) ? 3 : 1.75"
               :stroke-dasharray="edge.link_origin === 'unipaas' && edge.confidence === 'low' ? '5 4' : 'none'"
               :opacity="activeEdgeId && !isEdgeActive(edge) ? 0.25 : 0.9"
-              :marker-end="`url(#sm-arrow-${edgeKey(edge)})`"
+              :marker-end="`url(#${markerPrefix}-arrow-${edgeKey(edge)})`"
             />
             <g v-if="isEdgeActive(edge) || laidOutEdges.length <= 12">
               <rect
@@ -113,7 +113,7 @@
                 :width="edge.labelW"
                 height="20"
                 rx="6"
-                fill="white"
+                :fill="isDark ? '#121F1A' : '#FFFFFF'"
                 :stroke="edgeColor(edge)"
                 stroke-width="1"
               />
@@ -123,7 +123,7 @@
                 text-anchor="middle"
                 font-size="10"
                 font-family="ui-monospace, SFMono-Regular, Menlo, monospace"
-                fill="#10221B"
+                :fill="isDark ? '#EDF5F0' : '#10221B'"
               >
                 {{ edge.shortLabel }}
               </text>
@@ -145,7 +145,7 @@
               :width="node.w"
               :height="node.h"
               rx="10"
-              :fill="node.role === 'center' ? '#0A8F5C' : '#FFFFFF'"
+              :fill="node.role === 'center' ? '#0A8F5C' : (isDark ? '#121F1A' : '#FFFFFF')"
               :stroke="node.role === 'center' ? '#077349' : (node.role === 'incoming' ? '#2563EB' : '#0A8F5C')"
               :stroke-width="node.role === 'center' ? 2.5 : 1.5"
             />
@@ -155,7 +155,7 @@
               text-anchor="middle"
               font-size="12"
               font-weight="700"
-              :fill="node.role === 'center' ? '#FFFFFF' : '#10221B'"
+              :fill="node.role === 'center' ? '#FFFFFF' : (isDark ? '#EDF5F0' : '#10221B')"
             >
               {{ truncate(node.name, 22) }}
             </text>
@@ -164,7 +164,7 @@
               :y="node.y + 39"
               text-anchor="middle"
               font-size="10"
-              :fill="node.role === 'center' ? '#D4EFE0' : '#4B6359'"
+              :fill="node.role === 'center' ? '#D4EFE0' : (isDark ? '#98B3A7' : '#4B6359')"
             >
               {{ nodeMetaLabel(node) }}
             </text>
@@ -252,6 +252,12 @@
 <script setup>
 // Gene - Dec 19, 2026: Layout and interaction logic for the SVG ego-network schema map
 import { computed, ref, watch } from 'vue'
+import { useUiStore } from '@/stores/ui'
+
+const ui = useUiStore()
+const isDark = computed(() => Boolean(ui.dark))
+// Gene - Dec 26, 2026: Unique per-instance SVG marker ID prefix so multiple canvases never collide
+const markerPrefix = `sm-${Math.random().toString(36).slice(2, 8)}`
 
 const props = defineProps({
   graph: { type: Object, default: null },
@@ -342,14 +348,22 @@ const layout = computed(() => {
   const outgoing = g.nodes.filter((n) => n.id !== centerNode.id && (n.role === 'outgoing' || n.role === 'both'))
 
   const maxSide = Math.max(incoming.length, outgoing.length, 1)
-  const height = Math.max(props.expanded ? 460 : 380, maxSide * (nodeH + gapY) + 110)
+  // Gene - Dec 26, 2026: Reserve top headroom when self-joins arc above the center table so curves never clip at y < 0
+  const selfJoinCount = (g.edges || []).filter((e) => e.from_table_id === e.to_table_id).length
+  const selfTopPad = selfJoinCount > 0 ? 74 + (selfJoinCount - 1) * 24 : 0
+  let height = Math.max(props.expanded ? 460 : 380, maxSide * (nodeH + gapY) + 110)
   const width = props.expanded ? 1140 : 940
 
   const posMap = {}
   const placed = []
 
   const cx = Math.round((width - nodeW) / 2)
-  const cy = Math.round((height - nodeH) / 2)
+  let cy = Math.round((height - nodeH) / 2)
+  const topShift = selfTopPad > cy ? selfTopPad - cy : 0
+  if (topShift > 0) {
+    cy += topShift
+    height += topShift
+  }
   const cObj = { ...centerNode, x: cx, y: cy, w: nodeW, h: nodeH }
   posMap[centerNode.id] = cObj
   placed.push(cObj)
@@ -357,7 +371,7 @@ const layout = computed(() => {
   const placeColumn = (list, x) => {
     if (!list.length) return
     const totalH = list.length * nodeH + (list.length - 1) * gapY
-    const startY = Math.round((height - totalH) / 2)
+    const startY = Math.round((height - totalH) / 2) + Math.round(topShift / 2)
     list.forEach((n, idx) => {
       const obj = { ...n, x, y: startY + idx * (nodeH + gapY), w: nodeW, h: nodeH }
       posMap[n.id] = obj

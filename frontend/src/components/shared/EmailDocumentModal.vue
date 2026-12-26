@@ -5,7 +5,7 @@
       class="fixed inset-0 z-[75] flex items-center justify-center bg-black/55 p-4 backdrop-blur-sm"
       @click.self="closeModal"
     >
-      <div class="flex max-h-[90vh] w-full max-w-lg flex-col overflow-hidden rounded-2xl border border-[#DCEAE2] bg-white shadow-2xl dark:border-[#1E332B] dark:bg-[#121F1A]">
+      <div role="dialog" aria-modal="true" aria-label="Email Document Link" class="flex max-h-[90vh] w-full max-w-lg flex-col overflow-hidden rounded-2xl border border-[#DCEAE2] bg-white shadow-2xl dark:border-[#1E332B] dark:bg-[#121F1A]">
         <div class="flex items-start justify-between gap-3 border-b border-[#E2EDE7] px-5 py-3.5 dark:border-[#1E332B]">
           <div class="min-w-0">
             <h3 class="flex items-center gap-2 text-base font-bold text-[#10221B] dark:text-[#EDF5F0]">
@@ -192,6 +192,7 @@ const selectedTemplateKey = ref('')
 const sending = ref(false)
 const errorMsg = ref('')
 const copied = ref(false)
+let copyTimer = null
 
 const subjectPlaceholder = computed(() => {
   const siteName = String(runtime.site?.name || '').trim() || 'myFLO Help Center'
@@ -265,7 +266,8 @@ async function copyLink() {
     await navigator.clipboard.writeText(docUrl.value)
     copied.value = true
     ui.notify('Guide link copied')
-    setTimeout(() => {
+    clearTimeout(copyTimer)
+    copyTimer = setTimeout(() => {
       copied.value = false
     }, 2000)
   } catch {
@@ -330,5 +332,8 @@ onMounted(async () => {
     // Gene - Dec 17, 2026: Fall back gracefully to server default template if template fetch fails
   }
 })
-onBeforeUnmount(() => window.removeEventListener('keydown', handleEscape))
+onBeforeUnmount(() => {
+  clearTimeout(copyTimer)
+  window.removeEventListener('keydown', handleEscape)
+})
 </script>

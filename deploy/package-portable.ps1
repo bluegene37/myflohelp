@@ -16,6 +16,9 @@ if ($NpmCmd) {
     Push-Location (Join-Path $Root "frontend")
     try {
         & npm run build
+        if ($LASTEXITCODE -ne 0) {
+            throw "Frontend build failed with exit code $LASTEXITCODE."
+        }
     } finally {
         Pop-Location
     }
@@ -31,6 +34,11 @@ Copy-Item (Join-Path $Root "start.bat") $StageDir
 Copy-Item (Join-Path $Root "backup.bat") $StageDir
 Copy-Item (Join-Path $Root ".env.example") $StageDir
 Copy-Item (Join-Path $Root "README.md") $StageDir
+# Gene - Dec 26, 2026: Include version.json in portable bundles so release metadata stays accurate
+$VersionJson = Join-Path $Root "version.json"
+if (Test-Path $VersionJson) {
+    Copy-Item $VersionJson $StageDir
+}
 Copy-Item -Recurse (Join-Path $Root "deploy") (Join-Path $StageDir "deploy")
 
 $StageBackend = Join-Path $StageDir "backend"
@@ -60,7 +68,24 @@ if (Test-Path $ScannerExe) {
 
 if ($IncludeData -and (Test-Path (Join-Path $Root "data"))) {
     Write-Host "Including SQLite DB & media folder in portable bundle..."
-    Copy-Item -Recurse (Join-Path $Root "data") (Join-Path $StageDir "data")
+    $StageData = Join-Path $StageDir "data"
+    New-Item -ItemType Directory -Force -Path $StageData | Out-Null
+    $SrcMedia = Join-Path $Root "data\media"
+    if (Test-Path $SrcMedia) {
+        Copy-Item -Recurse $SrcMedia (Join-Path $StageData "media")
+    }
+    # Gene - Dec 26, 2026: Snapshot SQLite WAL database with sqlite3 online backup() instead of raw file copy
+    $SrcDb = Join-Path $Root "data\myflo_help.db"
+    if (Test-Path $SrcDb) {
+        $DstDb = Join-Path $StageData "myflo_help.db"
+        $VenvPy = Join-Path $Root ".venv\Scripts\python.exe"
+        $PyExe = if (Test-Path $VenvPy) { $VenvPy } else { "python" }
+        $pyScript = "import sqlite3, sys; src=sqlite3.connect(sys.argv[1]); dst=sqlite3.connect(sys.argv[2]); src.backup(dst); dst.close(); src.close()"
+        & $PyExe -c $pyScript $SrcDb $DstDb
+        if ($LASTEXITCODE -ne 0) {
+            throw "SQLite online backup failed while packaging portable bundle (exit code $LASTEXITCODE)."
+        }
+    }
 }
 
 Compress-Archive -Path $StageDir -DestinationPath $ZipOut -CompressionLevel Optimal

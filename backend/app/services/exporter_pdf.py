@@ -9,6 +9,8 @@ import subprocess
 import tempfile
 from typing import Any
 from ..config import get_settings
+# Gene - Dec 26, 2026: Render workflow JSON to inline SVG and chart JSON to HTML tables in static PDF/print output
+from .workflow_svg import render_diagrams_for_print_html
 
 EDGE_CANDIDATES = [
     r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
@@ -97,7 +99,8 @@ def build_branded_print_html(
     esc_support_email = html.escape((support_email or "support@myflo.com.au").strip())
     esc_support_phone = html.escape((support_phone or "02 9146 6210").strip())
     screen_keys = [html.escape(sk["screen_key"]) for sk in article.get("screen_keys", []) if sk.get("screen_key")]
-    body_html = _inline_media_uris(article.get("content_html") or "")
+    # Gene - Dec 26, 2026: Convert workflow/chart pre fences to SVG/tables before inlining media URIs
+    body_html = _inline_media_uris(render_diagrams_for_print_html(article.get("content_html") or ""))
 
     logo_img = f'<img src="{logo_uri}" alt="myFLO" style="height:36px;width:auto;" />' if logo_uri else "<strong>myFLO</strong>"
     screens_pill = f'<span><strong>Screens:</strong> {", ".join(screen_keys)}</span>' if screen_keys else ""
@@ -157,7 +160,8 @@ def build_branded_print_html(
     color: #354F44;
     margin-bottom: 20px;
   }}
-  .content h1 {{ display: none; }}
+  /* Gene - Dec 26, 2026: Only hide duplicate leading H1 and let multi-page tables split across pages with repeating headers */
+  .content h1:first-child {{ display: none; }}
   .content h2 {{
     color: #0A8F5C;
     font-size: 14pt;
@@ -180,8 +184,9 @@ def build_branded_print_html(
     border-collapse: collapse;
     margin: 12px 0;
     font-size: 9.5pt;
-    break-inside: avoid;
   }}
+  .content thead {{ display: table-header-group; }}
+  .content tr {{ break-inside: avoid; page-break-inside: avoid; }}
   .content th {{
     background: #0A8F5C;
     color: #FFFFFF;

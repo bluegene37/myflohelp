@@ -2,7 +2,7 @@
 import json
 from typing import Any
 from fastapi import APIRouter, Depends, HTTPException, Request
-from ..auth import require_staff, require_super_admin
+from ..auth import has_permission, require_staff, require_super_admin
 from ..database import get_db, utc_now_iso
 from ..markdown_utils import slugify
 from ..models.schemas import AccessLevelCreateRequest, AccessLevelUpdateRequest
@@ -66,6 +66,14 @@ def _serialize_level(row: Any, user_count: int = 0) -> dict[str, Any]:
 
 @router.get("")
 def list_access_levels(user=Depends(require_staff), conn=Depends(get_db)):
+    # Gene - Dec 26, 2026: Restrict full RBAC access-level matrix to Super Admins and user managers/viewers
+    if not (
+        user.get("is_super_admin")
+        or has_permission(user, "users.view")
+        or has_permission(user, "users.manage")
+        or has_permission(user, "access.manage")
+    ):
+        raise HTTPException(status_code=403, detail="Insufficient permissions to view access levels")
     rows = conn.execute(
         """
         SELECT l.*, COUNT(u.id) AS user_count

@@ -15,7 +15,8 @@ import zipfile
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 # from fastapi.responses import Response
 from fastapi.responses import FileResponse, Response
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
+from typing import Literal
 from starlette.background import BackgroundTask
 from ..auth import (
     allowed_audiences_for_user,
@@ -182,7 +183,13 @@ def studio_analytics(
         allowed,
     ).fetchone()
     img_refs = conn.execute(
-        "SELECT COALESCE(SUM(image_count), 0) AS imported_refs FROM import_items"
+        f"""
+        SELECT COALESCE(SUM(ii.image_count), 0) AS imported_refs
+        FROM import_items ii
+        JOIN articles a ON a.id = ii.article_id
+        WHERE a.audience IN ({aud_ph})
+        """,
+        allowed,
     ).fetchone()
 
     fb_summary = conn.execute(
@@ -265,26 +272,31 @@ def studio_analytics(
             entry["hits"] += 1
             if zr["created_at"] > entry["last_searched"]:
                 entry["last_searched"] = zr["created_at"]
-    zero_searches = sorted(zero_agg.values(), key=lambda x: (-x["hits"], x["last_searched"]))[:12]
+    # Gene - Dec 26, 2026: Sort zero-result tie-breaker by most recent search first
+    zero_searches = sorted(zero_agg.values(), key=lambda x: (x["hits"], x["last_searched"]), reverse=True)[:12]
 
     today = datetime.now(timezone.utc).date()
     start_date = today - timedelta(days=days - 1)
     start_iso = f"{start_date.isoformat()}T00:00:00Z"
     date_labels = [(start_date + timedelta(days=i)).isoformat() for i in range(days)]
 
-    search_trend_rows = conn.execute(
+    # Gene - Dec 26, 2026: Scope search trend rows by caller's allowed audiences so internal/dev search traffic stays hidden from support
+    raw_trend_rows = conn.execute(
         """
-        SELECT
-            substr(created_at, 1, 10) AS day,
-            COUNT(*) AS total,
-            COALESCE(SUM(CASE WHEN result_count = 0 THEN 1 ELSE 0 END), 0) AS zero_cnt
+        SELECT substr(created_at, 1, 10) AS day, result_count, audience_scope
         FROM search_logs
         WHERE created_at >= ?
-        GROUP BY day
         """,
         (start_iso,),
     ).fetchall()
-    search_map = {r["day"]: (r["total"], r["zero_cnt"]) for r in search_trend_rows}
+    search_map: dict[str, tuple[int, int]] = {}
+    for tr in raw_trend_rows:
+        scopes = {s.strip() for s in (tr["audience_scope"] or "public").split(",") if s.strip()}
+        if not scopes.issubset(allowed_set):
+            continue
+        day_key = tr["day"]
+        prev_tot, prev_zero = search_map.get(day_key, (0, 0))
+        search_map[day_key] = (prev_tot + 1, prev_zero + (1 if int(tr["result_count"] or 0) == 0 else 0))
 
     rev_trend_rows = conn.execute(
         f"""
@@ -416,6 +428,12 @@ def update_app_settings(body: SettingsUpdateRequest, request: Request, user=Depe
         "support_email": body.support_email,
         "support_phone": body.support_phone,
     }
+    # Gene - Dec 26, 2026: Validate support_email format when updated
+    if body.support_email is not None:
+        clean_sup_email = body.support_email.strip()
+        if clean_sup_email and not is_valid_email(clean_sup_email):
+            raise HTTPException(status_code=400, detail="Support Email must be a valid email address.")
+        updates["support_email"] = clean_sup_email
 
     # Gene - Dec, 17, 2026: Validate and store SMTP and public site URL settings
     if body.public_base_url is not None:
@@ -600,6 +618,7 @@ def download_portable_backup(
     """Create a hot online SQLite backup + media folder zip for one-click server migration."""
     settings = get_settings()
     ts = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
+    # Gene - Dec 26, 2026: Commit backup audit log before starting backup + integrity_check + ZIP so SQLite WAL writer lock is not held during download generation
     log_audit(
         conn,
         action="backup.download",
@@ -608,6 +627,7 @@ def download_portable_backup(
         summary="Downloaded full SQLite and media backup ZIP",
         user=user,
         request=request,
+        commit=True,
     )
     # buf = io.BytesIO()
     #
@@ -736,3 +756,58 @@ def get_system_health(
         "active_jobs_count": int(active_jobs_count),
         "recent_jobs": recent_jobs,
     }
+
+
+# Gene - Dec 26, 2026: Editorial triage endpoint to mark reader feedback open, resolved, or dismissed
+class FeedbackTriageRequest(BaseModel):
+    status: Literal["open", "resolved", "dismissed"]
+    resolution_note: str = Field(default="", max_length=1000)
+
+
+@router.patch("/studio/feedback/{feedback_id}")
+def triage_feedback(
+    feedback_id: int,
+    body: FeedbackTriageRequest,
+    request: Request,
+    user=Depends(require_permission("articles.create_edit")),
+    conn=Depends(get_db),
+):
+    row = conn.execute(
+        """
+        SELECT f.*, a.title AS article_title, a.audience AS article_audience
+        FROM article_feedback f
+        JOIN articles a ON a.id = f.article_id
+        WHERE f.id = ?
+        """,
+        (feedback_id,),
+    ).fetchone()
+    if not row:
+        raise HTTPException(status_code=404, detail="Feedback entry not found")
+    if row["article_audience"] not in allowed_audiences_for_user(user):
+        raise HTTPException(status_code=403, detail="Insufficient permissions for this document audience")
+
+    now = utc_now_iso()
+    resolved_at = now if body.status in ("resolved", "dismissed") else None
+    resolved_by = user["id"] if body.status in ("resolved", "dismissed") else None
+    note = body.resolution_note.strip()
+    conn.execute(
+        """
+        UPDATE article_feedback
+        SET status = ?, resolution_note = ?, resolved_at = ?, resolved_by = ?
+        WHERE id = ?
+        """,
+        (body.status, note, resolved_at, resolved_by, feedback_id),
+    )
+    log_audit(
+        conn,
+        action="feedback.triage",
+        entity_type="article",
+        entity_id=row["article_id"],
+        target_label=row["article_title"],
+        summary=f"Marked feedback #{feedback_id} as {body.status}",
+        user=user,
+        request=request,
+        details={"feedback_id": feedback_id, "status": body.status, "resolution_note": note},
+    )
+    updated = conn.execute("SELECT * FROM article_feedback WHERE id = ?", (feedback_id,)).fetchone()
+    return dict(updated)

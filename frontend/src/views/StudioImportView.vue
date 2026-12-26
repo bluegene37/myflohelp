@@ -55,15 +55,14 @@
           >
             <div class="flex items-center justify-between gap-2 font-semibold">
               <span>
-                {{ uploadProgress.phase === 'processing' ? 'Upload complete — converting documents into Triage Queue...' : `Uploading files (${uploadProgress.percent}%)` }}
+                {{ uploadProgress.message || (uploadProgress.phase === 'processing' ? 'Upload complete — converting documents into Triage Queue...' : `Uploading files (${uploadProgress.percent}%)`) }}
               </span>
               <span class="font-mono text-[10px]">{{ uploadProgress.elapsedSec }}s</span>
             </div>
             <div class="h-1.5 w-full overflow-hidden rounded-full bg-black/10 dark:bg-white/10">
               <div
                 class="h-full rounded-full bg-[#0A8F5C] transition-all duration-200"
-                :class="uploadProgress.phase === 'processing' ? 'w-full animate-pulse' : ''"
-                :style="uploadProgress.phase === 'processing' ? {} : { width: `${uploadProgress.percent}%` }"
+                :style="{ width: `${Math.max(4, uploadProgress.percent)}%` }"
               ></div>
             </div>
           </div>
@@ -118,8 +117,17 @@
             </div>
           </div>
           <button type="button" :disabled="!runtime.capabilities.folder_scan || scanning || !folderPath.trim()" @click="runFolderScan" class="myflo-btn-primary w-full">
-            {{ scanning ? 'Scanning & Converting...' : 'Scan Folder into Triage Queue' }}
+            {{ scanning ? (folderProgress.message || `Scanning (${folderProgress.percent}%)...`) : 'Scan Folder into Triage Queue' }}
           </button>
+          <div
+            v-if="scanning"
+            class="h-1.5 w-full overflow-hidden rounded-full bg-black/10 dark:bg-white/10"
+          >
+            <div
+              class="h-full rounded-full bg-[#0A8F5C] transition-all duration-200"
+              :style="{ width: `${Math.max(6, folderProgress.percent)}%` }"
+            ></div>
+          </div>
         </div>
       </div>
     </div>
@@ -155,7 +163,7 @@
               <td class="py-2.5 pr-4">{{ b.source_type }}</td>
               <td class="py-2.5 pr-4 text-[#0A8F5C] font-bold">{{ b.processed_files }} / {{ b.total_files }}</td>
               <td class="py-2.5 pr-4">{{ b.failed_files }}</td>
-              <td class="py-2.5 text-[#4B6359]">{{ b.created_at.slice(0, 16).replace('T', ' ') }}</td>
+              <td class="py-2.5 text-[#4B6359]">{{ (b.created_at || '').slice(0, 16).replace('T', ' ') }}</td>
             </tr>
           </tbody>
         </table>
@@ -168,11 +176,13 @@
 // Gene - Dec 12, 2026: Upload and folder scan submission logic
 import { onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { UploadCloud } from 'lucide-vue-next'
-import { apiRequest, apiUpload } from '@/services/api'
+import { apiRequest, apiUpload, pollJob } from '@/services/api'
+import { useJobsStore } from '@/stores/jobs'
 import { useRuntimeStore } from '@/stores/runtime'
 import { useUiStore } from '@/stores/ui'
 
 const emit = defineEmits(['refresh-counts'])
+const jobsStore = useJobsStore()
 const runtime = useRuntimeStore()
 const ui = useUiStore()
 
@@ -185,9 +195,15 @@ const uploading = ref(false)
 const uploadProgress = reactive({
   phase: 'idle',
   percent: 0,
-  elapsedSec: 0
+  elapsedSec: 0,
+  message: ''
+})
+const folderProgress = reactive({
+  percent: 0,
+  message: ''
 })
 let uploadTimer = null
+let activeAbortController = null
 
 const folderPath = ref('')
 const folderLimit = ref(100)
@@ -207,8 +223,12 @@ function handlePick(e) {
 }
 
 async function loadBatches() {
-  const res = await apiRequest('/api/v1/imports/batches')
-  batches.value = res.items || []
+  try {
+    const res = await apiRequest('/api/v1/imports/batches')
+    batches.value = res.items || []
+  } catch (err) {
+    ui.notify(err?.message || 'Failed to load import history', 'error')
+  }
 }
 
 async function runUpload() {
@@ -217,44 +237,70 @@ async function runUpload() {
   uploadProgress.phase = 'uploading'
   uploadProgress.percent = 0
   uploadProgress.elapsedSec = 0
+  uploadProgress.message = ''
   const startedAt = Date.now()
   if (uploadTimer) clearInterval(uploadTimer)
   uploadTimer = setInterval(() => {
     uploadProgress.elapsedSec = Math.floor((Date.now() - startedAt) / 1000)
   }, 500)
+  activeAbortController = new AbortController()
   try {
     const fd = new FormData()
     selectedFiles.value.forEach((f) => fd.append('files', f))
     if (batchName.value.trim()) fd.append('batch_name', batchName.value.trim())
-    const res = await apiUpload('/api/v1/imports/upload', fd, {
+    // Gene - Dec 26, 2026: Queue uploads via async_mode=true and track live job progress without blocking IIS/proxy timeouts
+    const initial = await apiUpload('/api/v1/imports/upload?async_mode=true', fd, {
       timeoutMs: 300000,
       onProgress: ({ percent, phase }) => {
-        uploadProgress.percent = percent
+        uploadProgress.percent = phase === 'uploading' ? Math.round(percent * 0.45) : 50
         uploadProgress.phase = phase
+        uploadProgress.message = phase === 'uploading' ? `Uploading files (${percent}%)...` : 'Queued for conversion...'
       }
     })
+    let res = initial
+    if (initial?.job?.id) {
+      jobsStore.trackJob(initial.job)
+      const finished = await pollJob(initial.job.id, {
+        signal: activeAbortController.signal,
+        onProgress: (job) => {
+          uploadProgress.phase = 'processing'
+          uploadProgress.percent = Math.max(50, Number(job.progress_pct || 50))
+          uploadProgress.message = job.message || 'Converting documents...'
+        }
+      })
+      res = finished.result || initial
+      jobsStore.loadJobs({ silent: true })
+    }
     lastBatch.value = res
     selectedFiles.value = []
     batchName.value = ''
-    ui.notify(`Converted ${res.processed_files} document(s) into Triage Queue`)
+    ui.notify(`Converted ${res.processed_files ?? 0} document(s) into Triage Queue`)
     emit('refresh-counts')
     await loadBatches()
   } catch (err) {
-    ui.notify(err.message, 'error')
+    if (err?.name !== 'AbortError') {
+      ui.notify(err.message || 'Upload failed', 'error')
+    }
   } finally {
     if (uploadTimer) {
       clearInterval(uploadTimer)
       uploadTimer = null
     }
+    activeAbortController = null
     uploading.value = false
     uploadProgress.phase = 'idle'
+    uploadProgress.message = ''
   }
 }
 
 async function runFolderScan() {
   scanning.value = true
+  folderProgress.percent = 10
+  folderProgress.message = 'Starting folder scan...'
+  activeAbortController = new AbortController()
   try {
-    const res = await apiRequest('/api/v1/imports/scan-folder', {
+    // Gene - Dec 26, 2026: Queue folder scans asynchronously with live job polling
+    const initial = await apiRequest('/api/v1/imports/scan-folder?async_mode=true', {
       method: 'POST',
       body: {
         folder_path: folderPath.value.trim(),
@@ -263,19 +309,38 @@ async function runFolderScan() {
       },
       timeoutMs: 120000
     })
+    let res = initial
+    if (initial?.job?.id) {
+      jobsStore.trackJob(initial.job)
+      const finished = await pollJob(initial.job.id, {
+        signal: activeAbortController.signal,
+        onProgress: (job) => {
+          folderProgress.percent = Number(job.progress_pct || 15)
+          folderProgress.message = job.message || 'Scanning folder...'
+        }
+      })
+      res = finished.result || initial
+      jobsStore.loadJobs({ silent: true })
+    }
     lastBatch.value = res
-    ui.notify(`Scanned & converted ${res.processed_files} document(s)`)
+    ui.notify(`Scanned & converted ${res.processed_files ?? 0} document(s)`)
     emit('refresh-counts')
     await loadBatches()
   } catch (err) {
-    ui.notify(err.message, 'error')
+    if (err?.name !== 'AbortError') {
+      ui.notify(err.message || 'Folder scan failed', 'error')
+    }
   } finally {
+    activeAbortController = null
     scanning.value = false
+    folderProgress.percent = 0
+    folderProgress.message = ''
   }
 }
 
 onBeforeUnmount(() => {
   if (uploadTimer) clearInterval(uploadTimer)
+  activeAbortController?.abort()
 })
 
 onMounted(loadBatches)

@@ -4,11 +4,14 @@ import re
 from pathlib import Path
 from typing import Any
 from docx import Document
+from docx.opc.constants import RELATIONSHIP_TYPE as RT
 from docx.oxml import OxmlElement, parse_xml
 from docx.oxml.ns import nsdecls, qn
 from docx.shared import Inches, Pt, RGBColor
 from PIL import Image
 from ..config import get_settings
+# Gene - Dec 26, 2026: Parse workflow and chart JSON fences into clean structured Word tables instead of raw JSON
+from .workflow_svg import parse_chart_json, parse_workflow_json
 
 EMERALD = RGBColor(0x0A, 0x8F, 0x5C)
 DARK_SLATE = RGBColor(0x10, 0x22, 0x1B)
@@ -72,6 +75,57 @@ def _set_cell_margins(cell: Any, top=80, bottom=80, left=140, right=140) -> None
     tc_pr.append(mar)
 
 
+# Gene - Dec 26, 2026: Prevent Word table rows from splitting mid-row and repeat header rows across page breaks
+def _set_row_cant_split(row: Any, is_header: bool = False) -> None:
+    tr_pr = row._tr.get_or_add_trPr()
+    tr_pr.append(OxmlElement("w:cantSplit"))
+    if is_header:
+        tr_pr.append(OxmlElement("w:tblHeader"))
+
+
+# Gene - Dec 26, 2026: Insert clickable OOXML hyperlinks in exported Word documents for http(s)/mailto URLs
+def _add_hyperlink(paragraph: Any, label: str, url: str) -> None:
+    clean_url = (url or "").strip()
+    if not clean_url.startswith(("http://", "https://", "mailto:")):
+        r = paragraph.add_run(label)
+        r.font.color.rgb = EMERALD
+        r.underline = True
+        return
+    try:
+        r_id = paragraph.part.relate_to(clean_url, RT.HYPERLINK, is_external=True)
+        hyperlink = OxmlElement("w:hyperlink")
+        hyperlink.set(qn("r:id"), r_id)
+        new_run = OxmlElement("w:r")
+        r_pr = OxmlElement("w:rPr")
+        color = OxmlElement("w:color")
+        color.set(qn("w:val"), "0A8F5C")
+        r_pr.append(color)
+        u_el = OxmlElement("w:u")
+        u_el.set(qn("w:val"), "single")
+        r_pr.append(u_el)
+        new_run.append(r_pr)
+        t_el = OxmlElement("w:t")
+        t_el.text = label
+        new_run.append(t_el)
+        hyperlink.append(new_run)
+        paragraph._p.append(hyperlink)
+    except Exception:
+        r = paragraph.add_run(label)
+        r.font.color.rgb = EMERALD
+        r.underline = True
+
+
+def _split_gfm_row(row_line: str) -> list[str]:
+    """Split a GFM Markdown table row while preserving escaped pipes (\\|)."""
+    trimmed = row_line.strip()
+    if trimmed.startswith("|"):
+        trimmed = trimmed[1:]
+    if trimmed.endswith("|") and not trimmed.endswith("\\|"):
+        trimmed = trimmed[:-1]
+    parts = re.split(r"(?<!\\)\|", trimmed)
+    return [p.replace("\\|", "|").strip() for p in parts]
+
+
 def _add_inline_runs(paragraph: Any, text: str, base_color: RGBColor = DARK_SLATE) -> None:
     """Parse **bold**, *italic*, `code`, and [link](url) tokens into formatted docx runs."""
     pos = 0
@@ -101,9 +155,8 @@ def _add_inline_runs(paragraph: Any, text: str, base_color: RGBColor = DARK_SLAT
         elif tok.startswith("["):
             link_m = re.match(r"^\[([^\]]+)\]\(([^\)]+)\)$", tok)
             label = link_m.group(1) if link_m else tok
-            r = paragraph.add_run(label)
-            r.font.color.rgb = EMERALD
-            r.underline = True
+            href = link_m.group(2) if link_m else ""
+            _add_hyperlink(paragraph, label, href)
         pos = m.end()
     if pos < len(text):
         r = paragraph.add_run(text[pos:])
@@ -116,8 +169,10 @@ def _resolve_media_path(url: str) -> Path | None:
         return None
     if url.startswith("/media/"):
         rel = url[len("/media/") :].lstrip("/")
-        candidate = (settings.media_dir / rel).resolve()
-        if str(candidate).startswith(str(settings.media_dir.resolve())) and candidate.exists():
+        media_root = settings.media_dir.resolve()
+        candidate = (media_root / rel).resolve()
+        # Gene - Dec 26, 2026: Use Path.is_relative_to instead of string prefix check for path traversal safety
+        if candidate.is_relative_to(media_root) and candidate.is_file():
             return candidate
     return None
 
@@ -200,20 +255,125 @@ def export_article_to_docx_bytes(article: dict[str, Any]) -> bytes:
         line = lines[i]
         stripped = line.strip()
 
-        if not stripped or stripped == "---":
+        if not stripped:
             ol_counter = 0
             i += 1
             continue
 
-        # Code or Mermaid block
+        # Gene - Dec 26, 2026: Render Markdown horizontal rules as clean subtle bottom-bordered dividers
+        if stripped in ("---", "***", "___"):
+            ol_counter = 0
+            hr_p = doc.add_paragraph()
+            hr_p.paragraph_format.space_before = Pt(4)
+            hr_p.paragraph_format.space_after = Pt(6)
+            p_bdr = parse_xml(f'<w:pBdr {nsdecls("w")}><w:bottom w:val="single" w:sz="6" w:space="1" w:color="C8E9D7"/></w:pBdr>')
+            hr_p._p.get_or_add_pPr().append(p_bdr)
+            i += 1
+            continue
+
+        # Code or Diagram block
         if stripped.startswith("```"):
-            lang = stripped[3:].strip()
+            lang = stripped[3:].strip().lower()
             code_lines: list[str] = []
             i += 1
             while i < len(lines) and not lines[i].strip().startswith("```"):
                 code_lines.append(lines[i])
                 i += 1
             i += 1
+            raw_block = "\n".join(code_lines)
+
+            # Gene - Dec 26, 2026: Render workflow and chart JSON fences as structured myFLO tables in Word instead of raw JSON
+            if lang == "workflow":
+                wf_spec = parse_workflow_json(raw_block)
+                if wf_spec and wf_spec.get("nodes"):
+                    wf_title = str(wf_spec.get("title") or "Workflow Steps")
+                    wp = doc.add_paragraph()
+                    wp.paragraph_format.keep_with_next = True
+                    wr = wp.add_run(f"Workflow: {wf_title}")
+                    wr.bold = True
+                    wr.font.color.rgb = EMERALD
+                    nodes = [n for n in wf_spec.get("nodes") or [] if isinstance(n, dict)]
+                    edges = [e for e in wf_spec.get("edges") or [] if isinstance(e, dict)]
+                    node_labels = {str(n.get("id") or ""): str(n.get("label") or n.get("id") or "") for n in nodes}
+                    next_map: dict[str, list[str]] = {}
+                    for e in edges:
+                        src_id = str(e.get("from") or "")
+                        dst_lbl = node_labels.get(str(e.get("to") or ""), str(e.get("to") or ""))
+                        elbl = str(e.get("label") or "").strip()
+                        next_map.setdefault(src_id, []).append(f"{dst_lbl} ({elbl})" if elbl else dst_lbl)
+                    wtbl = doc.add_table(rows=len(nodes) + 1, cols=3)
+                    _apply_table_borders(wtbl, color="C8E9D7")
+                    for c_i, hdr_txt in enumerate(("Step", "Details", "Next")):
+                        cell = wtbl.rows[0].cells[c_i]
+                        _shade_cell(cell, "0A8F5C")
+                        _set_cell_margins(cell, 60, 60, 90, 90)
+                        run = cell.paragraphs[0].add_run(hdr_txt)
+                        run.bold = True
+                        run.font.size = Pt(9.5)
+                        run.font.color.rgb = RGBColor(0xFF, 0xFF, 0xFF)
+                    _set_row_cant_split(wtbl.rows[0], is_header=True)
+                    for idx_n, n in enumerate(nodes, start=1):
+                        row = wtbl.rows[idx_n]
+                        _set_row_cant_split(row)
+                        vals = [
+                            str(n.get("label") or n.get("id") or f"Step {idx_n}"),
+                            str(n.get("subtitle") or ""),
+                            ", ".join(next_map.get(str(n.get("id") or ""), [])),
+                        ]
+                        for c_i, val in enumerate(vals):
+                            cell = row.cells[c_i]
+                            if idx_n % 2 == 0:
+                                _shade_cell(cell, "F6FAF8")
+                            _set_cell_margins(cell, 60, 60, 90, 90)
+                            r = cell.paragraphs[0].add_run(val)
+                            r.font.size = Pt(9.5)
+                            r.font.color.rgb = DARK_SLATE
+                    doc.add_paragraph().paragraph_format.space_after = Pt(4)
+                    continue
+
+            if lang == "chart":
+                ch_spec = parse_chart_json(raw_block)
+                if ch_spec and ch_spec.get("labels"):
+                    labels_list = [str(x) for x in ch_spec.get("labels") or []]
+                    datasets = [d for d in (ch_spec.get("datasets") or []) if isinstance(d, dict)]
+                    if not datasets and isinstance(ch_spec.get("values"), list):
+                        datasets = [{"label": str(ch_spec.get("unit") or "Value"), "data": ch_spec.get("values") or []}]
+                    if datasets:
+                        cp = doc.add_paragraph()
+                        cp.paragraph_format.keep_with_next = True
+                        cr = cp.add_run(f"Chart: {str(ch_spec.get('title') or 'Data Chart')}")
+                        cr.bold = True
+                        cr.font.color.rgb = EMERALD
+                        ctbl = doc.add_table(rows=len(labels_list) + 1, cols=len(datasets) + 1)
+                        _apply_table_borders(ctbl, color="C8E9D7")
+                        headers = ["Item"] + [str(ds.get("label") or f"Series {idx_d + 1}") for idx_d, ds in enumerate(datasets)]
+                        for c_i, htxt in enumerate(headers):
+                            cell = ctbl.rows[0].cells[c_i]
+                            _shade_cell(cell, "0A8F5C")
+                            _set_cell_margins(cell, 60, 60, 90, 90)
+                            r = cell.paragraphs[0].add_run(htxt)
+                            r.bold = True
+                            r.font.size = Pt(9.5)
+                            r.font.color.rgb = RGBColor(0xFF, 0xFF, 0xFF)
+                        _set_row_cant_split(ctbl.rows[0], is_header=True)
+                        for r_i, lbl in enumerate(labels_list, start=1):
+                            row = ctbl.rows[r_i]
+                            _set_row_cant_split(row)
+                            vals = [lbl] + [
+                                str((ds.get("data") or [])[r_i - 1] if (r_i - 1) < len(ds.get("data") or []) else "")
+                                for ds in datasets
+                            ]
+                            for c_i, val in enumerate(vals):
+                                cell = row.cells[c_i]
+                                if r_i % 2 == 0:
+                                    _shade_cell(cell, "F6FAF8")
+                                _set_cell_margins(cell, 60, 60, 90, 90)
+                                r = cell.paragraphs[0].add_run(val)
+                                r.font.size = Pt(9.5)
+                                r.font.color.rgb = DARK_SLATE
+                        doc.add_paragraph().paragraph_format.space_after = Pt(4)
+                        continue
+
             tbl = doc.add_table(rows=1, cols=1)
             _apply_table_borders(tbl, color="DCEAE2")
             cell = tbl.rows[0].cells[0]
@@ -225,7 +385,7 @@ def export_article_to_docx_bytes(article: dict[str, Any]) -> bytes:
                 hdr.bold = True
                 hdr.font.size = Pt(8.5)
                 hdr.font.color.rgb = MUTED_SLATE
-            cr = cp.add_run("\n".join(code_lines))
+            cr = cp.add_run(raw_block)
             cr.font.name = "Consolas"
             cr.font.size = Pt(9)
             cr.font.color.rgb = DARK_SLATE
@@ -244,6 +404,8 @@ def export_article_to_docx_bytes(article: dict[str, Any]) -> bytes:
             hp = doc.add_paragraph()
             hp.paragraph_format.space_before = Pt(12 if lvl <= 2 else 8)
             hp.paragraph_format.space_after = Pt(4)
+            # Gene - Dec 26, 2026: Keep headings attached to their following paragraph across page breaks
+            hp.paragraph_format.keep_with_next = True
             hr = hp.add_run(htext)
             hr.bold = True
             hr.font.size = Pt(15 if lvl <= 2 else 12.5 if lvl == 3 else 11)
@@ -268,8 +430,14 @@ def export_article_to_docx_bytes(article: dict[str, Any]) -> bytes:
                         buf = io.BytesIO()
                         pil_im.save(buf, format="PNG")
                         buf.seek(0)
+                    # Gene - Dec 26, 2026: Clamp both width and height so tall mobile screenshots never overflow Word pages
                     max_w_in = 6.1
+                    max_h_in = 7.2
                     est_w_in = min(max_w_in, max(1.5, w_px / 96.0))
+                    if h_px > 0 and w_px > 0:
+                        est_h_in = est_w_in * (h_px / float(w_px))
+                        if est_h_in > max_h_in:
+                            est_w_in = max(1.0, max_h_in * (w_px / float(h_px)))
                     pic_p.add_run().add_picture(buf, width=Inches(est_w_in))
                     if alt_txt:
                         cap_p = doc.add_paragraph()
@@ -322,13 +490,15 @@ def export_article_to_docx_bytes(article: dict[str, Any]) -> bytes:
             for ridx, rline in enumerate(raw_tbl_lines):
                 if ridx == 1 and re.match(r"^\|?[\s:\-|]+\|?$", rline):
                     continue
-                cells = [c.strip() for c in rline.strip("|").split("|")]
+                # Gene - Dec 26, 2026: Preserve escaped pipes inside GFM cells
+                cells = _split_gfm_row(rline)
                 parsed_rows.append(cells)
             if parsed_rows:
                 cols = max(len(r) for r in parsed_rows)
                 tbl = doc.add_table(rows=len(parsed_rows), cols=cols)
                 _apply_table_borders(tbl, color="C8E9D7")
                 for r_i, row_vals in enumerate(parsed_rows):
+                    _set_row_cant_split(tbl.rows[r_i], is_header=(r_i == 0))
                     for c_i in range(cols):
                         val = row_vals[c_i] if c_i < len(row_vals) else ""
                         cell = tbl.rows[r_i].cells[c_i]
@@ -347,7 +517,20 @@ def export_article_to_docx_bytes(article: dict[str, Any]) -> bytes:
                 doc.add_paragraph().paragraph_format.space_after = Pt(4)
             continue
 
-        # Lists
+        # Lists (including GitHub task checklists)
+        task_m = re.match(r"^[-*]\s+\[( |x|X)\]\s+(.*)$", stripped)
+        if task_m:
+            ol_counter = 0
+            checked = task_m.group(1).lower() == "x"
+            tp = doc.add_paragraph()
+            tp.paragraph_format.left_indent = Inches(0.28)
+            tp.paragraph_format.first_line_indent = Inches(-0.18)
+            tp.paragraph_format.space_after = Pt(3)
+            box_run = tp.add_run("☑ " if checked else "☐ ")
+            box_run.font.color.rgb = EMERALD if checked else MUTED_SLATE
+            _add_inline_runs(tp, task_m.group(2))
+            i += 1
+            continue
         if re.match(r"^[-*]\s+", stripped):
             ol_counter = 0
             text_item = re.sub(r"^[-*]\s+", "", stripped)

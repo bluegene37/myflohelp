@@ -24,6 +24,9 @@ def find_sqlcmd_executable() -> str | None:
     if on_path:
         return on_path
     candidates = [
+        # Gene - Dec 26, 2026: Include ODBC 180 and modern go-sqlcmd install locations alongside legacy SDK paths
+        Path(r"C:\Program Files\Microsoft SQL Server\Client SDK\ODBC\180\Tools\Binn\SQLCMD.EXE"),
+        Path(r"C:\Program Files\SqlCmd\sqlcmd.exe"),
         Path(r"C:\Program Files\Microsoft SQL Server\Client SDK\ODBC\170\Tools\Binn\SQLCMD.EXE"),
         Path(r"C:\Program Files\Microsoft SQL Server\Client SDK\ODBC\130\Tools\Binn\SQLCMD.EXE"),
         Path(r"C:\Program Files\Microsoft SQL Server\Client SDK\ODBC\110\Tools\Binn\SQLCMD.EXE"),
@@ -325,6 +328,11 @@ def merge_sql_metadata_into_scan(
         (scan_id,),
     )
     conn.execute("DELETE FROM schema_tables WHERE scan_id = ? AND in_xml = 0", (scan_id,))
+    # Gene - Dec 26, 2026: Purge SQL-only columns from XML tables too so dropped SQL columns do not persist across re-syncs
+    conn.execute(
+        "DELETE FROM schema_columns WHERE scan_id = ? AND xml_col_id IS NULL AND COALESCE(data_type, '') = ''",
+        (scan_id,),
+    )
     conn.execute(
         "UPDATE schema_tables SET in_sql = 0, sql_schema = '', sql_row_count = NULL, sql_index_count = 0 WHERE scan_id = ?",
         (scan_id,),

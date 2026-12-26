@@ -40,6 +40,7 @@
       </form>
 
       <div :class="canManageCategories ? 'lg:col-span-2' : 'lg:col-span-3'" class="rounded-2xl border border-[#E2EDE7] bg-white overflow-hidden dark:border-[#1E332B] dark:bg-[#121F1A]">
+        <div class="overflow-x-auto">
         <table class="w-full text-left text-xs">
           <thead class="border-b border-[#E2EDE7] bg-[#F6FAF8] text-[#4B6359] dark:border-[#1E332B] dark:bg-[#0F1B17]">
             <tr>
@@ -138,6 +139,7 @@
             </tr>
           </tbody>
         </table>
+        </div>
       </div>
     </div>
 
@@ -180,8 +182,12 @@ const historyCategory = ref(null)
 const form = reactive({ name: '', slug: '', description: '', default_audience: 'public', icon: 'BookOpen', sort_order: 100 })
 
 async function load() {
-  const res = await apiRequest('/api/v1/categories')
-  categories.value = res.items || []
+  try {
+    const res = await apiRequest('/api/v1/categories')
+    categories.value = res.items || []
+  } catch (err) {
+    ui.notify(err?.message || 'Failed to load categories', 'error')
+  }
 }
 
 function resetForm() {
@@ -237,7 +243,13 @@ async function bumpOrder(c, delta) {
 }
 
 async function removeCat(c) {
-  if (!window.confirm(`Delete category "${c.name}"? Articles in this category will remain unassigned.`)) return
+  const ok = await ui.confirm({
+    title: 'Delete Category?',
+    message: `Delete category "${c.name}"? Articles in this category will remain unassigned.`,
+    confirmLabel: 'Delete Category',
+    tone: 'danger'
+  })
+  if (!ok) return
   try {
     await apiRequest(`/api/v1/categories/${c.id}`, { method: 'DELETE' })
     ui.notify('Category deleted')

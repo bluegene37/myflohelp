@@ -5,7 +5,7 @@ import os
 import re
 import sqlite3
 import zipfile
-from typing import Any
+from typing import Any, Callable
 from ..config import get_settings
 from ..database import save_article_content_and_sync, utc_now_iso
 from ..markdown_utils import slugify
@@ -75,7 +75,11 @@ def _store_original_archive_file(raw_bytes: bytes, batch_id: int, rel_path: str)
     return os.path.relpath(dest, settings.data_dir).replace("\\", "/")
 
 
-def expand_uploaded_files(files_payload: list[tuple[str, bytes]]) -> list[tuple[str, bytes]]:
+def expand_uploaded_files(
+    files_payload: list[tuple[str, bytes]],
+    *,
+    collect_zip_errors: list[tuple[str, str]] | None = None,
+) -> list[tuple[str, bytes]]:
     """Expand any .zip files into supported individual documents with relative paths."""
     expanded: list[tuple[str, bytes]] = []
     for rel_name, raw_bytes in files_payload:
@@ -83,19 +87,6 @@ def expand_uploaded_files(files_payload: list[tuple[str, bytes]]) -> list[tuple[
         if low.endswith(".zip"):
             # Gene - Dec, 25, 2026: verify ZIP signature before opening archive
             validate_document_magic(rel_name, raw_bytes)
-            # try:
-            #     with zipfile.ZipFile(io.BytesIO(raw_bytes)) as zf:
-            #         for info in zf.infolist():
-            #             if info.is_dir():
-            #                 continue
-            #             inner_name = info.filename
-            #             if os.path.basename(inner_name).startswith("~$"):
-            #                 continue
-            #             ext = os.path.splitext(inner_name)[1].lower()
-            #             if ext in SUPPORTED_EXTENSIONS:
-            #                 expanded.append((inner_name, zf.read(info.filename)))
-            # except Exception:
-            #     continue
             # Gene - Dec, 17, 2026: Cap ZIP entry count, entry bytes, and total uncompressed bytes
             try:
                 with zipfile.ZipFile(io.BytesIO(raw_bytes)) as zf:
@@ -123,7 +114,14 @@ def expand_uploaded_files(files_payload: list[tuple[str, bytes]]) -> list[tuple[
                         if zip_total > MAX_ZIP_TOTAL_BYTES:
                             raise ValueError("ZIP archive uncompressed contents exceed the size limit.")
                         # Gene - Dec, 25, 2026: check magic bytes for extracted documents inside ZIPs
-                        validate_document_magic(inner_name, chunk)
+                        # Gene - Dec 26, 2026: Record individual bad ZIP entries as failed items instead of aborting the whole archive when collect_zip_errors is provided
+                        try:
+                            validate_document_magic(inner_name, chunk)
+                        except ValueError as exc:
+                            if collect_zip_errors is not None:
+                                collect_zip_errors.append((inner_name, str(exc)))
+                                continue
+                            raise
                         expanded.append((inner_name, chunk))
             except zipfile.BadZipFile:
                 raise ValueError(f"Invalid ZIP archive '{os.path.basename(rel_name)}'.")
@@ -145,20 +143,24 @@ def ingest_files_into_triage(
     user_id: int | None,
     fallback_year: int | None = None,
     skip_image_hashes: set[str] | None = None,
+    allowed_audiences: list[str] | None = None,
+    progress_callback: Callable[[int, str, str], None] | None = None,
 ) -> dict[str, Any]:
     """
     Convert a list of (relative_path, raw_bytes) files into Triage Queue articles,
     detecting duplicate clusters and storing deduplicated screenshots.
     """
     now = utc_now_iso()
-    expanded = expand_uploaded_files(files_payload)
+    zip_entry_errors: list[tuple[str, str]] = []
+    expanded = expand_uploaded_files(files_payload, collect_zip_errors=zip_entry_errors)
+    total_entries = len(expanded) + len(zip_entry_errors)
 
     cur = conn.execute(
         """
         INSERT INTO import_batches (name, source_type, total_files, processed_files, failed_files, created_by, created_at)
         VALUES (?, ?, ?, 0, 0, ?, ?)
         """,
-        (batch_name, source_type, len(expanded), user_id, now),
+        (batch_name, source_type, total_entries, user_id, now),
     )
     batch_id = cur.lastrowid
 
@@ -166,16 +168,42 @@ def ingest_files_into_triage(
     failed = 0
     created_items: list[dict[str, Any]] = []
 
+    for err_rel, err_msg in zip_entry_errors:
+        failed += 1
+        fname = os.path.basename(err_rel)
+        conn.execute(
+            """
+            INSERT INTO import_items (
+                batch_id, original_filename, relative_path, source_year, is_sent_copy,
+                cluster_key, status, error_message, created_at
+            ) VALUES (?, ?, ?, ?, ?, ?, 'failed', ?, ?)
+            """,
+            (
+                batch_id,
+                fname,
+                err_rel.replace("\\", "/"),
+                extract_source_year(err_rel, fallback_year=fallback_year),
+                1 if is_sent_copy(err_rel) else 0,
+                normalize_cluster_key(err_rel),
+                err_msg[:500],
+                now,
+            ),
+        )
+
     # Cache category slug -> id map
     cat_rows = conn.execute("SELECT id, slug FROM categories").fetchall()
     cat_map = {r["slug"]: r["id"] for r in cat_rows}
+    allowed_set = set(allowed_audiences) if allowed_audiences else None
 
-    for rel_path, raw_bytes in expanded:
+    for idx, (rel_path, raw_bytes) in enumerate(expanded, start=1):
         fname = os.path.basename(rel_path)
         ext = os.path.splitext(fname)[1].lower()
         src_year = extract_source_year(rel_path, fallback_year=fallback_year)
         sent_flag = 1 if is_sent_copy(rel_path) else 0
         cluster_key = normalize_cluster_key(rel_path)
+        if progress_callback is not None:
+            pct = min(95, 10 + int((idx / max(1, len(expanded))) * 85))
+            progress_callback(pct, "importing", f"Importing {idx}/{len(expanded)}: {fname}")
 
         try:
             if ext == ".docx":
@@ -200,6 +228,9 @@ def ingest_files_into_triage(
 
             clf = classify_document(fname, rel_path, content_md)
             sug_aud = clf["suggested_audience"]
+            # Gene - Dec 26, 2026: Clamp suggested audience to caller's allowed audiences so support uploads stay visible in their Triage queue
+            if allowed_set is not None and sug_aud not in allowed_set:
+                sug_aud = "internal" if "internal" in allowed_set else "public"
             sug_type = clf["suggested_doc_type"]
             sug_cat_slug = clf["suggested_category_slug"]
             cat_id = cat_map.get(sug_cat_slug) or cat_map.get("getting-started")
@@ -309,7 +340,7 @@ def ingest_files_into_triage(
     return {
         "batch_id": batch_id,
         "name": batch_name,
-        "total_files": len(expanded),
+        "total_files": total_entries,
         "processed_files": processed,
         "failed_files": failed,
         "items": created_items,

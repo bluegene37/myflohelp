@@ -2,7 +2,7 @@
 <template>
   <Teleport to="body">
     <div class="fixed inset-0 z-[75] flex items-center justify-center bg-black/55 p-4 backdrop-blur-sm" @click.self="$emit('close')">
-      <div class="flex h-[82vh] w-full max-w-5xl flex-col overflow-hidden rounded-2xl border border-[#DCEAE2] bg-white shadow-2xl dark:border-[#1E332B] dark:bg-[#121F1A]">
+      <div role="dialog" aria-modal="true" aria-label="Revision History and Rollback" class="flex h-[82vh] w-full max-w-5xl flex-col overflow-hidden rounded-2xl border border-[#DCEAE2] bg-white shadow-2xl dark:border-[#1E332B] dark:bg-[#121F1A]">
         <div class="flex items-center justify-between border-b border-[#E2EDE7] px-5 py-3.5 dark:border-[#1E332B]">
           <div>
             <h3 class="text-base font-bold">Revision History &amp; Rollback</h3>
@@ -57,7 +57,7 @@
 <script setup>
 // Gene - Dec 12, 2026: Line diff computation using diff package
 import { diffLines } from 'diff'
-import { computed, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { X } from 'lucide-vue-next'
 import { apiRequest } from '@/services/api'
 
@@ -65,7 +65,7 @@ const props = defineProps({
   articleId: { type: Number, required: true },
   currentMd: { type: String, default: '' }
 })
-defineEmits(['close', 'rollback'])
+const emit = defineEmits(['close', 'rollback'])
 
 const revisions = ref([])
 const selectedRev = ref(null)
@@ -75,9 +75,20 @@ const diffParts = computed(() => {
   return diffLines(selectedRev.value.content_md || '', props.currentMd || '')
 })
 
+function handleEscape(e) {
+  if (e.key === 'Escape') emit('close')
+}
+
 onMounted(async () => {
-  const res = await apiRequest(`/api/v1/articles/${props.articleId}/revisions`)
-  revisions.value = res.items || []
-  if (revisions.value.length) selectedRev.value = revisions.value[0]
+  window.addEventListener('keydown', handleEscape)
+  try {
+    const res = await apiRequest(`/api/v1/articles/${props.articleId}/revisions`)
+    revisions.value = res.items || []
+    if (revisions.value.length) selectedRev.value = revisions.value[0]
+  } catch {
+    revisions.value = []
+  }
 })
+
+onBeforeUnmount(() => window.removeEventListener('keydown', handleEscape))
 </script>

@@ -45,6 +45,13 @@
     </section>
 
     <div class="mx-auto max-w-7xl px-4 py-10 sm:px-6 space-y-12">
+      <div
+        v-if="loadError"
+        role="alert"
+        class="rounded-2xl border border-red-200 bg-red-50 px-4 py-3 text-xs text-red-700 dark:border-red-900/60 dark:bg-red-950/40 dark:text-red-300"
+      >
+        {{ loadError }}
+      </div>
       <!-- Category Cards -->
       <section>
         <div class="mb-5 flex items-center justify-between">
@@ -204,6 +211,7 @@ const search = useSearchStore()
 
 const heroQuery = ref('')
 const loading = ref(true)
+const loadError = ref('')
 const categories = ref([])
 const recentArticles = ref([])
 const popularArticles = ref([])
@@ -230,6 +238,7 @@ function submitHeroSearch() {
 }
 
 onMounted(async () => {
+  loadError.value = ''
   try {
     const [catRes, recRes, popRes] = await Promise.all([
       apiRequest('/api/v1/categories'),
@@ -239,6 +248,9 @@ onMounted(async () => {
     categories.value = catRes.items || []
     recentArticles.value = recRes.items || []
     popularArticles.value = popRes.items || []
+  } catch (err) {
+    // Gene - Dec 26, 2026: Catch home data load errors cleanly instead of unhandled rejections
+    loadError.value = err?.message || 'Unable to load guides right now. Please refresh shortly.'
   } finally {
     loading.value = false
   }

@@ -3,6 +3,9 @@
 <template>
   <Teleport to="body">
     <div
+      role="dialog"
+      aria-modal="true"
+      :aria-label="activeImage.caption || 'Screenshot Preview'"
       class="fixed inset-0 z-[80] flex flex-col bg-black/90 backdrop-blur-sm select-none"
       @click.self="$emit('close')"
     >

@@ -270,14 +270,14 @@ def list_playbook_items(
     ids = [int(r["id"]) for r in rows]
     subtasks_map = _fetch_subtasks_map(conn, ids)
 
-    all_items = [_serialize_item(r, subtasks_map.get(int(r["id"]), [])) for r in rows]
+    # Gene - Dec 26, 2026: Compute facets and filter raw DB rows BEFORE running Markdown/Bleach/BS4 HTML serialization
     section_counts: dict[str, int] = {sec: 0 for sec in ALLOWED_SECTIONS}
     lang_set: set[str] = set()
-    for item in all_items:
-        sec = item["section"]
+    for r in rows:
+        sec = str(r["section"] or "snippets")
         if sec in section_counts:
             section_counts[sec] += 1
-        lang = item["code_language"].strip().lower()
+        lang = str(r["code_language"] or "").strip().lower()
         if lang:
             lang_set.add(lang)
 
@@ -285,7 +285,7 @@ def list_playbook_items(
     sec_filter = section.strip().lower()
     lang_filter = language.strip().lower()
 
-    # Gene - Dec, 25, 2026: rank Dev Playbook queries via SQLite FTS5 BM25 with substring fallback for symbols
+    # Gene - Dec, 25, 2026: rank Dev Playbook queries via SQLite FTS5 BM25 with OR + substring fallback
     fts_rank_map: dict[int, float] = {}
     if term:
         tokens = re.findall(r"[a-zA-Z0-9_]+", term)
@@ -302,50 +302,69 @@ def list_playbook_items(
                     """,
                     (fts_expr,),
                 ).fetchall()
+                # Gene - Dec 26, 2026: Fall back to OR FTS5 match when multi-word AND yields zero hits
+                if not fts_rows and len(tokens) > 1:
+                    or_expr = " OR ".join(f'"{t}"*' for t in tokens[:8])
+                    fts_rows = conn.execute(
+                        """
+                        SELECT CAST(item_id AS INTEGER) AS iid,
+                               bm25(dev_playbook_fts, 0.0, 8.0, 4.0, 5.0, 2.0, 3.0, 6.0, 3.0) AS score
+                        FROM dev_playbook_fts
+                        WHERE dev_playbook_fts MATCH ?
+                        ORDER BY score ASC
+                        """,
+                        (or_expr,),
+                    ).fetchall()
                 for fr in fts_rows:
                     fts_rank_map[int(fr["iid"])] = float(fr["score"])
             except Exception:
                 fts_rank_map = {}
 
-    filtered: list[dict[str, Any]] = []
-    for item in all_items:
-        if sec_filter != "all" and item["section"] != sec_filter:
+    matched_rows: list[Any] = []
+    for r in rows:
+        rid = int(r["id"])
+        r_subs = subtasks_map.get(rid, [])
+        if sec_filter != "all" and str(r["section"] or "snippets") != sec_filter:
             continue
-        if lang_filter != "all" and item["code_language"].strip().lower() != lang_filter:
+        if lang_filter != "all" and str(r["code_language"] or "").strip().lower() != lang_filter:
             continue
-        if pinned_only and not item["is_pinned"]:
+        if pinned_only and not bool(r["is_pinned"]):
             continue
-        if has_diagram and not item["diagram_code"]:
+        if has_diagram and not str(r["diagram_code"] or "").strip():
             continue
-        if has_subtasks and item["subtask_total"] == 0:
+        if has_subtasks and len(r_subs) == 0:
             continue
         if term:
-            in_fts = item["id"] in fts_rank_map
+            in_fts = rid in fts_rank_map
             if not in_fts:
                 hay = " ".join(
                     [
-                        item["title"],
-                        item["section"],
-                        item["subcategory"],
-                        item["summary"],
-                        item["content_md"],
-                        item["code_snippet"],
-                        item["code_language"],
-                        " ".join(item["tags"]),
-                        " ".join(st["title"] + " " + st["details"] + " " + st["command_hint"] for st in item["subtasks"]),
+                        str(r["title"] or ""),
+                        str(r["section"] or ""),
+                        str(r["subcategory"] or ""),
+                        str(r["summary"] or ""),
+                        str(r["content_md"] or ""),
+                        str(r["code_snippet"] or ""),
+                        str(r["code_language"] or ""),
+                        " ".join(_safe_tags(r["tags_json"])),
+                        " ".join(st["title"] + " " + st["details"] + " " + st["command_hint"] for st in r_subs),
                     ]
                 ).lower()
                 if term not in hay:
                     continue
-        filtered.append(item)
+        matched_rows.append(r)
 
     if term and fts_rank_map:
-        filtered.sort(key=lambda it: (0 if it["id"] in fts_rank_map else 1, fts_rank_map.get(it["id"], 9999.0)))
+        matched_rows.sort(
+            key=lambda r: (0 if int(r["id"]) in fts_rank_map else 1, fts_rank_map.get(int(r["id"]), 9999.0))
+        )
+
+    filtered = [_serialize_item(r, subtasks_map.get(int(r["id"]), [])) for r in matched_rows]
 
     return {
         "items": filtered,
         "total": len(filtered),
-        "all_total": len(all_items),
+        "all_total": len(rows),
         "section_counts": section_counts,
         "languages": sorted(lang_set),
         "can_manage": has_permission(user, "dev_playbook.manage"),
@@ -661,7 +680,11 @@ def create_subtask(
         """,
         (item_id, title, body.details.strip(), body.command_hint.strip(), 1 if body.is_done else 0, sort_order, now, now),
     )
-    conn.execute("UPDATE dev_playbook_items SET updated_at = ? WHERE id = ?", (now, item_id))
+    # Gene - Dec 26, 2026: Increment parent edit_version whenever subtasks mutate so concurrent modal saves cannot wipe new subtasks
+    conn.execute(
+        "UPDATE dev_playbook_items SET updated_at = ?, edit_version = COALESCE(edit_version, 1) + 1 WHERE id = ?",
+        (now, item_id),
+    )
     sync_dev_playbook_fts(conn, item_id)
     row = conn.execute("SELECT * FROM dev_playbook_subtasks WHERE id = ?", (cur.lastrowid,)).fetchone()
     log_audit(
@@ -717,7 +740,11 @@ def update_subtask(
         """,
         (title, details, command_hint, is_done, sort_order, now, subtask_id, item_id),
     )
-    conn.execute("UPDATE dev_playbook_items SET updated_at = ? WHERE id = ?", (now, item_id))
+    # Gene - Dec 26, 2026: Increment parent edit_version on subtask updates
+    conn.execute(
+        "UPDATE dev_playbook_items SET updated_at = ?, edit_version = COALESCE(edit_version, 1) + 1 WHERE id = ?",
+        (now, item_id),
+    )
     sync_dev_playbook_fts(conn, item_id)
     row = conn.execute("SELECT * FROM dev_playbook_subtasks WHERE id = ?", (subtask_id,)).fetchone()
     log_audit(
@@ -754,7 +781,11 @@ def delete_subtask(
         raise HTTPException(status_code=404, detail="Sub-task not found")
     now = utc_now_iso()
     conn.execute("DELETE FROM dev_playbook_subtasks WHERE id = ? AND item_id = ?", (subtask_id, item_id))
-    conn.execute("UPDATE dev_playbook_items SET updated_at = ? WHERE id = ?", (now, item_id))
+    # Gene - Dec 26, 2026: Increment parent edit_version on subtask deletion
+    conn.execute(
+        "UPDATE dev_playbook_items SET updated_at = ?, edit_version = COALESCE(edit_version, 1) + 1 WHERE id = ?",
+        (now, item_id),
+    )
     sync_dev_playbook_fts(conn, item_id)
     log_audit(
         conn,
@@ -786,7 +817,11 @@ def reset_subtasks(
         "UPDATE dev_playbook_subtasks SET is_done = 0, updated_at = ? WHERE item_id = ?",
         (now, item_id),
     )
-    conn.execute("UPDATE dev_playbook_items SET updated_at = ? WHERE id = ?", (now, item_id))
+    # Gene - Dec 26, 2026: Increment parent edit_version on subtask checklist reset
+    conn.execute(
+        "UPDATE dev_playbook_items SET updated_at = ?, edit_version = COALESCE(edit_version, 1) + 1 WHERE id = ?",
+        (now, item_id),
+    )
     log_audit(
         conn,
         action="dev_playbook.subtasks_reset",

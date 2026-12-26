@@ -251,6 +251,9 @@ def create_release_note(
     now = utc_now_iso()
     version = body.version.strip()
     title = body.title.strip()
+    # Gene - Dec 26, 2026: Reject whitespace-only version or title values
+    if not version or not title:
+        raise HTTPException(status_code=400, detail="Version and title cannot be blank.")
     release_date = body.release_date.strip() or _today_utc()
     changes_payload = [{"tag": c.tag, "text": c.text.strip()} for c in body.changes if c.text.strip()]
     author_name = str(user.get("full_name") or user.get("email") or "").strip()
@@ -337,6 +340,9 @@ def update_release_note(
 
     version = body.version.strip() if body.version is not None else existing["version"]
     title = body.title.strip() if body.title is not None else existing["title"]
+    # Gene - Dec 26, 2026: Reject whitespace-only version or title values on update
+    if not version or not title:
+        raise HTTPException(status_code=400, detail="Version and title cannot be blank.")
     release_date = (
         body.release_date.strip() or _today_utc()
         if body.release_date is not None

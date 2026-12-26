@@ -5,6 +5,8 @@ use std::sync::OnceLock;
 struct UnusedMatchers {
     backup: Regex,
     not_used: Regex,
+    // Gene - Dec 26, 2026: Pre-compile nu-tech scrub regex once instead of per call
+    nu_tech: Regex,
     delimited_nu: Regex,
     appended_nu: Regex,
     prefix_nu: Regex,
@@ -15,9 +17,10 @@ struct UnusedMatchers {
 fn matchers() -> &'static UnusedMatchers {
     static MATCHERS: OnceLock<UnusedMatchers> = OnceLock::new();
     MATCHERS.get_or_init(|| UnusedMatchers {
-        // Backup / BackUp / BACKUP as standalone word, prefix, or suffix (avoid sub-words like none expected)
-        backup: Regex::new(r"(?i)(^|[^a-zA-Z0-9])backup([^a-zA-Z0-9]|$)|BackUp|BACKUP|[a-z0-9]Backup|Backup[A-Z0-9]").unwrap(),
+        // Gene - Dec 26, 2026: Scope (?i:...) to bounded standalone backup word so BackUp/BACKUP stay case-sensitive
+        backup: Regex::new(r"(?:(?i:(?:^|[^a-zA-Z0-9])backup(?:[^a-zA-Z0-9]|$)))|BackUp|BACKUP|[a-z0-9]Backup|Backup[A-Z0-9]|^backup[A-Z0-9]").unwrap(),
         not_used: Regex::new(r"(?i)(^|[^a-zA-Z0-9])not\s*used([^a-zA-Z0-9]|$)").unwrap(),
+        nu_tech: Regex::new(r"(?i)nu-tech").unwrap(),
         // Delimited/trailing/parenthesized NU or nu (avoid Nu-tech where NU is followed by -tech)
         delimited_nu: Regex::new(r"(?i)(^|[\s_\-\(\[/])nu([\s_\-\)\]/]|$)").unwrap(),
         // Directly appended uppercase NU (e.g. Write HistoryNU, Stock PurchaseOrders(c)NU)
@@ -44,9 +47,7 @@ pub fn is_unused_name(raw: &str) -> bool {
     // Gene - Dec 19, 2026: Preserve vendor name Nu-tech / Nu-Tech before NU token checks
     let lower = name.to_ascii_lowercase();
     let scrubbed = lower.replace("nu-tech", "tech");
-    let orig_scrubbed = Regex::new(r"(?i)nu-tech")
-        .unwrap()
-        .replace_all(name, "tech");
+    let orig_scrubbed = m.nu_tech.replace_all(name, "tech");
 
     if m.delimited_nu.is_match(&scrubbed)
         || m.appended_nu.is_match(&orig_scrubbed)
@@ -116,6 +117,7 @@ mod tests {
             "Build Report",
             "InvoiceReports",
             "Main Program",
+            "UnbackuppedNotice",
         ];
         for name in kept {
             assert!(!is_unused_name(name), "unexpected false positive for: {name}");

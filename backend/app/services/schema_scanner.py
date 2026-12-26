@@ -541,6 +541,8 @@ def ingest_scanner_payload(
 
     sql_summary = None
     if sql_meta is not None:
+        # Gene - Dec 26, 2026: Populate program_usage_count and column_count before SQL merge so canonical MyFlo table scoring is accurate
+        recompute_scan_counters(conn, scan_id)
         sql_summary = merge_sql_metadata_into_scan(conn, scan_id, sql_meta)
     else:
         if payload.get("sql_server") or payload.get("sql_database"):
@@ -558,6 +560,12 @@ def ingest_scanner_payload(
     if replace_previous:
         # Gene - Dec 19, 2026: Cascade-remove superseded scans to keep portable SQLite DB compact
         conn.execute("DELETE FROM schema_scans WHERE id != ?", (scan_id,))
+        # Gene - Dec 26, 2026: Reclaim freed SQLite pages incrementally and refresh planner statistics
+        try:
+            conn.execute("PRAGMA incremental_vacuum(2000)")
+            conn.execute("PRAGMA optimize")
+        except sqlite3.OperationalError:
+            pass
 
     # Gene - Dec, 25, 2026: capture compact zlib digest (retains last 10 scans) before returning
     save_scan_digest(conn, scan_id)

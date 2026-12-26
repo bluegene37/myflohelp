@@ -88,6 +88,10 @@
 
       <!-- Results List -->
       <div class="flex-1 min-w-0 space-y-4">
+        <!-- Gene - Dec 26, 2026: Accessible page heading for search and category browse views -->
+        <h1 class="text-xl font-extrabold tracking-tight text-[#10221B] dark:text-[#EDF5F0]">
+          {{ activeCategoryName ? `${activeCategoryName} Guides` : 'Search & Browse Guides' }}
+        </h1>
         <form @submit.prevent="applyFilters()" class="flex gap-2">
           <div class="relative flex-1">
             <Search class="absolute left-3.5 top-3 h-4 w-4 text-[#0A8F5C]" />
@@ -161,7 +165,12 @@
             class="block rounded-2xl border border-[#E2EDE7] bg-white p-5 shadow-sm transition hover:border-[#0A8F5C] dark:border-[#1E332B] dark:bg-[#121F1A]"
           >
             <div class="flex flex-wrap items-center justify-between gap-2">
-              <h3 class="text-base font-bold text-[#10221B] dark:text-[#EDF5F0]">{{ item.title }}</h3>
+              <h3
+                v-if="item.title_highlight"
+                class="text-base font-bold text-[#10221B] dark:text-[#EDF5F0]"
+                v-html="sanitizeSnippet(item.title_highlight)"
+              ></h3>
+              <h3 v-else class="text-base font-bold text-[#10221B] dark:text-[#EDF5F0]">{{ item.title }}</h3>
               <div class="flex items-center gap-1.5">
                 <span v-if="item.audience !== 'public'" class="rounded px-2 py-0.5 text-[10px] font-bold uppercase bg-amber-100 text-amber-800">
                   {{ item.audience }}
@@ -265,6 +274,10 @@ const filters = reactive({
 const hasActiveFilter = computed(() =>
   Boolean(filters.q || filters.category || filters.doc_type || filters.audience || filters.year)
 )
+const activeCategoryName = computed(() => {
+  if (!filters.category) return ''
+  return categories.value.find((c) => c.slug === filters.category)?.name || ''
+})
 
 const totalPages = computed(() => Math.max(1, Math.ceil(totalCount.value / PAGE_SIZE)))
 
@@ -317,6 +330,20 @@ function buildRouteQuery(targetPage = 1) {
   return query
 }
 
+async function navigateFilters(targetPage = 1) {
+  const nextRoute = { path: '/search', query: buildRouteQuery(targetPage) }
+  const resolved = typeof router.resolve === 'function' ? router.resolve(nextRoute) : null
+  // Gene - Dec 26, 2026: Avoid double-querying when route.fullPath watcher triggers runQuery()
+  if (resolved && resolved.fullPath !== route.fullPath) {
+    await router.replace(nextRoute)
+  } else if (!resolved) {
+    await router.replace(nextRoute)
+    await runQuery()
+  } else {
+    await runQuery()
+  }
+}
+
 function applyFilters() {
   if (!filters.q.trim() && filters.sort === 'relevance') {
     filters.sort = 'updated'
@@ -325,8 +352,7 @@ function applyFilters() {
   if (filters.q.trim()) {
     searchStore.recordRecentSearch(filters.q)
   }
-  router.replace({ path: '/search', query: buildRouteQuery(1) })
-  runQuery()
+  navigateFilters(1)
 }
 
 function toggleFacet(field, value) {
@@ -338,8 +364,7 @@ function goToPage(nextPage) {
   const clamped = Math.min(totalPages.value, Math.max(1, nextPage))
   if (clamped === page.value) return
   page.value = clamped
-  router.replace({ path: '/search', query: buildRouteQuery(clamped) })
-  runQuery()
+  navigateFilters(clamped)
   window.scrollTo?.({ top: 0, behavior: 'smooth' })
 }
 
@@ -391,8 +416,7 @@ function clearFilters() {
   filters.year = ''
   filters.sort = 'updated'
   page.value = 1
-  router.replace('/search')
-  runQuery()
+  navigateFilters(1)
 }
 
 watch(() => route.fullPath, () => {
@@ -401,8 +425,12 @@ watch(() => route.fullPath, () => {
 })
 
 onMounted(async () => {
-  const catRes = await apiRequest('/api/v1/categories')
-  categories.value = catRes.items || []
+  try {
+    const catRes = await apiRequest('/api/v1/categories')
+    categories.value = catRes.items || []
+  } catch {
+    categories.value = []
+  }
   syncFromRoute()
   runQuery()
 })

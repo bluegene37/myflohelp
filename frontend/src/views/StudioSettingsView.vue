@@ -193,7 +193,7 @@
         <div class="flex items-center justify-between gap-3 rounded-xl border border-[#DCEAE2] bg-[#F6FAF8] px-3.5 py-2.5 dark:border-[#1E332B] dark:bg-[#0B1411]">
           <div>
             <p class="font-semibold text-[#10221B] dark:text-[#EDF5F0]">
-              <template v-if="!settings.email_enabled">Email Sending Disabled (All 4 Off)</template>
+              <template v-if="!settings.email_enabled">Email Sending Disabled (All Providers Off)</template>
               <template v-else-if="settings.email_ready">Email Sending Enabled - Active: {{ savedProviderLabel }}</template>
               <template v-else>Email Sending Enabled - {{ savedProviderLabel }} (needs setup)</template>
             </p>
@@ -209,6 +209,7 @@
           <button
             type="button"
             role="switch"
+            aria-label="Toggle outgoing email delivery"
             :aria-checked="settings.email_enabled"
             :disabled="togglingEmail"
             @click="toggleEmailEnabled"
@@ -2449,7 +2450,13 @@ async function saveUserPassword(user) {
 }
 
 async function removeUser(user) {
-  if (!window.confirm(`Delete staff user "${user.email}"? This cannot be undone.`)) return
+  const ok = await ui.confirm({
+    title: 'Delete Staff User?',
+    message: `Delete staff user "${user.email}"? This cannot be undone.`,
+    confirmLabel: 'Delete User',
+    tone: 'danger'
+  })
+  if (!ok) return
   try {
     await apiRequest(`/api/v1/users/${user.id}`, { method: 'DELETE' })
     ui.notify(`Deleted ${user.email}`)

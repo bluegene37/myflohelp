@@ -151,19 +151,19 @@
         class="mx-auto block select-none"
       >
         <defs>
-          <marker id="col-arrow-in" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto">
+          <marker :id="`${markerPrefix}-arrow-in`" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto">
             <polygon points="0 0, 8 3, 0 6" fill="#2563EB" />
           </marker>
-          <marker id="col-arrow-out" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto">
+          <marker :id="`${markerPrefix}-arrow-out`" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto">
             <polygon points="0 0, 8 3, 0 6" fill="#0A8F5C" />
           </marker>
-          <marker id="col-arrow-read" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto">
+          <marker :id="`${markerPrefix}-arrow-read`" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto">
             <polygon points="0 0, 8 3, 0 6" fill="#7C3AED" />
           </marker>
-          <marker id="col-arrow-write" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto">
+          <marker :id="`${markerPrefix}-arrow-write`" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto">
             <polygon points="0 0, 8 3, 0 6" fill="#D97706" />
           </marker>
-          <marker id="col-arrow-caller" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto">
+          <marker :id="`${markerPrefix}-arrow-caller`" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto">
             <polygon points="0 0, 8 3, 0 6" fill="#4F46E5" />
           </marker>
         </defs>
@@ -201,7 +201,7 @@
               :stroke-width="isEdgeActive(edge) ? 3 : 1.75"
               :stroke-dasharray="(edge.kind === 'table_link' && edge.confidence === 'low') ? '5 4' : (edge.kind === 'program_call' ? '4 3' : 'none')"
               :opacity="activeEdgeId && !isEdgeActive(edge) ? 0.25 : 0.9"
-              :marker-end="`url(#col-arrow-${edgeMarkerKey(edge)})`"
+              :marker-end="`url(#${markerPrefix}-arrow-${edgeMarkerKey(edge)})`"
             />
             <g v-if="isEdgeActive(edge) || laidOutEdges.length <= 16">
               <rect
@@ -210,7 +210,7 @@
                 :width="edge.labelW"
                 height="18"
                 rx="6"
-                fill="white"
+                :fill="isDark ? '#121F1A' : '#FFFFFF'"
                 :stroke="edgeColor(edge)"
                 stroke-width="1"
               />
@@ -220,7 +220,7 @@
                 text-anchor="middle"
                 font-size="9.5"
                 font-family="ui-monospace, SFMono-Regular, Menlo, monospace"
-                fill="#10221B"
+                :fill="isDark ? '#EDF5F0' : '#10221B'"
               >
                 {{ edge.label }}
               </text>
@@ -242,7 +242,7 @@
               :width="node.w"
               :height="node.h"
               rx="10"
-              :fill="node.role === 'center' ? '#0A8F5C' : '#FFFFFF'"
+              :fill="node.role === 'center' ? '#0A8F5C' : (isDark ? '#121F1A' : '#FFFFFF')"
               :stroke="nodeStroke(node)"
               :stroke-width="node.role === 'center' ? 2.5 : 1.6"
             />
@@ -273,7 +273,7 @@
               font-size="11.5"
               font-weight="700"
               font-family="ui-monospace, SFMono-Regular, Menlo, monospace"
-              :fill="node.role === 'center' ? '#FFFFFF' : '#10221B'"
+              :fill="node.role === 'center' ? '#FFFFFF' : (isDark ? '#EDF5F0' : '#10221B')"
             >
               {{ truncate(node.role === 'center' ? node.column_name : (node.kind === 'column' ? node.column_name : node.name), node.role === 'center' ? 24 : 18) }}
             </text>
@@ -282,7 +282,7 @@
               :y="node.y + 40"
               :text-anchor="node.role === 'center' ? 'middle' : 'start'"
               font-size="10"
-              :fill="node.role === 'center' ? '#D4EFE0' : '#4B6359'"
+              :fill="node.role === 'center' ? '#D4EFE0' : (isDark ? '#98B3A7' : '#4B6359')"
             >
               {{ truncate(node.meta, 27) }}
             </text>
@@ -465,6 +465,12 @@
 <script setup>
 // Gene - Dec 22, 2026: Layout and interaction logic for the interactive Column Impact SVG ego-network
 import { computed, ref, watch } from 'vue'
+import { useUiStore } from '@/stores/ui'
+
+const ui = useUiStore()
+const isDark = computed(() => Boolean(ui.dark))
+// Gene - Dec 26, 2026: Unique per-instance SVG marker ID prefix
+const markerPrefix = `col-${Math.random().toString(36).slice(2, 8)}`
 
 const props = defineProps({
   graph: { type: Object, default: null },
@@ -550,6 +556,11 @@ function nodeStroke(node) {
 }
 
 function nodeBadgeBg(node) {
+  if (isDark.value) {
+    if (node.kind === 'column') return node.role === 'incoming' ? '#172554' : '#173026'
+    if (node.kind === 'caller') return '#1E1B4B'
+    return node.has_write ? '#451A03' : '#2E1065'
+  }
   if (node.kind === 'column') return node.role === 'incoming' ? '#EFF6FF' : '#ECF7F1'
   if (node.kind === 'caller') return '#EEF2FF'
   return node.has_write ? '#FEF3C7' : '#F5F3FF'
@@ -620,16 +631,21 @@ const layout = computed(() => {
   const midH = outH + progH + (outH && progH ? groupGap : 0) + (outH || progH ? 50 : 0)
   const callerH = callers.length ? callers.length * nodeH + (callers.length - 1) * gapY + 50 : 0
 
-  const height = Math.max(props.expanded ? 460 : 380, leftH + 70, midH + 70, callerH + 70)
+  const selfEdgeCount = (g.edges || []).filter((e) => e.from_key === e.to_key).length
+  const selfTopPad = selfEdgeCount > 0 ? 74 + (selfEdgeCount - 1) * 22 : 0
+  let height = Math.max(props.expanded ? 460 : 380, leftH + 70, midH + 70, callerH + 70)
   const has4Lanes = incoming.length > 0 && callers.length > 0
-  const width = has4Lanes ? (props.expanded ? 1320 : 1140) : (props.expanded ? 1140 : 940)
+  // Gene - Dec 26, 2026: Guarantee generous inter-lane spacing for 4-lane graphs so edge pills never overlap
+  const padX = 40
+  let width = has4Lanes
+    ? Math.max(props.expanded ? 1380 : 1220, 2 * padX + 4 * nodeW + 3 * 72)
+    : (props.expanded ? 1140 : 940)
 
   const posMap = {}
   const placed = []
   const labels = []
 
   // Gene - Dec 22, 2026: Place unlinked columns on the left lane so programs and callers breathe cleanly across 3 or 4 lanes
-  const padX = 40
   let cx
   let midX
   let callerX = width - nodeW - padX
@@ -652,7 +668,12 @@ const layout = computed(() => {
     midX = width - nodeW - padX
   }
 
-  const cy = Math.round((height - nodeH) / 2)
+  let cy = Math.round((height - nodeH) / 2)
+  const topShift = selfTopPad > cy ? selfTopPad - cy : 0
+  if (topShift > 0) {
+    cy += topShift
+    height += topShift
+  }
   const cObj = { ...centerNode, x: cx, y: cy, w: nodeW, h: nodeH }
   posMap[centerNode.key] = cObj
   placed.push(cObj)
@@ -699,6 +720,8 @@ const layout = computed(() => {
 
   const edges = []
   let selfIdx = 0
+  let sameLaneIdx = 0
+  let maxRequiredWidth = width
   for (const e of g.edges || []) {
     const src = posMap[e.from_key]
     const dst = posMap[e.to_key]
@@ -722,15 +745,20 @@ const layout = computed(() => {
     if (Math.abs(src.x - dst.x) < 10) {
       const y1 = src.y + src.h / 2
       const y2 = dst.y + dst.h / 2
-      const arcX = src.x + src.w + 46
+      // Gene - Dec 26, 2026: Fan same-lane arcs and expand canvas width so right-edge curves and pills never clip
+      const arcOffset = 46 + sameLaneIdx * 18
+      const arcX = src.x + src.w + arcOffset
+      const labelX = src.x + src.w + arcOffset - 10
+      maxRequiredWidth = Math.max(maxRequiredWidth, Math.ceil(labelX + labelW / 2 + 24), Math.ceil(arcX + 24))
       const path = `M ${src.x + src.w} ${y1} C ${arcX} ${y1}, ${arcX} ${y2}, ${dst.x + dst.w} ${y2}`
       edges.push({
         ...e,
         path,
         labelW,
-        labelX: src.x + src.w + 34,
+        labelX,
         labelY: (y1 + y2) / 2
       })
+      sameLaneIdx += 1
       continue
     }
     const goingRight = dst.x >= src.x
@@ -752,7 +780,7 @@ const layout = computed(() => {
     })
   }
 
-  return { width, height, nodes: placed, edges, labels }
+  return { width: maxRequiredWidth, height, nodes: placed, edges, labels }
 })
 
 const canvasW = computed(() => layout.value.width)

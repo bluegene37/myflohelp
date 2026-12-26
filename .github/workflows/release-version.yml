@@ -20,6 +20,11 @@ on:
 permissions:
   contents: write
 
+# Gene - Dec 26, 2026: Serialize release bumps on main so rapid pushes never race on tags or commits
+concurrency:
+  group: release-version-main
+  cancel-in-progress: false
+
 jobs:
   bump-version:
     if: github.event_name == 'workflow_dispatch' || (!contains(github.event.head_commit.message, '[release-bump]') && github.actor != 'github-actions[bot]')
@@ -46,6 +51,7 @@ jobs:
 
           version_path = Path("version.json")
           pkg_path = Path("frontend/package.json")
+          lock_path = Path("frontend/package-lock.json")
 
           if version_path.exists():
               data = json.loads(version_path.read_text(encoding="utf-8"))
@@ -96,6 +102,14 @@ jobs:
               pkg = json.loads(pkg_path.read_text(encoding="utf-8"))
               pkg["version"] = new_version
               pkg_path.write_text(json.dumps(pkg, indent=2) + "\n", encoding="utf-8")
+
+          # Gene - Dec 26, 2026: Keep frontend/package-lock.json root version aligned with package.json
+          if lock_path.exists():
+              lock = json.loads(lock_path.read_text(encoding="utf-8"))
+              lock["version"] = new_version
+              if isinstance(lock.get("packages"), dict) and isinstance(lock["packages"].get(""), dict):
+                  lock["packages"][""]["version"] = new_version
+              lock_path.write_text(json.dumps(lock, indent=2) + "\n", encoding="utf-8")
 
           # Gene - Dec 22, 2026: Promote Unreleased entry or infer changelog entry safely and refresh CHANGELOG.md
           try:
@@ -213,6 +227,9 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add version.json frontend/package.json
+          if [ -f frontend/package-lock.json ]; then
+            git add frontend/package-lock.json
+          fi
           # Gene - Dec 22, 2026: Stage updated changelog files when present
           if [ -f backend/assets/changelog.json ]; then
             git add backend/assets/changelog.json

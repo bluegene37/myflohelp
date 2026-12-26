@@ -130,6 +130,7 @@
             <option value="media">media</option>
             <!-- Gene - Dec 22, 2026: Include newer release note, schema map, and email log entity types -->
             <option value="release_note">release_note</option>
+            <option value="dev_playbook">dev_playbook</option>
             <option value="schema_scan">schema_scan</option>
             <option value="schema_scan_folder">schema_scan_folder</option>
             <option value="email_log">email_log</option>
@@ -208,8 +209,11 @@
               </tr>
               <template v-for="row in auditItems" :key="row.id">
                 <tr
+                  tabindex="0"
                   @click="toggleAuditDetail(row.id)"
-                  class="cursor-pointer transition hover:bg-[#F6FAF8] dark:hover:bg-[#172821]"
+                  @keydown.enter.prevent="toggleAuditDetail(row.id)"
+                  @keydown.space.prevent="toggleAuditDetail(row.id)"
+                  class="cursor-pointer transition hover:bg-[#F6FAF8] focus:bg-[#ECF7F1]/70 focus:outline-none dark:hover:bg-[#172821]"
                 >
                   <td class="px-4 py-2.5 whitespace-nowrap font-mono text-[11px] text-[#4B6359] dark:text-[#98B3A7]" :title="row.created_at">
                     {{ formatLocalTime(row.created_at) }}
@@ -429,8 +433,11 @@
               </tr>
               <template v-for="row in emailItems" :key="row.id">
                 <tr
+                  tabindex="0"
                   @click="toggleEmailDetail(row.id)"
-                  class="cursor-pointer transition hover:bg-[#F6FAF8] dark:hover:bg-[#172821]"
+                  @keydown.enter.prevent="toggleEmailDetail(row.id)"
+                  @keydown.space.prevent="toggleEmailDetail(row.id)"
+                  class="cursor-pointer transition hover:bg-[#F6FAF8] focus:bg-[#ECF7F1]/70 focus:outline-none dark:hover:bg-[#172821]"
                 >
                   <td class="px-4 py-2.5 whitespace-nowrap font-mono text-[11px] text-[#4B6359] dark:text-[#98B3A7]" :title="row.created_at">
                     {{ formatLocalTime(row.created_at) }}
@@ -776,7 +783,13 @@ async function exportCsv() {
 }
 
 async function pruneOldAuditLogs() {
-  if (!window.confirm('Delete audit log entries older than 90 days? This action itself will be logged.')) return
+  const ok = await ui.confirm({
+    title: 'Prune Old Audit Logs?',
+    message: 'Delete audit log entries older than 90 days? This action itself will be logged.',
+    confirmLabel: 'Prune Logs',
+    tone: 'danger'
+  })
+  if (!ok) return
   pruning.value = true
   try {
     const res = await apiRequest('/api/v1/audit-logs/prune', {
@@ -794,7 +807,13 @@ async function pruneOldAuditLogs() {
 
 // Gene - Dec, 17, 2026: Prune email delivery logs older than 90 days
 async function pruneOldEmailLogs() {
-  if (!window.confirm('Delete email delivery logs older than 90 days? This action itself will be recorded in the audit log.')) return
+  const ok = await ui.confirm({
+    title: 'Prune Old Email Logs?',
+    message: 'Delete email delivery logs older than 90 days? This action itself will be recorded in the audit log.',
+    confirmLabel: 'Prune Logs',
+    tone: 'danger'
+  })
+  if (!ok) return
   pruning.value = true
   try {
     const res = await apiRequest('/api/v1/email-logs/prune', {

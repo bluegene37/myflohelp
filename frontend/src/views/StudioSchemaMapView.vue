@@ -3946,11 +3946,13 @@ const SchemaImpactModal = defineAsyncComponent(() => import('@/components/studio
 import TableColumnTree from '@/components/studio/TableColumnTree.vue'
 // Gene - Dec 22, 2026: Reusable per-record audit history drawer
 import RecordHistoryDrawer from '@/components/shared/RecordHistoryDrawer.vue'
-import { apiRequest, apiUpload } from '@/services/api'
+import { apiRequest, apiUpload, pollJob } from '@/services/api'
 import { useAuthStore } from '@/stores/auth'
+import { useJobsStore } from '@/stores/jobs'
 import { useUiStore } from '@/stores/ui'
 
 const auth = useAuthStore()
+const jobsStore = useJobsStore()
 const ui = useUiStore()
 const route = useRoute()
 const router = useRouter()
@@ -3978,6 +3980,11 @@ let columnGraphSeq = 0
 let programDetailSeq = 0
 let programGraphSeq = 0
 let programSqlSeq = 0
+// Gene - Dec 26, 2026: Track stale-request sequences, debounce timers, and active async job polling AbortController
+let linksSeq = 0
+let linkUsagesSeq = 0
+let activeJobAbort = null
+const activeDebounceTimers = new Set()
 
 const canScan = computed(() => auth.hasPermission('schema_map.scan'))
 
@@ -4331,8 +4338,16 @@ function colUsageKindBadgeClass(k) {
 function debounce(fn, ms = 250) {
   let timer = null
   return () => {
-    clearTimeout(timer)
-    timer = setTimeout(fn, ms)
+    if (timer) {
+      clearTimeout(timer)
+      activeDebounceTimers.delete(timer)
+    }
+    timer = setTimeout(() => {
+      activeDebounceTimers.delete(timer)
+      timer = null
+      fn()
+    }, ms)
+    activeDebounceTimers.add(timer)
   }
 }
 
@@ -4608,7 +4623,8 @@ async function selectTable(id, opts = {}) {
 // Gene - Dec 22, 2026: Lazy-load table graph only when entering Map sub-tab and keep URL in sync
 function selectDetailTab(tab) {
   detailTab.value = tab
-  if (tab === 'map' && selectedTableId.value && tableGraph.value?.center_table?.id !== selectedTableId.value) {
+  // Gene - Dec 26, 2026: Match actual API response field center_table_id instead of nonexistent center_table.id
+  if (tab === 'map' && selectedTableId.value && tableGraph.value?.center_table_id !== selectedTableId.value) {
     loadTableGraph(selectedTableId.value)
   }
   syncUrlQuery()
@@ -4616,11 +4632,12 @@ function selectDetailTab(tab) {
 
 function selectColumnDetailTab(tab) {
   columnDetailTab.value = tab
+  // Gene - Dec 26, 2026: Match actual API response field center_column.column_id
   if (
     tab === 'map' &&
     selectedTableId.value &&
     selectedColumnId.value &&
-    columnGraph.value?.center_column?.id !== selectedColumnId.value
+    columnGraph.value?.center_column?.column_id !== selectedColumnId.value
   ) {
     loadColumnGraph(selectedTableId.value, selectedColumnId.value)
   }
@@ -4666,7 +4683,7 @@ function clearColumnFocus() {
   selectedColumnId.value = null
   columnDetail.value = null
   columnGraph.value = null
-  if (detailTab.value === 'map' && selectedTableId.value && tableGraph.value?.center_table?.id !== selectedTableId.value) {
+  if (detailTab.value === 'map' && selectedTableId.value && tableGraph.value?.center_table_id !== selectedTableId.value) {
     loadTableGraph(selectedTableId.value)
   }
   syncUrlQuery()
@@ -4826,6 +4843,7 @@ async function loadTableGraph(id) {
 
 async function loadLinks() {
   if (!scan.value) return
+  const reqId = ++linksSeq
   loadingLinks.value = true
   try {
     const qs = new URLSearchParams({
@@ -4838,12 +4856,16 @@ async function loadLinks() {
       page_size: '50'
     })
     const res = await apiRequest(`/api/v1/schema-map/links?${qs.toString()}`)
+    if (reqId !== linksSeq) return
     linksList.value = res.items || []
     linksTotal.value = res.total || 0
   } catch (err) {
+    if (reqId !== linksSeq) return
     ui.notify(err.message || 'Failed to load links', 'error')
   } finally {
-    loadingLinks.value = false
+    if (reqId === linksSeq) {
+      loadingLinks.value = false
+    }
   }
 }
 
@@ -5399,17 +5421,33 @@ async function resetAfterSchemaUpdate() {
   if (mainTab.value === 'links') await loadLinks()
 }
 
+// Gene - Dec 26, 2026: Wait for async_mode=true background job while surfacing live status in the Jobs drawer
+async function resolveSchemaJobResult(res) {
+  if (!res?.job_id) return res
+  if (activeJobAbort) activeJobAbort.abort()
+  activeJobAbort = new AbortController()
+  await jobsStore.trackJob(res.job || { id: res.job_id, status: res.status || 'queued' })
+  const finished = await pollJob(res.job_id, {
+    intervalMs: 1200,
+    timeoutMs: 600000,
+    signal: activeJobAbort.signal
+  })
+  await jobsStore.loadJobs({ silent: true })
+  return finished?.result || {}
+}
+
 async function runSavedFolderScan(folder, sqlPassword = '') {
   scanning.value = true
   scanningFolderId.value = folder.id
   passwordPromptFolder.value = null
   sqlPromptPassword.value = ''
   try {
-    const res = await apiRequest(`/api/v1/schema-map/folders/${folder.id}/scan`, {
+    const initial = await apiRequest(`/api/v1/schema-map/folders/${folder.id}/scan?async_mode=true`, {
       method: 'POST',
-      timeoutMs: 240000,
+      timeoutMs: 30000,
       body: { sql_password: sqlPassword }
     })
+    const res = await resolveSchemaJobResult(initial)
     if (res.sql_warning) {
       ui.notify(`XML scanned, SQL sync warning: ${res.sql_warning}`, 'error')
     } else {
@@ -5417,7 +5455,9 @@ async function runSavedFolderScan(folder, sqlPassword = '') {
     }
     await resetAfterSchemaUpdate()
   } catch (err) {
-    ui.notify(err.message || 'Folder scan failed', 'error')
+    if (err?.name !== 'AbortError') {
+      ui.notify(err.message || 'Folder scan failed', 'error')
+    }
   } finally {
     scanning.value = false
     scanningFolderId.value = null
@@ -5467,16 +5507,21 @@ function handleSnapshotDrop(event) {
 }
 
 async function openLinkUsagesModal(linkObj) {
+  const reqId = ++linkUsagesSeq
   usagesModalLink.value = linkObj
   linkUsages.value = []
   loadingLinkUsages.value = true
   try {
     const res = await apiRequest(`/api/v1/schema-map/links/${linkObj.id}/usages`)
+    if (reqId !== linkUsagesSeq) return
     linkUsages.value = res.items || []
   } catch (err) {
+    if (reqId !== linkUsagesSeq) return
     ui.notify(err.message || 'Failed to load link usages', 'error')
   } finally {
-    loadingLinkUsages.value = false
+    if (reqId === linkUsagesSeq) {
+      loadingLinkUsages.value = false
+    }
   }
 }
 
@@ -5489,9 +5534,9 @@ async function submitScanOrSync() {
   scanning.value = true
   try {
     if (modalMode.value === 'scan') {
-      const res = await apiRequest('/api/v1/schema-map/scan', {
+      const initial = await apiRequest('/api/v1/schema-map/scan?async_mode=true', {
         method: 'POST',
-        timeoutMs: 240000,
+        timeoutMs: 30000,
         body: {
           source_dir: scanForm.source_dir,
           include_unused: !scanForm.skip_unused,
@@ -5504,15 +5549,18 @@ async function submitScanOrSync() {
           sql_password: scanForm.sql_password
         }
       })
+      scanForm.sql_password = ''
+      modalMode.value = null
+      const res = await resolveSchemaJobResult(initial)
       if (res.sql_warning) {
         ui.notify(`XML scanned, SQL sync warning: ${res.sql_warning}`, 'error')
       } else {
         ui.notify('Schema scan completed.', 'success')
       }
     } else {
-      await apiRequest('/api/v1/schema-map/sync-sql', {
+      const initial = await apiRequest('/api/v1/schema-map/sync-sql?async_mode=true', {
         method: 'POST',
-        timeoutMs: 120000,
+        timeoutMs: 30000,
         body: {
           sql_server: scanForm.sql_server,
           sql_database: scanForm.sql_database,
@@ -5521,20 +5569,41 @@ async function submitScanOrSync() {
           sql_password: scanForm.sql_password
         }
       })
+      scanForm.sql_password = ''
+      modalMode.value = null
+      await resolveSchemaJobResult(initial)
       ui.notify('SQL Server metadata synced.', 'success')
     }
-    scanForm.sql_password = ''
-    modalMode.value = null
     await resetAfterSchemaUpdate()
   } catch (err) {
-    ui.notify(err.message || 'Scan failed', 'error')
+    if (err?.name !== 'AbortError') {
+      ui.notify(err.message || 'Scan failed', 'error')
+    }
   } finally {
     scanning.value = false
   }
 }
 
-function exportSnapshot() {
-  window.location.href = '/api/v1/schema-map/export-json'
+// Gene - Dec 26, 2026: Stream snapshot export via fetch + blob so API errors surface as toasts instead of raw JSON navigation
+async function exportSnapshot() {
+  try {
+    const res = await fetch('/api/v1/schema-map/export-json', { credentials: 'include' })
+    if (!res.ok) {
+      const payload = await res.json().catch(() => ({}))
+      throw new Error(payload.detail || `Export failed (HTTP ${res.status})`)
+    }
+    const blob = await res.blob()
+    const url = URL.createObjectURL(blob)
+    const a = document.createElement('a')
+    a.href = url
+    a.download = 'myflo-schema-map.json'
+    document.body.appendChild(a)
+    a.click()
+    a.remove()
+    URL.revokeObjectURL(url)
+  } catch (err) {
+    ui.notify(err?.message || 'Failed to export schema snapshot.', 'error')
+  }
 }
 
 async function handleImportJson(event) {
@@ -5666,6 +5735,8 @@ function copyShareLink(key = '') {
 function handleSchemaKeydown(e) {
   if (e.defaultPrevented) return
   if (e.key === 'Escape') {
+    if (impactTarget.value) { impactTarget.value = null; return }
+    if (showDiffModal.value) { showDiffModal.value = false; return }
     if (usagesModalLink.value) { usagesModalLink.value = null; return }
     if (passwordPromptFolder.value) { passwordPromptFolder.value = null; return }
     if (folderModalOpen.value && !savingFolder.value) { folderModalOpen.value = false; return }
@@ -5759,6 +5830,15 @@ async function hydrateFromRouteQuery() {
 onBeforeUnmount(() => {
   stopSnapshotUploadTimer()
   clearTimeout(copiedTimer)
+  // Gene - Dec 26, 2026: Cancel pending debounce timers and background job polling when leaving Database Map
+  for (const timer of activeDebounceTimers) {
+    clearTimeout(timer)
+  }
+  activeDebounceTimers.clear()
+  if (activeJobAbort) {
+    activeJobAbort.abort()
+    activeJobAbort = null
+  }
   window.removeEventListener('keydown', handleSchemaKeydown)
 })
 

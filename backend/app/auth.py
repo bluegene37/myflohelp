@@ -88,7 +88,12 @@ def _is_https_request(request: Request | None) -> bool:
     """Detect HTTPS across direct TLS and Windows IIS ARR reverse proxy headers."""
     if request is None:
         return False
-    proto = (request.headers.get("x-forwarded-proto") or request.url.scheme or "").lower()
+    # Gene - Dec 26, 2026: Only honor forwarded TLS headers when proxy headers are trusted
+    if (request.url.scheme or "").lower() == "https":
+        return True
+    if not get_settings().myflo_trust_proxy_headers:
+        return False
+    proto = (request.headers.get("x-forwarded-proto") or "").split(",")[-1].strip().lower()
     if proto in ("https", "on"):
         return True
     # Gene - Dec, 16, 2026: Check extra IIS/proxy SSL headers so auth cookies mark Secure properly
@@ -157,9 +162,10 @@ def _expected_request_hosts(request: Request) -> set[str]:
     if raw_host:
         hosts.add(raw_host)
     if settings.myflo_trust_proxy_headers:
-        fwd_host = (request.headers.get("x-forwarded-host") or "").split(",")[0].strip().lower()
-        if fwd_host:
-            hosts.add(fwd_host)
+        # Gene - Dec 26, 2026: Use rightmost X-Forwarded-Host appended by IIS ARR so clients cannot spoof origin checks
+        fwd_parts = [p.strip().lower() for p in (request.headers.get("x-forwarded-host") or "").split(",") if p.strip()]
+        if fwd_parts:
+            hosts.add(fwd_parts[-1])
     for origin in settings.allowed_origins_list:
         if origin and origin != "*":
             parsed = urlsplit(origin)
@@ -190,7 +196,10 @@ def validate_csrf_request(request: Request) -> None:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Cross-site request blocked")
 
     origin_or_referer = (request.headers.get("origin") or request.headers.get("referer") or "").strip()
-    if origin_or_referer and origin_or_referer.lower() != "null":
+    # Gene - Dec 26, 2026: Reject opaque Origin: null on cookie-authenticated mutations (sandboxed iframe CSRF)
+    if origin_or_referer.lower() == "null":
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Origin check failed")
+    if origin_or_referer:
         parsed = urlsplit(origin_or_referer)
         if parsed.netloc and parsed.netloc.lower() not in _expected_request_hosts(request):
             raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Origin check failed")
@@ -252,13 +261,14 @@ def clear_auth_cookie(response: Response, request: Request | None = None) -> Non
 
 
 def _extract_token(request: Request) -> str | None:
+    # Gene - Dec 26, 2026: Treat an explicit Authorization: Bearer header as authoritative so bogus Bearer headers cannot bypass CSRF while falling back to the session cookie
+    auth_header = request.headers.get("Authorization", "")
+    if auth_header.lower().startswith("bearer "):
+        return auth_header[7:].strip() or None
     settings = get_settings()
     cookie_token = request.cookies.get(settings.myflo_cookie_name)
     if cookie_token:
         return cookie_token
-    auth_header = request.headers.get("Authorization", "")
-    if auth_header.lower().startswith("bearer "):
-        return auth_header[7:].strip()
     return None
 
 
@@ -456,6 +466,97 @@ def ensure_can_access_audience(user: dict[str, Any], audience: str) -> None:
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Insufficient permissions for this document audience",
         )
+
+
+# Gene - Dec 26, 2026: Enforce subset delegation so non-Super-Admin user managers cannot grant or reset higher-privileged levels
+def _decode_level_capabilities(level_row: Any) -> tuple[bool, dict[str, bool], dict[str, bool], list[str]]:
+    is_super = bool(level_row["is_super_admin"])
+    try:
+        raw_menus = json.loads(level_row["menus_json"] or "{}")
+    except json.JSONDecodeError:
+        raw_menus = {}
+    try:
+        raw_perms = json.loads(level_row["permissions_json"] or "{}")
+    except json.JSONDecodeError:
+        raw_perms = {}
+    try:
+        raw_aud = json.loads(level_row["audiences_json"] or '["public"]')
+    except json.JSONDecodeError:
+        raw_aud = ["public"]
+    return (
+        is_super,
+        normalize_menus(raw_menus, is_super_admin=is_super),
+        normalize_permissions(raw_perms, is_super_admin=is_super),
+        normalize_audiences(raw_aud, is_super_admin=is_super),
+    )
+
+
+def ensure_can_manage_access_level(caller: dict[str, Any], level_row: Any) -> None:
+    """Ensure a non-Super-Admin caller holds every menu, permission, and audience in level_row."""
+    if caller.get("is_super_admin"):
+        return
+    is_super, target_menus, target_perms, target_auds = _decode_level_capabilities(level_row)
+    if is_super:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Only Super Admin can assign the Super Admin access level",
+        )
+    caller_menus = caller.get("menus") or {}
+    caller_perms = caller.get("permissions") or {}
+    caller_auds = set(allowed_audiences_for_user(caller))
+    for k, enabled in target_menus.items():
+        if enabled and not caller_menus.get(k):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail=f"Cannot assign an access level granting menu '{k}' that you do not hold",
+            )
+    for k, enabled in target_perms.items():
+        if enabled and not caller_perms.get(k):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail=f"Cannot assign an access level granting permission '{k}' that you do not hold",
+            )
+    for aud in target_auds:
+        if aud not in caller_auds:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail=f"Cannot assign an access level granting audience '{aud}' that you do not hold",
+            )
+
+
+def ensure_can_manage_target_user(conn, caller: dict[str, Any], target_user_row: Any) -> None:
+    """Ensure a non-Super-Admin caller does not modify or reset an account holding broader privileges."""
+    if caller.get("is_super_admin"):
+        return
+    if int(target_user_row["id"]) == int(caller["id"]):
+        return
+    target = enrich_user_with_access_level(conn, target_user_row)
+    if target.get("is_super_admin"):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Only Super Admin can modify a Super Admin account",
+        )
+    caller_menus = caller.get("menus") or {}
+    caller_perms = caller.get("permissions") or {}
+    caller_auds = set(allowed_audiences_for_user(caller))
+    for k, enabled in (target.get("menus") or {}).items():
+        if enabled and not caller_menus.get(k):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Cannot modify or reset an account holding privileges above your access level",
+            )
+    for k, enabled in (target.get("permissions") or {}).items():
+        if enabled and not caller_perms.get(k):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Cannot modify or reset an account holding privileges above your access level",
+            )
+    for aud in target.get("audiences") or []:
+        if aud not in caller_auds:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Cannot modify or reset an account holding privileges above your access level",
+            )
 
 
 def can_view_article(user: dict[str, Any] | None, article_row: Any) -> bool:

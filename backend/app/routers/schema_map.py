@@ -18,7 +18,7 @@ from ..auth import require_menu, require_permission
 from ..config import get_settings
 from ..database import get_db, utc_now_iso
 from ..services.audit_service import compute_field_changes, format_changes_summary, log_audit
-from ..services.job_runner import submit_background_job
+from ..services.job_runner import JobConflictError, submit_background_job
 # Gene - Dec 21, 2026: resolve DB-overridden schema scan paths and scanner binary at request time
 from ..services.runtime_config import (
     resolve_schema_scan_allowed_root,
@@ -133,6 +133,14 @@ def _safe_json_list(raw: str | None) -> list[Any]:
 def _mermaid_ident(name: str) -> str:
     cleaned = re.sub(r"[^A-Za-z0-9_]+", "_", (name or "").strip()).strip("_")
     return cleaned or "Table"
+
+
+# Gene - Dec 26, 2026: Escape Mermaid node and edge labels so quotes, pipes, and newlines never break diagrams
+def _mermaid_label(text: Any) -> str:
+    s = str(text or "")
+    s = s.replace("\r", " ").replace("\n", " ").replace('"', "'").replace("|", "/").replace("`", "'")
+    s = re.sub(r"\s+", " ", s).strip()
+    return s
 
 
 # Gene - Dec 19, 2026: Enforce allowed root directory in production or when MYFLO_SCHEMA_SCAN_ROOT is set
@@ -1906,12 +1914,12 @@ def get_column_graph(
 
     m_lines = ["flowchart LR"]
     center_mid = f"C_{table_id}_{column_id}"
-    m_lines.append(f'  {center_mid}["{trow["name"]}.{crow["name"]}"]')
+    m_lines.append(f'  {center_mid}["{_mermaid_label(f"{trow["name"]}.{crow["name"]}")}"]')
     emitted_mids: set[str] = {center_mid}
     for n in nodes:
         if n["role"] == "center":
             continue
-        safe_n = str(n["name"]).replace('"', "'")
+        safe_n = _mermaid_label(n["name"])
         if n["kind"] == "column":
             nid = f"C_{n['table_id']}_{n['column_id'] or _mermaid_ident(n['column_name'])}"
             if nid not in emitted_mids:
@@ -1945,7 +1953,7 @@ def get_column_graph(
                     else f"C_{e['to_table_id']}_{e['to_column_id'] or _mermaid_ident(e['to_column'])}"
                 )
             )
-        m_lines.append(f'  {f_id} -->|"{e["label"]}"| {t_id}')
+        m_lines.append(f'  {f_id} -->|"{_mermaid_label(e["label"])}"| {t_id}')
 
     return {
         "center_column": {
@@ -2105,7 +2113,7 @@ def get_table_graph(
         if key in seen_pairs:
             continue
         seen_pairs.add(key)
-        m_lines.append(f'  {a} }}o--|| {b} : "{lbl}"')
+        m_lines.append(f'  {a} }}o--|| {b} : "{_mermaid_label(lbl)}"')
 
     # Gene - Dec 19, 2026: Include top 15 linked programs using this table for Full Map view
     usage_rows = conn.execute(
@@ -2857,17 +2865,30 @@ def get_program_sql(
                 referenced_names.add(st)
     table_ids: dict[str, int] = {}
     if referenced_names:
+        # Gene - Dec 26, 2026: Prefer canonical MyFlo tables with highest usage over alias rows instead of last-row-wins
         trows = conn.execute(
-            "SELECT id, name, physical_name FROM schema_tables WHERE scan_id = ?",
+            "SELECT id, name, physical_name, data_source, program_usage_count, column_count FROM schema_tables WHERE scan_id = ?",
             (scan_id,),
         ).fetchall()
+        best_scores: dict[str, tuple[int, int, int, int, int]] = {}
         for tr in trows:
             tid = int(tr["id"])
             n_low = (tr["name"] or "").strip().lower()
             p_low = (tr["physical_name"] or "").strip().lower()
-            if n_low in referenced_names:
+            is_myflo = 1 if (tr["data_source"] or "").strip().lower() == "myflo" else 0
+            is_exact = 1 if (p_low and n_low == p_low) else 0
+            score = (
+                is_myflo,
+                is_exact,
+                int(tr["program_usage_count"] or 0),
+                int(tr["column_count"] or 0),
+                -tid,
+            )
+            if n_low in referenced_names and (n_low not in best_scores or score > best_scores[n_low]):
+                best_scores[n_low] = score
                 table_ids[n_low] = tid
-            if p_low in referenced_names:
+            if p_low in referenced_names and (p_low not in best_scores or score > best_scores[p_low]):
+                best_scores[p_low] = score
                 table_ids[p_low] = tid
 
     return {
@@ -3186,12 +3207,12 @@ def get_program_graph(
     # Build Mermaid flowchart LR snippet
     m_lines = ["flowchart LR"]
     center_mid = f"P_{program_id}"
-    safe_center = str(prow["name"]).replace('"', "'")
+    safe_center = _mermaid_label(prow["name"])
     m_lines.append(f'  {center_mid}["{safe_center}"]')
     for n in nodes:
         if n["role"] == "center":
             continue
-        safe_n = str(n["name"]).replace('"', "'")
+        safe_n = _mermaid_label(n["name"])
         if n["kind"] == "table":
             m_lines.append(f'  T_{n["id"]}[("{safe_n}")]')
         else:
@@ -3199,7 +3220,7 @@ def get_program_graph(
     for e in edges[:30]:
         f_mid = f"P_{e['from_key'].split(':', 1)[1]}" if e["from_key"].startswith("prog:") else f"T_{e['from_key'].split(':', 1)[1]}"
         t_mid = f"P_{e['to_key'].split(':', 1)[1]}" if e["to_key"].startswith("prog:") else f"T_{e['to_key'].split(':', 1)[1]}"
-        m_lines.append(f'  {f_mid} -->|"{e["label"]}"| {t_mid}')
+        m_lines.append(f'  {f_mid} -->|"{_mermaid_label(e["label"])}"| {t_mid}')
 
     return {
         "center_program": {
@@ -3367,12 +3388,17 @@ def run_schema_scan(
         return {**result, "sql_warning": sql_warning}
 
     if async_mode:
-        job = submit_background_job(
-            "schema_scan",
-            f"uniPaaS Scan: {validated_src.name}",
-            user["id"],
-            lambda job_conn, report: _run_work(job_conn, report, None),
-        )
+        # Gene - Dec 26, 2026: Serialize concurrent async schema scans via exclusive_key
+        try:
+            job = submit_background_job(
+                "schema_scan",
+                f"uniPaaS Scan: {validated_src.name}",
+                user["id"],
+                lambda job_conn, report: _run_work(job_conn, report, None),
+                exclusive_key="schema_scan",
+            )
+        except JobConflictError as exc:
+            raise HTTPException(status_code=409, detail=str(exc))
         return JSONResponse({"job_id": job["id"], "status": job["status"], "job": job}, status_code=202)
 
     try:
@@ -3823,12 +3849,17 @@ def scan_saved_folder(
         }
 
     if async_mode:
-        job = submit_background_job(
-            "schema_scan",
-            f"Folder Scan: {folder['name']}",
-            user["id"],
-            lambda job_conn, report: _run_folder_work(job_conn, report, None),
-        )
+        # Gene - Dec 26, 2026: Serialize concurrent async folder scans via exclusive_key
+        try:
+            job = submit_background_job(
+                "schema_scan",
+                f"Folder Scan: {folder['name']}",
+                user["id"],
+                lambda job_conn, report: _run_folder_work(job_conn, report, None),
+                exclusive_key="schema_scan",
+            )
+        except JobConflictError as exc:
+            raise HTTPException(status_code=409, detail=str(exc))
         return JSONResponse({"job_id": job["id"], "status": job["status"], "job": job}, status_code=202)
 
     try:
@@ -3871,9 +3902,13 @@ def sync_sql_metadata(
     scan = _get_latest_scan(conn)
     if not scan:
         raise HTTPException(status_code=400, detail="Run an XML scan or import a snapshot before syncing SQL Server.")
-    scan_id = scan["id"]
 
     def _run_sql_work(work_conn, report_fn, audit_request):
+        # Gene - Dec 26, 2026: Resolve latest scan inside worker so queued async syncs never target a superseded scan_id
+        active_scan = _get_latest_scan(work_conn)
+        if not active_scan:
+            raise ValueError("Run an XML scan or import a snapshot before syncing SQL Server.")
+        active_scan_id = int(active_scan["id"])
         if report_fn:
             report_fn(20, "syncing", f"Querying SQL metadata from {body.sql_server}/{body.sql_database}...")
         sql_meta = fetch_sql_server_metadata(
@@ -3885,9 +3920,9 @@ def sync_sql_metadata(
         )
         if report_fn:
             report_fn(75, "saving", "Merging SQL tables, indexes, and foreign keys...")
-        sql_summary = merge_sql_metadata_into_scan(work_conn, scan_id, sql_meta)
+        sql_summary = merge_sql_metadata_into_scan(work_conn, active_scan_id, sql_meta)
         # Gene - Dec, 25, 2026: record updated scan digest after SQL metadata merge
-        save_scan_digest(work_conn, scan_id, label=f"SQL Sync: {body.sql_database}")
+        save_scan_digest(work_conn, active_scan_id, label=f"SQL Sync: {body.sql_database}")
         _save_setting(work_conn, "schema_sql_server", body.sql_server)
         _save_setting(work_conn, "schema_sql_database", body.sql_database)
 
@@ -3895,7 +3930,7 @@ def sync_sql_metadata(
             work_conn,
             action="schema_map.sql_sync",
             entity_type="schema_scan",
-            entity_id=str(scan_id),
+            entity_id=str(active_scan_id),
             target_label=f"{body.sql_server}/{body.sql_database}",
             summary=(
                 f"Synced SQL metadata ({sql_summary['sql_tables']} tables, "
@@ -3908,12 +3943,17 @@ def sync_sql_metadata(
         return {"scan": updated_scan, "sql_sync": sql_summary}
 
     if async_mode:
-        job = submit_background_job(
-            "schema_sql_sync",
-            f"SQL Sync: {body.sql_server}/{body.sql_database}",
-            user["id"],
-            lambda job_conn, report: _run_sql_work(job_conn, report, None),
-        )
+        # Gene - Dec 26, 2026: Serialize concurrent async SQL sync jobs via exclusive_key
+        try:
+            job = submit_background_job(
+                "schema_sql_sync",
+                f"SQL Sync: {body.sql_server}/{body.sql_database}",
+                user["id"],
+                lambda job_conn, report: _run_sql_work(job_conn, report, None),
+                exclusive_key="schema_sql_sync",
+            )
+        except JobConflictError as exc:
+            raise HTTPException(status_code=409, detail=str(exc))
         return JSONResponse({"job_id": job["id"], "status": job["status"], "job": job}, status_code=202)
 
     try:
@@ -4016,7 +4056,8 @@ def diff_schema_digests(
 @router.post("/diff-upload")
 async def diff_active_against_upload(
     file: UploadFile = File(...),
-    user=Depends(require_menu("schema_map")),
+    # Gene - Dec 26, 2026: Require schema_map.scan permission for 250 MB snapshot upload parsing
+    user=Depends(require_permission("schema_map.scan")),
     conn=Depends(get_db),
 ):
     scan = _get_latest_scan(conn)

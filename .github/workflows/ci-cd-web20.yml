@@ -214,6 +214,20 @@ jobs:
             throw "Missing built binary: target\release\unipaas-scanner.exe"
           }
 
+      # Gene - Dec 26, 2026: Run backend Rust-scanner E2E tests against the freshly built Windows executable
+      - name: Set up Python 3.12 for scanner integration tests
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: "pip"
+          cache-dependency-path: backend/requirements.txt
+
+      - name: Run Rust scanner Python integration tests
+        shell: pwsh
+        run: |
+          python -m pip install -r backend/requirements.txt
+          python -m pytest backend/tests/test_schema_map.py -k rust_scanner -v
+
       - name: Upload Windows scanner binary artifact
         uses: actions/upload-artifact@v4
         with:

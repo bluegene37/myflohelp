@@ -11,7 +11,8 @@ const RouterLinkStub = {
 }
 
 vi.mock('vue-router', () => ({
-  useRoute: () => ({ params: { slug: 'beta-guide' }, fullPath: '/docs/beta-guide' })
+  useRoute: () => ({ params: { slug: 'beta-guide' }, fullPath: '/docs/beta-guide', hash: '' }),
+  useRouter: () => ({ push: vi.fn(), replace: vi.fn() })
 }))
 
 describe('views/ArticleView', () => {

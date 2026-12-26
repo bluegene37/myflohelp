@@ -6,6 +6,9 @@ from ..auth import (
     clear_auth_cookie,
     create_access_token,
     enrich_user_with_access_level,
+    # Gene - Dec 26, 2026: Enforce RBAC subset delegation on staff account creation and modification
+    ensure_can_manage_access_level,
+    ensure_can_manage_target_user,
     # Gene - Dec, 25, 2026: backfill CSRF cookie for existing active sessions on /auth/me
     ensure_csrf_cookie,
     get_current_user_optional,
@@ -22,7 +25,7 @@ from ..database import get_db, utc_now_iso
 # from ..models.schemas import MIN_PASSWORD_LENGTH, LoginRequest, UserCreateRequest, UserUpdateRequest
 # Gene - Dec, 25, 2026: validate UTF-8 byte length against bcrypt 72-byte ceiling
 from ..models.schemas import MAX_PASSWORD_BYTES, MIN_PASSWORD_LENGTH, LoginRequest, UserCreateRequest, UserUpdateRequest
-from ..rate_limit import login_limiter
+from ..rate_limit import login_account_limiter, login_limiter
 from ..services.audit_service import compute_field_changes, format_changes_summary, log_audit
 from ..services.email_service import (
     EmailDeliveryError,
@@ -72,6 +75,8 @@ def _resolve_level_for_payload(conn, access_level_id: int | None, role: str):
 def login(body: LoginRequest, request: Request, response: Response, conn=Depends(get_db)):
     # Gene - Dec 15, 2026: Rate-limit login attempts per client IP
     login_limiter.check(request)
+    # Gene - Dec 26, 2026: Also rate-limit login attempts per normalized target email/username
+    login_account_limiter.check_key(body.email)
     # Gene - Dec, 16, 2026: Return a clear 503 hint when no active staff accounts exist yet
     active_count = conn.execute("SELECT COUNT(*) FROM users WHERE is_active = 1").fetchone()[0]
     if active_count == 0:
@@ -204,8 +209,8 @@ def create_user(
         raise HTTPException(status_code=400, detail="Email already exists")
 
     level = _resolve_level_for_payload(conn, body.access_level_id, body.role)
-    if level["is_super_admin"] and not user.get("is_super_admin"):
-        raise HTTPException(status_code=403, detail="Only Super Admin can assign the Super Admin access level")
+    # Gene - Dec 26, 2026: Enforce full subset delegation so non-Super-Admins cannot escalate privileges via user creation
+    ensure_can_manage_access_level(user, level)
 
     # Gene - Dec, 17, 2026: Allow invite-link onboarding without typing a temp password
     invite_cfg = None
@@ -219,6 +224,12 @@ def create_user(
                 detail=get_email_unavailable_reason(invite_cfg, "Set it up in Studio Settings first."),
             )
         raw_pw = (body.password or "").strip() or secrets.token_urlsafe(24)
+        # Gene - Dec 26, 2026: Enforce bcrypt 72-byte ceiling on explicit invite passwords too
+        if len(raw_pw.encode("utf-8")) > MAX_PASSWORD_BYTES:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Password must be {MAX_PASSWORD_BYTES} bytes or fewer.",
+            )
     else:
         raw_pw = body.password or ""
         if len(raw_pw) < MIN_PASSWORD_LENGTH or not raw_pw.strip():
@@ -324,8 +335,8 @@ def update_user(
     if not existing:
         raise HTTPException(status_code=404, detail="User not found")
 
-    if existing["current_is_super"] and not current_user.get("is_super_admin"):
-        raise HTTPException(status_code=403, detail="Only Super Admin can modify a Super Admin account")
+    # Gene - Dec 26, 2026: Enforce subset delegation on both existing target account and target access level
+    ensure_can_manage_target_user(conn, current_user, existing)
 
     target_level = None
     if body.access_level_id is not None:
@@ -338,18 +349,19 @@ def update_user(
             (existing["access_level_id"],),
         ).fetchone()
 
-    if target_level is not None and target_level["is_super_admin"] and not current_user.get("is_super_admin"):
-        raise HTTPException(status_code=403, detail="Only Super Admin can assign the Super Admin access level")
+    if target_level is not None:
+        ensure_can_manage_access_level(current_user, target_level)
 
     next_role = target_level["base_role"] if target_level is not None else (body.role if body.role is not None else existing["role"])
     next_level_id = target_level["id"] if target_level is not None else existing["access_level_id"]
     next_is_super = bool(target_level["is_super_admin"]) if target_level is not None else bool(existing["current_is_super"])
 
     # Gene - Dec 15, 2026: Prevent active admin from accidentally locking out or demoting themselves
+    # Gene - Dec 26, 2026: Only enforce admin role retention when the caller already holds the admin role
     if user_id == current_user["id"]:
         if (
             body.is_active is False
-            or next_role != "admin"
+            or (existing["role"] == "admin" and next_role != "admin")
             or (existing["current_is_super"] and not next_is_super)
         ):
             raise HTTPException(status_code=400, detail="Cannot deactivate or demote your own active admin account")

@@ -20,30 +20,30 @@
     <div class="flex flex-wrap items-center gap-3 rounded-2xl border border-[#E2EDE7] bg-white p-4 text-xs dark:border-[#1E332B] dark:bg-[#121F1A]">
       <input
         v-model="filters.q"
-        @input="loadTriage"
+        @input="debouncedLoadTriage"
         type="text"
         placeholder="Search title, filename, cluster..."
         class="rounded-lg border border-[#DCEAE2] bg-[#F6FAF8] px-3 py-1.5 w-56 dark:border-[#1E332B] dark:bg-[#0B1411]"
       />
       <input
         v-model="filters.year"
-        @change="loadTriage"
+        @change="resetAndLoadTriage"
         type="number"
         placeholder="Year (e.g. 2026)"
         class="rounded-lg border border-[#DCEAE2] bg-[#F6FAF8] px-3 py-1.5 w-32 dark:border-[#1E332B] dark:bg-[#0B1411]"
       />
-      <select v-model="filters.audience" @change="loadTriage" class="rounded-lg border border-[#DCEAE2] bg-[#F6FAF8] px-3 py-1.5 dark:border-[#1E332B] dark:bg-[#0B1411]">
+      <select v-model="filters.audience" @change="resetAndLoadTriage" class="rounded-lg border border-[#DCEAE2] bg-[#F6FAF8] px-3 py-1.5 dark:border-[#1E332B] dark:bg-[#0B1411]">
         <option value="">All Audiences</option>
         <option value="public">Public (Customer)</option>
         <option value="internal">Internal Support</option>
         <option value="developer">Developer Docs</option>
       </select>
       <label class="flex items-center gap-1.5 font-medium">
-        <input v-model="filters.duplicates_only" @change="loadTriage" type="checkbox" class="rounded text-[#0A8F5C]" />
+        <input v-model="filters.duplicates_only" @change="resetAndLoadTriage" type="checkbox" class="rounded text-[#0A8F5C]" />
         Duplicates / Clusters Only
       </label>
       <label class="flex items-center gap-1.5 font-medium">
-        <input v-model="filters.sent_only" @change="loadTriage" type="checkbox" class="rounded text-[#0A8F5C]" />
+        <input v-model="filters.sent_only" @change="resetAndLoadTriage" type="checkbox" class="rounded text-[#0A8F5C]" />
         \Sent\ Copies Only
       </label>
     </div>
@@ -57,11 +57,51 @@
       <div class="flex flex-wrap items-center gap-2">
         <!-- Gene - Dec, 22, 2026: Add icons to triage bulk actions -->
         <!--
+        <div v-if="canCreateEdit" class="inline-flex items-center gap-1">
+          <select
+            v-model="bulkAudience"
+            aria-label="Set audience for selected items"
+            class="rounded-lg border border-[#DCEAE2] bg-white px-2 py-1 text-xs dark:border-[#1E332B] dark:bg-[#121F1A]"
+          >
+            <option value="">Set Audience...</option>
+            <option v-if="auth.hasAudience('public')" value="public">Public</option>
+            <option v-if="auth.hasAudience('internal')" value="internal">Internal</option>
+            <option v-if="auth.hasAudience('developer')" value="developer">Developer</option>
+          </select>
+          <button
+            v-if="bulkAudience"
+            type="button"
+            @click="bulkAction('set_metadata', { audience: bulkAudience })"
+            class="myflo-btn-secondary !py-1 !text-xs"
+          >
+            Apply
+          </button>
+        </div>
         <button v-if="canCreateEdit" type="button" @click="bulkAction('approve_draft')" class="myflo-btn-secondary !py-1 !text-xs">Move to Draft</button>
         <button v-if="canPublish" type="button" @click="bulkAction('publish')" class="myflo-btn-primary !py-1 !text-xs">Publish Selected</button>
         <button v-if="canPublish" type="button" @click="bulkAction('archive')" class="myflo-btn-secondary !py-1 !text-xs">Archive</button>
         <button v-if="canDelete" type="button" @click="bulkAction('delete')" class="rounded-lg bg-red-600 px-3 py-1 text-xs font-semibold text-white hover:bg-red-700">Delete</button>
         -->
+        <div v-if="canCreateEdit" class="inline-flex items-center gap-1">
+          <select
+            v-model="bulkAudience"
+            aria-label="Set audience for selected items"
+            class="rounded-lg border border-[#DCEAE2] bg-white px-2 py-1 text-xs dark:border-[#1E332B] dark:bg-[#121F1A]"
+          >
+            <option value="">Set Audience...</option>
+            <option v-if="auth.hasAudience('public')" value="public">Public</option>
+            <option v-if="auth.hasAudience('internal')" value="internal">Internal</option>
+            <option v-if="auth.hasAudience('developer')" value="developer">Developer</option>
+          </select>
+          <button
+            v-if="bulkAudience"
+            type="button"
+            @click="bulkAction('set_metadata', { audience: bulkAudience })"
+            class="myflo-btn-secondary !py-1 !text-xs"
+          >
+            Apply
+          </button>
+        </div>
         <button v-if="canCreateEdit" type="button" @click="bulkAction('approve_draft')" class="myflo-btn-secondary !py-1 !text-xs">
           <SquarePen class="h-3.5 w-3.5" />
           Move to Draft
@@ -160,6 +200,23 @@
           </tbody>
         </table>
       </div>
+      <!-- Gene - Dec 26, 2026: Pagination bar for large triage queues -->
+      <div
+        v-if="totalCount > pageSize"
+        class="flex flex-wrap items-center justify-between gap-3 border-t border-[#E2EDE7] bg-[#F6FAF8] px-4 py-3 text-xs dark:border-[#1E332B] dark:bg-[#0F1B17]"
+      >
+        <span class="text-[#4B6359] dark:text-[#98B3A7]">
+          Showing <strong>{{ items.length }}</strong> of <strong>{{ totalCount }}</strong> triage items (Page {{ page }} of {{ totalPages }})
+        </span>
+        <div class="flex items-center gap-2">
+          <button type="button" :disabled="page <= 1" @click="changePage(page - 1)" class="myflo-btn-secondary !px-3 !py-1 !text-xs disabled:opacity-40">
+            &larr; Previous
+          </button>
+          <button type="button" :disabled="page >= totalPages" @click="changePage(page + 1)" class="myflo-btn-secondary !px-3 !py-1 !text-xs disabled:opacity-40">
+            Next &rarr;
+          </button>
+        </div>
+      </div>
     </div>
   </div>
 </template>
@@ -167,7 +224,7 @@
 <script setup>
 // Gene - Dec 12, 2026: Triage queue filtering and bulk action controller
 // Gene - Dec, 16, 2026: Gate triage bulk actions and Edit links on access level permissions
-import { computed, onMounted, reactive, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 // Gene - Dec, 22, 2026: Icons and tooltip button for triage actions
 import { Archive, Eye, Globe, SquarePen, Trash2, Upload } from 'lucide-vue-next'
 import ActionIconButton from '@/components/shared/ActionIconButton.vue'
@@ -187,6 +244,12 @@ const canDelete = computed(() => auth.hasPermission('articles.delete'))
 
 const items = ref([])
 const selectedIds = ref([])
+const bulkAudience = ref('')
+const page = ref(1)
+const pageSize = 50
+const totalCount = ref(0)
+const totalPages = computed(() => Math.max(1, Math.ceil(totalCount.value / pageSize)))
+let searchTimer = null
 
 const filters = reactive({
   q: '',
@@ -202,30 +265,71 @@ function toggleAll(e) {
   selectedIds.value = e.target.checked ? items.value.map((i) => i.article_id) : []
 }
 
-async function loadTriage() {
-  const qs = new URLSearchParams({ limit: '100' })
-  if (filters.q.trim()) qs.set('q', filters.q.trim())
-  if (filters.year) qs.set('year', String(filters.year))
-  if (filters.audience) qs.set('audience', filters.audience)
-  if (filters.duplicates_only) qs.set('duplicates_only', 'true')
-  if (filters.sent_only) qs.set('sent_only', 'true')
-  const res = await apiRequest(`/api/v1/imports/triage?${qs.toString()}`)
-  items.value = res.items || []
+function resetAndLoadTriage() {
+  page.value = 1
+  loadTriage()
 }
 
-async function bulkAction(action) {
+function debouncedLoadTriage() {
+  clearTimeout(searchTimer)
+  searchTimer = setTimeout(resetAndLoadTriage, 200)
+}
+
+function changePage(nextPage) {
+  const clamped = Math.min(totalPages.value, Math.max(1, nextPage))
+  if (clamped === page.value) return
+  page.value = clamped
+  loadTriage()
+}
+
+async function loadTriage() {
+  try {
+    const qs = new URLSearchParams({
+      limit: String(pageSize),
+      page: String(page.value)
+    })
+    if (filters.q.trim()) qs.set('q', filters.q.trim())
+    if (filters.year) qs.set('year', String(filters.year))
+    if (filters.audience) qs.set('audience', filters.audience)
+    if (filters.duplicates_only) qs.set('duplicates_only', 'true')
+    if (filters.sent_only) qs.set('sent_only', 'true')
+    const res = await apiRequest(`/api/v1/imports/triage?${qs.toString()}`)
+    items.value = res.items || []
+    totalCount.value = Number(res.total ?? items.value.length)
+    // Gene - Dec 26, 2026: Clear stale checkbox selection whenever the triage result set reloads
+    selectedIds.value = []
+  } catch (err) {
+    ui.notify(err?.message || 'Failed to load triage queue', 'error')
+  }
+}
+
+async function bulkAction(action, extra = {}) {
   if (!selectedIds.value.length) return
-  if (action === 'delete' && !confirm(`Delete ${selectedIds.value.length} triage item(s)?`)) return
-  await apiRequest('/api/v1/imports/triage/bulk-action', {
-    method: 'POST',
-    body: { article_ids: selectedIds.value, action }
-  })
-  ui.notify(`Updated ${selectedIds.value.length} item(s)`)
-  selectedIds.value = []
-  emit('refresh-counts')
-  searchStore.loadSearchIndex(true)
-  await loadTriage()
+  if (action === 'delete') {
+    const ok = await ui.confirm({
+      title: 'Delete Triage Items?',
+      message: `Permanently delete ${selectedIds.value.length} selected triage item(s)? This cannot be undone.`,
+      confirmLabel: 'Delete Items',
+      tone: 'danger'
+    })
+    if (!ok) return
+  }
+  try {
+    await apiRequest('/api/v1/imports/triage/bulk-action', {
+      method: 'POST',
+      body: { article_ids: selectedIds.value, action, ...extra }
+    })
+    ui.notify(`Updated ${selectedIds.value.length} item(s)`)
+    selectedIds.value = []
+    bulkAudience.value = ''
+    emit('refresh-counts')
+    searchStore.loadSearchIndex(true)
+    await loadTriage()
+  } catch (err) {
+    ui.notify(err?.message || 'Bulk action failed', 'error')
+  }
 }
 
 onMounted(loadTriage)
+onBeforeUnmount(() => clearTimeout(searchTimer))
 </script>

@@ -218,6 +218,52 @@ pub fn picture_char_length(picture: &str) -> i64 {
     total
 }
 
+// Gene - Dec 26, 2026: Resolve transitive Models.xml metadata (attr_obj, picture, size_len, decimals) safely across parent chains
+#[derive(Debug, Clone, Default)]
+pub struct ResolvedModelMeta {
+    pub attr_obj: String,
+    pub picture: String,
+    pub size_len: Option<i64>,
+    pub decimals: Option<i64>,
+}
+
+pub fn resolve_model_meta(
+    models: &HashMap<i64, ModelDef>,
+    model_obj: Option<i64>,
+    model_comp: &str,
+) -> ResolvedModelMeta {
+    let mut out = ResolvedModelMeta::default();
+    let mut cur_obj = model_obj;
+    let mut cur_comp = model_comp.trim().to_string();
+    let mut visited: HashSet<i64> = HashSet::new();
+    while let Some(mid) = cur_obj {
+        if !cur_comp.is_empty() && cur_comp != "-1" {
+            break;
+        }
+        if !visited.insert(mid) {
+            break;
+        }
+        let Some(def) = models.get(&mid) else {
+            break;
+        };
+        if out.attr_obj.is_empty() && !def.attr_obj.is_empty() {
+            out.attr_obj = def.attr_obj.clone();
+        }
+        if out.picture.is_empty() && !def.picture.is_empty() {
+            out.picture = def.picture.clone();
+        }
+        if out.size_len.is_none() && def.size_len.is_some() {
+            out.size_len = def.size_len;
+        }
+        if out.decimals.is_none() && def.decimals.is_some() {
+            out.decimals = def.decimals;
+        }
+        cur_obj = def.parent_obj;
+        cur_comp = def.parent_comp.clone();
+    }
+    out
+}
+
 #[allow(clippy::too_many_arguments)]
 pub fn resolve_field_sql_type(
     models: &HashMap<i64, ModelDef>,

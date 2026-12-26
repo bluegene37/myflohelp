@@ -195,7 +195,7 @@
             <span class="text-teal-700 dark:text-teal-300">Public {{ (data.published_audience_counts || data.audience_counts)?.public || 0 }}</span>
             <span class="text-[#C3D7CC] dark:text-[#284539]">&bull;</span>
             <span class="text-orange-600 dark:text-orange-300">Int {{ (data.published_audience_counts || data.audience_counts)?.internal || 0 }}</span>
-            <template v-if="auth.user?.audiences?.includes('developer') ?? true">
+            <template v-if="auth.hasAudience('developer')">
               <span class="text-[#C3D7CC] dark:text-[#284539]">&bull;</span>
               <span class="text-indigo-600 dark:text-indigo-300">Dev {{ (data.published_audience_counts || data.audience_counts)?.developer || 0 }}</span>
             </template>
@@ -954,14 +954,52 @@
                 <span>{{ fb.article_title }}</span>
                 <ArrowUpRight class="h-3 w-3 shrink-0" />
               </RouterLink>
-              <span
-                class="shrink-0 rounded-full px-2 py-0.5 font-bold"
-                :class="ratingBadgeClass(fb.rating)"
-              >
-                ★ {{ fb.rating }}/5
-              </span>
+              <div class="flex items-center gap-1.5 shrink-0">
+                <span
+                  v-if="fb.status && fb.status !== 'open'"
+                  class="rounded-full px-2 py-0.5 text-[10px] font-bold uppercase"
+                  :class="fb.status === 'resolved'
+                    ? 'bg-[#ECF7F1] text-[#077349] dark:bg-[#173026] dark:text-[#72CA9B]'
+                    : 'bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300'"
+                >
+                  {{ fb.status }}
+                </span>
+                <span
+                  class="rounded-full px-2 py-0.5 font-bold"
+                  :class="ratingBadgeClass(fb.rating)"
+                >
+                  ★ {{ fb.rating }}/5
+                </span>
+              </div>
             </div>
             <p v-if="fb.comment" class="mt-1 text-[#4B6359] dark:text-[#98B3A7]">{{ fb.comment }}</p>
+            <!-- Gene - Dec 26, 2026: Inline feedback triage actions for editors -->
+            <div v-if="auth.hasPermission('articles.create_edit')" class="mt-1.5 flex items-center gap-2 text-[11px]">
+              <button
+                v-if="(fb.status || 'open') !== 'resolved'"
+                type="button"
+                @click="triageFeedback(fb, 'resolved')"
+                class="font-semibold text-[#0A8F5C] hover:underline"
+              >
+                Resolve
+              </button>
+              <button
+                v-if="(fb.status || 'open') !== 'dismissed'"
+                type="button"
+                @click="triageFeedback(fb, 'dismissed')"
+                class="font-semibold text-[#4B6359] hover:text-[#10221B] dark:text-[#98B3A7]"
+              >
+                Dismiss
+              </button>
+              <button
+                v-if="fb.status && fb.status !== 'open'"
+                type="button"
+                @click="triageFeedback(fb, 'open')"
+                class="font-semibold text-amber-700 hover:underline dark:text-amber-300"
+              >
+                Reopen
+              </button>
+            </div>
           </div>
         </div>
       </div>
@@ -995,6 +1033,88 @@
                 :style="{ width: `${Math.max(8, Math.round((z.hits / maxZeroHits) * 100))}%` }"
               ></div>
             </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Gene - Dec 26, 2026: Content Health & Review Queue card wired to /api/v1/studio/content-health -->
+    <div
+      v-if="contentHealth"
+      class="rounded-2xl border border-[#E2EDE7] bg-white p-5 shadow-sm space-y-4 dark:border-[#1E332B] dark:bg-[#121F1A]"
+    >
+      <div class="flex flex-wrap items-center justify-between gap-3">
+        <div class="flex items-center gap-2.5">
+          <span class="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-emerald-50 text-emerald-600 dark:bg-emerald-950/60 dark:text-emerald-400">
+            <ShieldCheck class="h-4 w-4" />
+          </span>
+          <div>
+            <h2 class="text-base font-bold text-[#10221B] dark:text-[#EDF5F0]">Content Health &amp; Review Queue</h2>
+            <p class="text-xs text-[#4B6359] dark:text-[#98B3A7]">
+              Overdue guide reviews, broken internal doc links, missing screenshots, and unused media.
+            </p>
+          </div>
+        </div>
+        <div class="flex flex-wrap items-center gap-2 text-[11px] font-semibold">
+          <span class="rounded-full bg-amber-100 px-2.5 py-1 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300">
+            {{ contentHealth.overdue_review_count || 0 }} overdue reviews
+          </span>
+          <span
+            class="rounded-full px-2.5 py-1"
+            :class="(contentHealth.articles_with_issues || 0) > 0
+              ? 'bg-red-100 text-red-700 dark:bg-red-950/60 dark:text-red-300'
+              : 'bg-[#ECF7F1] text-[#077349] dark:bg-[#173026] dark:text-[#72CA9B]'"
+          >
+            {{ contentHealth.articles_with_issues || 0 }} guides with link/media issues
+          </span>
+          <RouterLink
+            v-if="auth.hasMenu('media') && (contentHealth.orphan_media_count || 0) > 0"
+            to="/studio/media"
+            class="rounded-full bg-sky-100 px-2.5 py-1 text-sky-800 hover:underline dark:bg-sky-950/60 dark:text-sky-300"
+          >
+            {{ contentHealth.orphan_media_count }} orphan images ({{ ((contentHealth.orphan_media_bytes || 0) / 1048576).toFixed(1) }} MB)
+          </RouterLink>
+        </div>
+      </div>
+
+      <div v-if="!contentHealth.items?.length" class="rounded-xl border border-[#A9DFC3] bg-[#ECF7F1]/70 px-4 py-3 text-xs font-semibold text-[#055C3A] dark:border-[#1E332B] dark:bg-[#173026] dark:text-[#72CA9B]">
+        All published guides passed content health checks with no overdue reviews or broken links.
+      </div>
+      <div v-else class="divide-y divide-[#E2EDE7] dark:divide-[#1E332B]">
+        <div
+          v-for="item in contentHealth.items.slice(0, 8)"
+          :key="item.article_id"
+          class="flex flex-wrap items-center justify-between gap-3 py-2.5 text-xs"
+        >
+          <div class="min-w-0 flex-1">
+            <RouterLink :to="`/studio/editor/${item.article_id}`" class="font-bold text-[#10221B] hover:text-[#0A8F5C] dark:text-[#EDF5F0]">
+              {{ item.title }}
+            </RouterLink>
+            <div class="mt-0.5 flex flex-wrap items-center gap-1.5 text-[11px] text-[#4B6359] dark:text-[#98B3A7]">
+              <span v-if="item.review_overdue" class="font-semibold text-amber-700 dark:text-amber-300">
+                Review due {{ (item.review_due_at || '').slice(0, 10) }}
+              </span>
+              <span v-for="(iss, iIdx) in (item.issues || []).slice(0, 2)" :key="iIdx" class="truncate max-w-md">
+                &bull; {{ iss.message }}
+              </span>
+            </div>
+          </div>
+          <div class="flex items-center gap-2 shrink-0">
+            <button
+              v-if="item.review_overdue && auth.hasPermission('articles.create_edit')"
+              type="button"
+              @click="markHealthItemReviewed(item)"
+              class="myflo-btn-secondary !px-2.5 !py-1 !text-[11px]"
+            >
+              Mark Reviewed
+            </button>
+            <RouterLink
+              v-if="auth.hasPermission('articles.create_edit')"
+              :to="`/studio/editor/${item.article_id}`"
+              class="myflo-btn-primary !px-2.5 !py-1 !text-[11px]"
+            >
+              Edit
+            </RouterLink>
           </div>
         </div>
       </div>
@@ -1035,12 +1155,14 @@ import {
   PenLine,
   RefreshCw,
   Search,
+  ShieldCheck,
   Sparkles,
   Star,
   TrendingUp,
   Users
 } from 'lucide-vue-next'
 import StudioChart from '@/components/studio/StudioChart.vue'
+import { apiRequest } from '@/services/api'
 import { useAuthStore } from '@/stores/auth'
 import { useStudioStore } from '@/stores/studio'
 import { useUiStore } from '@/stores/ui'
@@ -1049,6 +1171,7 @@ const router = useRouter()
 const auth = useAuthStore()
 const studio = useStudioStore()
 const ui = useUiStore()
+const contentHealth = ref(null)
 
 const data = computed(() => studio.analytics || {})
 const trend = computed(() => data.value.activity_trend || {})
@@ -2112,7 +2235,42 @@ const maxZeroHits = computed(() => {
   return rows.reduce((max, r) => Math.max(max, r.hits || 0), 1)
 })
 
+async function loadContentHealth() {
+  try {
+    contentHealth.value = await apiRequest('/api/v1/studio/content-health?limit=12')
+  } catch {
+    contentHealth.value = null
+  }
+}
+
+async function markHealthItemReviewed(item) {
+  try {
+    await apiRequest(`/api/v1/articles/${item.article_id}/mark-reviewed`, {
+      method: 'POST',
+      body: { next_review_days: 90 }
+    })
+    ui.notify(`Marked "${item.title}" reviewed`)
+    await loadContentHealth()
+  } catch (err) {
+    ui.notify(err?.message || 'Unable to mark reviewed', 'error')
+  }
+}
+
+async function triageFeedback(fb, status) {
+  try {
+    await apiRequest(`/api/v1/studio/feedback/${fb.id}`, {
+      method: 'PATCH',
+      body: { status }
+    })
+    fb.status = status
+    ui.notify(`Feedback marked ${status}`)
+  } catch (err) {
+    ui.notify(err?.message || 'Unable to update feedback', 'error')
+  }
+}
+
 onMounted(() => {
   studio.loadAnalytics()
+  loadContentHealth()
 })
 </script>

@@ -138,6 +138,9 @@ def create_email_template(
     body_text = body.body_text.strip()
     if not name or not subject_tpl or not body_text:
         raise HTTPException(status_code=400, detail="Name, subject, and body text are required.")
+    # Gene - Dec 26, 2026: Disallow setting an inactive email template as the category default
+    if body.is_default and not body.is_active:
+        raise HTTPException(status_code=400, detail="An inactive email template cannot be set as default.")
 
     now = utc_now_iso()
     tpl_key = _unique_template_key(conn, body.template_key or name)
@@ -251,6 +254,9 @@ def update_email_template(
 
     if not name or not subject_tpl or not body_text:
         raise HTTPException(status_code=400, detail="Name, subject, and body text cannot be empty.")
+    # Gene - Dec 26, 2026: Disallow saving an inactive email template as the category default
+    if is_default and not is_active:
+        raise HTTPException(status_code=400, detail="An inactive email template cannot be set as default.")
 
     if body.is_default is True:
         conn.execute(

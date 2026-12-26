@@ -9,6 +9,8 @@ from fastapi import APIRouter, Body, Depends, HTTPException, Request, Response
 from ..auth import (
     can_view_article,
     clear_auth_cookie,
+    # Gene - Dec 26, 2026: Prevent non-Super-Admin users.manage callers from resetting higher-privileged accounts
+    ensure_can_manage_target_user,
     hash_password,
     require_permission,
     require_staff,
@@ -34,7 +36,7 @@ from ..models.schemas import (
     SendUserResetEmailRequest,
     TestEmailRequest,
 )
-from ..rate_limit import email_send_limiter, forgot_password_limiter, password_reset_limiter
+from ..rate_limit import email_send_limiter, forgot_password_limiter, password_reset_limiter, webhook_limiter
 from ..services.audit_service import log_audit, log_email_delivery
 from ..services.email_service import (
     MAX_RECIPIENTS,
@@ -315,6 +317,8 @@ def send_user_reset_email(
         raise HTTPException(status_code=404, detail="User not found")
     if target["is_super"] and not current_user.get("is_super_admin"):
         raise HTTPException(status_code=403, detail="Only Super Admin can send a reset link for a Super Admin account")
+    # Gene - Dec 26, 2026: Enforce subset delegation before dispatching reset emails
+    ensure_can_manage_target_user(conn, current_user, target)
     if not target["is_active"]:
         raise HTTPException(status_code=400, detail="Cannot send a login link to an inactive user")
 
@@ -383,6 +387,8 @@ def create_user_reset_link(
         raise HTTPException(status_code=404, detail="User not found")
     if target["is_super"] and not current_user.get("is_super_admin"):
         raise HTTPException(status_code=403, detail="Only Super Admin can create a reset link for a Super Admin account")
+    # Gene - Dec 26, 2026: Enforce subset delegation before generating one-time takeover reset links
+    ensure_can_manage_target_user(conn, current_user, target)
     if not target["is_active"]:
         raise HTTPException(status_code=400, detail="Cannot create a reset link for an inactive user")
 
@@ -902,10 +908,38 @@ _RESEND_WEBHOOK_EVENT_MAP = {
     "email.bounced": "bounced",
     "email.complained": "complained",
 }
+# Gene - Dec 26, 2026: Monotonic event rank and bounded Svix replay cache so late events cannot downgrade terminal statuses
+_RESEND_EVENT_RANK = {
+    "": 0,
+    "sent": 1,
+    "delayed": 2,
+    "delivered": 3,
+    "bounced": 4,
+    "complained": 5,
+}
+_SEEN_SVIX_IDS: dict[str, float] = {}
+
+
+def _record_svix_id(svix_id: str) -> bool:
+    """Return False if svix_id was already processed recently; otherwise record it."""
+    clean = (svix_id or "").strip()
+    if not clean:
+        return True
+    now = time.monotonic()
+    if len(_SEEN_SVIX_IDS) > 2000:
+        cutoff = now - 600.0
+        for k in [k for k, ts in _SEEN_SVIX_IDS.items() if ts < cutoff]:
+            del _SEEN_SVIX_IDS[k]
+    if clean in _SEEN_SVIX_IDS and (now - _SEEN_SVIX_IDS[clean]) < 600.0:
+        return False
+    _SEEN_SVIX_IDS[clean] = now
+    return True
 
 
 @router.post("/webhooks/resend")
 async def resend_webhook(request: Request, conn=Depends(get_db)):
+    # Gene - Dec 26, 2026: Rate-limit incoming Resend webhook bursts
+    webhook_limiter.check(request)
     secret = (get_settings().myflo_resend_webhook_secret or "").strip()
     if not secret:
         raise HTTPException(status_code=503, detail="Resend webhook secret is not configured.")
@@ -914,15 +948,19 @@ async def resend_webhook(request: Request, conn=Depends(get_db)):
     if len(raw_body) > 262144:
         raise HTTPException(status_code=413, detail="Webhook payload too large.")
 
+    svix_id = request.headers.get("svix-id", "")
     valid = verify_resend_webhook_signature(
         raw_body=raw_body,
-        svix_id=request.headers.get("svix-id", ""),
+        svix_id=svix_id,
         svix_timestamp=request.headers.get("svix-timestamp", ""),
         svix_signature=request.headers.get("svix-signature", ""),
         secret=secret,
     )
     if not valid:
         raise HTTPException(status_code=400, detail="Invalid webhook signature.")
+
+    if not _record_svix_id(svix_id):
+        return {"ok": True, "updated": 0, "duplicate": True}
 
     try:
         payload = json.loads(raw_body.decode("utf-8"))
@@ -938,22 +976,34 @@ async def resend_webhook(request: Request, conn=Depends(get_db)):
 
     updated = 0
     if delivery_event and msg_id:
-        if delivery_event in ("bounced", "complained"):
-            bounce_obj = data.get("bounce") if isinstance(data.get("bounce"), dict) else {}
-            reason = str(bounce_obj.get("message") or data.get("reason") or delivery_event)[:500]
-            cur = conn.execute(
-                """
-                UPDATE email_logs
-                SET delivery_event = ?,
-                    error_message = CASE WHEN error_message = '' THEN ? ELSE error_message END
-                WHERE provider_message_id = ?
-                """,
-                (delivery_event, reason, msg_id),
-            )
-        else:
-            cur = conn.execute(
-                "UPDATE email_logs SET delivery_event = ? WHERE provider_message_id = ?",
-                (delivery_event, msg_id),
-            )
-        updated = int(cur.rowcount or 0)
+        incoming_rank = _RESEND_EVENT_RANK.get(delivery_event, 0)
+        matching_rows = conn.execute(
+            "SELECT id, delivery_event FROM email_logs WHERE provider_message_id = ?",
+            (msg_id,),
+        ).fetchall()
+        eligible_ids = [
+            int(r["id"])
+            for r in matching_rows
+            if _RESEND_EVENT_RANK.get((r["delivery_event"] or "").strip().lower(), 0) <= incoming_rank
+        ]
+        if eligible_ids:
+            ph = ",".join("?" for _ in eligible_ids)
+            if delivery_event in ("bounced", "complained"):
+                bounce_obj = data.get("bounce") if isinstance(data.get("bounce"), dict) else {}
+                reason = str(bounce_obj.get("message") or data.get("reason") or delivery_event)[:500]
+                cur = conn.execute(
+                    f"""
+                    UPDATE email_logs
+                    SET delivery_event = ?,
+                        error_message = CASE WHEN error_message = '' THEN ? ELSE error_message END
+                    WHERE id IN ({ph})
+                    """,
+                    (delivery_event, reason, *eligible_ids),
+                )
+            else:
+                cur = conn.execute(
+                    f"UPDATE email_logs SET delivery_event = ? WHERE id IN ({ph})",
+                    (delivery_event, *eligible_ids),
+                )
+            updated = int(cur.rowcount or 0)
     return {"ok": True, "updated": updated}

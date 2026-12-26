@@ -32,22 +32,22 @@
         </select>
 
         <!-- Inline Formatting -->
-        <button type="button" @click="editor.chain().focus().toggleBold().run()" title="Bold" :class="iconBtnCls(editor.isActive('bold'))">
+        <button type="button" @click="editor.chain().focus().toggleBold().run()" title="Bold" aria-label="Bold" :aria-pressed="editor.isActive('bold')" :class="iconBtnCls(editor.isActive('bold'))">
           <Bold class="h-3.5 w-3.5" />
         </button>
-        <button type="button" @click="editor.chain().focus().toggleItalic().run()" title="Italic" :class="iconBtnCls(editor.isActive('italic'))">
+        <button type="button" @click="editor.chain().focus().toggleItalic().run()" title="Italic" aria-label="Italic" :aria-pressed="editor.isActive('italic')" :class="iconBtnCls(editor.isActive('italic'))">
           <Italic class="h-3.5 w-3.5" />
         </button>
-        <button type="button" @click="editor.chain().focus().toggleUnderline().run()" title="Underline" :class="iconBtnCls(editor.isActive('underline'))">
+        <button type="button" @click="editor.chain().focus().toggleUnderline().run()" title="Underline" aria-label="Underline" :aria-pressed="editor.isActive('underline')" :class="iconBtnCls(editor.isActive('underline'))">
           <UnderlineIcon class="h-3.5 w-3.5" />
         </button>
-        <button type="button" @click="editor.chain().focus().toggleStrike().run()" title="Strikethrough" :class="iconBtnCls(editor.isActive('strike'))">
+        <button type="button" @click="editor.chain().focus().toggleStrike().run()" title="Strikethrough" aria-label="Strikethrough" :aria-pressed="editor.isActive('strike')" :class="iconBtnCls(editor.isActive('strike'))">
           <Strikethrough class="h-3.5 w-3.5" />
         </button>
-        <button type="button" @click="editor.chain().focus().toggleCode().run()" title="Inline code" :class="iconBtnCls(editor.isActive('code'))">
+        <button type="button" @click="editor.chain().focus().toggleCode().run()" title="Inline code" aria-label="Inline code" :aria-pressed="editor.isActive('code')" :class="iconBtnCls(editor.isActive('code'))">
           <Code class="h-3.5 w-3.5" />
         </button>
-        <button type="button" @click="editor.chain().focus().toggleHighlight().run()" title="Highlight" :class="iconBtnCls(editor.isActive('highlight'))">
+        <button type="button" @click="editor.chain().focus().toggleHighlight().run()" title="Highlight" aria-label="Highlight" :aria-pressed="editor.isActive('highlight')" :class="iconBtnCls(editor.isActive('highlight'))">
           <Highlighter class="h-3.5 w-3.5" />
         </button>
 
@@ -75,13 +75,13 @@
         <span class="mx-0.5 h-4 w-px bg-[#DCEAE2] dark:bg-[#1E332B]"></span>
 
         <!-- Lists -->
-        <button type="button" @click="editor.chain().focus().toggleBulletList().run()" title="Bullet list" :class="iconBtnCls(editor.isActive('bulletList'))">
+        <button type="button" @click="editor.chain().focus().toggleBulletList().run()" title="Bullet list" aria-label="Bullet list" :aria-pressed="editor.isActive('bulletList')" :class="iconBtnCls(editor.isActive('bulletList'))">
           <List class="h-3.5 w-3.5" />
         </button>
-        <button type="button" @click="editor.chain().focus().toggleOrderedList().run()" title="Numbered list" :class="iconBtnCls(editor.isActive('orderedList'))">
+        <button type="button" @click="editor.chain().focus().toggleOrderedList().run()" title="Numbered list" aria-label="Numbered list" :aria-pressed="editor.isActive('orderedList')" :class="iconBtnCls(editor.isActive('orderedList'))">
           <ListOrdered class="h-3.5 w-3.5" />
         </button>
-        <button type="button" @click="editor.chain().focus().toggleTaskList().run()" title="Checklist" :class="iconBtnCls(editor.isActive('taskList'))">
+        <button type="button" @click="editor.chain().focus().toggleTaskList().run()" title="Checklist" aria-label="Checklist" :aria-pressed="editor.isActive('taskList')" :class="iconBtnCls(editor.isActive('taskList'))">
           <ListTodo class="h-3.5 w-3.5" />
         </button>
 
@@ -272,13 +272,13 @@
           :tippy-options="{ duration: 100 }"
           class="flex items-center gap-0.5 rounded-xl border border-[#DCEAE2] bg-white p-1 shadow-xl dark:border-[#1E332B] dark:bg-[#121F1A]"
         >
-          <button type="button" @click="editor.chain().focus().toggleBold().run()" :class="iconBtnCls(editor.isActive('bold'))"><Bold class="h-3.5 w-3.5" /></button>
-          <button type="button" @click="editor.chain().focus().toggleItalic().run()" :class="iconBtnCls(editor.isActive('italic'))"><Italic class="h-3.5 w-3.5" /></button>
-          <button type="button" @click="editor.chain().focus().toggleUnderline().run()" :class="iconBtnCls(editor.isActive('underline'))"><UnderlineIcon class="h-3.5 w-3.5" /></button>
-          <button type="button" @click="editor.chain().focus().toggleStrike().run()" :class="iconBtnCls(editor.isActive('strike'))"><Strikethrough class="h-3.5 w-3.5" /></button>
-          <button type="button" @click="editor.chain().focus().toggleCode().run()" :class="iconBtnCls(editor.isActive('code'))"><Code class="h-3.5 w-3.5" /></button>
-          <button type="button" @click="editor.chain().focus().toggleHighlight().run()" :class="iconBtnCls(editor.isActive('highlight'))"><Highlighter class="h-3.5 w-3.5" /></button>
-          <button type="button" @click="openLinkPopover" :class="iconBtnCls(editor.isActive('link'))"><Link2 class="h-3.5 w-3.5" /></button>
+          <button type="button" aria-label="Bold" title="Bold" :aria-pressed="editor.isActive('bold')" @click="editor.chain().focus().toggleBold().run()" :class="iconBtnCls(editor.isActive('bold'))"><Bold class="h-3.5 w-3.5" /></button>
+          <button type="button" aria-label="Italic" title="Italic" :aria-pressed="editor.isActive('italic')" @click="editor.chain().focus().toggleItalic().run()" :class="iconBtnCls(editor.isActive('italic'))"><Italic class="h-3.5 w-3.5" /></button>
+          <button type="button" aria-label="Underline" title="Underline" :aria-pressed="editor.isActive('underline')" @click="editor.chain().focus().toggleUnderline().run()" :class="iconBtnCls(editor.isActive('underline'))"><UnderlineIcon class="h-3.5 w-3.5" /></button>
+          <button type="button" aria-label="Strikethrough" title="Strikethrough" :aria-pressed="editor.isActive('strike')" @click="editor.chain().focus().toggleStrike().run()" :class="iconBtnCls(editor.isActive('strike'))"><Strikethrough class="h-3.5 w-3.5" /></button>
+          <button type="button" aria-label="Inline code" title="Inline code" :aria-pressed="editor.isActive('code')" @click="editor.chain().focus().toggleCode().run()" :class="iconBtnCls(editor.isActive('code'))"><Code class="h-3.5 w-3.5" /></button>
+          <button type="button" aria-label="Highlight" title="Highlight" :aria-pressed="editor.isActive('highlight')" @click="editor.chain().focus().toggleHighlight().run()" :class="iconBtnCls(editor.isActive('highlight'))"><Highlighter class="h-3.5 w-3.5" /></button>
+          <button type="button" aria-label="Link" title="Link" :aria-pressed="editor.isActive('link')" @click="openLinkPopover" :class="iconBtnCls(editor.isActive('link'))"><Link2 class="h-3.5 w-3.5" /></button>
         </BubbleMenu>
 
         <EditorContent :editor="editor" />
@@ -409,11 +409,11 @@ import {
   Undo2,
   Workflow
 } from 'lucide-vue-next'
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import ArticleRenderer from '@/components/reader/ArticleRenderer.vue'
 import MediaLibraryModal from '@/components/studio/MediaLibraryModal.vue'
-// Gene - Dec, 17, 2026: Import interactive DiagramBlockNode and WorkflowBuilderModal
-import WorkflowBuilderModal from '@/components/studio/WorkflowBuilderModal.vue'
+// Gene - Dec, 17, 2026: Import interactive DiagramBlockNode and lazy-load WorkflowBuilderModal
+const WorkflowBuilderModal = defineAsyncComponent(() => import('@/components/studio/WorkflowBuilderModal.vue'))
 import {
   CalloutNode,
   CaptionedImage,
@@ -684,13 +684,21 @@ const editor = useEditor({
       return false
     },
     handleDrop(_view, event) {
-      const files = event.dataTransfer?.files || []
-      const imgFile = Array.from(files).find((f) => f.type.startsWith('image/'))
-      if (imgFile) {
+      // Gene - Dec 26, 2026: Upload all dropped image files sequentially instead of dropping after the first image
+      const imgFiles = Array.from(event.dataTransfer?.files || []).filter((f) => f.type.startsWith('image/'))
+      if (imgFiles.length > 0) {
         event.preventDefault()
-        uploadImageFile(imgFile)
-          .then((url) => editor.value?.chain().focus().setImage({ src: url, alt: imgFile.name, caption: imgFile.name }).run())
-          .catch((e) => ui.notify(e.message, 'error'))
+        ;(async () => {
+          for (const imgFile of imgFiles) {
+            try {
+              const url = await uploadImageFile(imgFile)
+              editor.value?.chain().focus().setImage({ src: url, alt: imgFile.name, caption: imgFile.name }).run()
+            } catch (e) {
+              ui.notify(e?.message || `Failed to upload ${imgFile.name}`, 'error')
+            }
+          }
+          flushPendingSync()
+        })()
         return true
       }
       return false

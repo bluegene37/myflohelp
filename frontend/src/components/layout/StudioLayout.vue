@@ -202,6 +202,23 @@
           </button>
         </div>
         <div :class="sidebarCollapsed ? 'flex gap-2 md:flex-col md:items-center md:gap-1.5' : 'flex gap-2'">
+          <!-- Gene - Dec 26, 2026: Background Jobs Activity Drawer trigger with live running badge -->
+          <button
+            type="button"
+            @click="jobsStore.openDrawer()"
+            :title="jobsStore.activeCount ? `Background Jobs (${jobsStore.activeCount} active)` : 'Background Jobs'"
+            aria-label="Background Jobs"
+            :class="sidebarCollapsed ? 'md:w-full md:!px-0 md:justify-center' : ''"
+            class="relative myflo-btn-secondary !px-2.5 !py-1.5 !text-xs"
+          >
+            <Activity class="h-3.5 w-3.5 shrink-0" :class="jobsStore.hasActive ? 'text-[#0A8F5C] animate-pulse' : ''" />
+            <span
+              v-if="jobsStore.activeCount > 0"
+              class="rounded-full bg-[#0A8F5C] px-1.5 py-0.2 text-[9px] font-bold text-white"
+            >
+              {{ jobsStore.activeCount }}
+            </span>
+          </button>
           <RouterLink
             to="/"
             :title="sidebarCollapsed ? 'Public Site' : undefined"
@@ -258,6 +275,9 @@
     >
       <RouterView @refresh-counts="loadTriageCount" />
     </div>
+
+    <!-- Gene - Dec 26, 2026: Slide-over Studio Background Jobs Activity drawer -->
+    <BackgroundJobsDrawer />
   </div>
 </template>
 
@@ -267,9 +287,10 @@
 // import { computed, onMounted, ref } from 'vue'
 // import { useRouter } from 'vue-router'
 // Gene - Dec, 22, 2026: watch route changes to auto-collapse sidebar on Database Map
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import {
+  Activity,
   BarChart3,
   // Gene - Dec, 23, 2026: Icon for Dev Playbook menu item
   BookMarked,
@@ -299,12 +320,15 @@ import {
   // Gene - Dec, 17, 2026: Icon for dedicated Studio Workflows menu item
   Workflow
 } from 'lucide-vue-next'
+import BackgroundJobsDrawer from '@/components/studio/BackgroundJobsDrawer.vue'
 import { useAuthStore } from '@/stores/auth'
+import { useJobsStore } from '@/stores/jobs'
 import { useRuntimeStore } from '@/stores/runtime'
 import { useStudioStore } from '@/stores/studio'
 import { useUiStore } from '@/stores/ui'
 
 const auth = useAuthStore()
+const jobsStore = useJobsStore()
 const runtime = useRuntimeStore()
 const studio = useStudioStore()
 const ui = useUiStore()
@@ -360,6 +384,7 @@ async function loadTriageCount() {
 }
 
 async function handleLogout() {
+  jobsStore.reset()
   await auth.logout()
   router.push('/')
 }
@@ -372,5 +397,11 @@ onMounted(() => {
   if (auth.hasMenu('dashboard') || auth.hasMenu('triage')) {
     studio.loadAnalytics()
   }
+  // Gene - Dec 26, 2026: Load active background jobs indicator on Studio boot
+  jobsStore.loadJobs({ silent: true })
+})
+
+onBeforeUnmount(() => {
+  jobsStore.stopPolling()
 })
 </script>

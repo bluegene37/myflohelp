@@ -91,12 +91,13 @@ async def upload_documents(
         raise HTTPException(status_code=400, detail="No valid files uploaded")
 
     name = batch_name.strip() or f"Upload ({len(payload)} file{'s' if len(payload) != 1 else ''})"
+    caller_audiences = allowed_audiences_for_user(user)
     # Gene - Dec, 25, 2026: run document upload ingestion on background job queue when async_mode=true
     if async_mode:
         user_snapshot = dict(user)
 
         def _upload_worker(job_conn, report):
-            report(15, "parsing", f"Converting and importing {len(payload)} uploaded file(s)...")
+            report(10, "parsing", f"Converting and importing {len(payload)} uploaded file(s)...")
             job_res = ingest_files_into_triage(
                 conn=job_conn,
                 files_payload=payload,
@@ -104,6 +105,8 @@ async def upload_documents(
                 source_type="upload",
                 user_id=user_snapshot["id"],
                 fallback_year=fallback_year,
+                allowed_audiences=caller_audiences,
+                progress_callback=report,
             )
             log_audit(
                 job_conn,
@@ -122,14 +125,6 @@ async def upload_documents(
         return JSONResponse({"job_id": job["id"], "status": job["status"], "job": job}, status_code=202)
 
     try:
-        # result = ingest_files_into_triage(
-        #     conn=conn,
-        #     files_payload=payload,
-        #     batch_name=name,
-        #     source_type="upload",
-        #     user_id=user["id"],
-        #     fallback_year=fallback_year,
-        # )
         # Gene - Dec, 25, 2026: run document parsing in threadpool so concurrent requests stay responsive
         result = await run_in_threadpool(
             ingest_files_into_triage,
@@ -139,6 +134,7 @@ async def upload_documents(
             source_type="upload",
             user_id=user["id"],
             fallback_year=fallback_year,
+            allowed_audiences=caller_audiences,
         )
     except ValueError as exc:
         # raise HTTPException(status_code=413, detail=str(exc))
@@ -232,18 +228,21 @@ def scan_local_folder(
         raise HTTPException(status_code=400, detail="No supported documents (.docx, .md, .pdf, .html) found in folder")
 
     batch_name = (body.batch_name or "").strip() or f"Folder Scan: {root.name}"
+    caller_audiences = allowed_audiences_for_user(user)
     # Gene - Dec, 25, 2026: run folder ingestion via background job when async_mode=true
     if async_mode:
         user_snapshot = dict(user)
 
         def _folder_worker(job_conn, report):
-            report(20, "parsing", f"Importing {len(payload)} file(s) from {root.name}...")
+            report(10, "parsing", f"Importing {len(payload)} file(s) from {root.name}...")
             job_res = ingest_files_into_triage(
                 conn=job_conn,
                 files_payload=payload,
                 batch_name=batch_name,
                 source_type="folder_scan",
                 user_id=user_snapshot["id"],
+                allowed_audiences=caller_audiences,
+                progress_callback=report,
             )
             log_audit(
                 job_conn,
@@ -267,6 +266,7 @@ def scan_local_folder(
         batch_name=batch_name,
         source_type="folder_scan",
         user_id=user["id"],
+        allowed_audiences=caller_audiences,
     )
     log_audit(
         conn,
@@ -324,7 +324,14 @@ def list_triage_items(
     if sent_only:
         where.append("ii.is_sent_copy = 1")
     if duplicates_only:
-        where.append("(ii.similar_article_id IS NOT NULL OR ii.cluster_key IN (SELECT cluster_key FROM import_items GROUP BY cluster_key HAVING COUNT(*) > 1))")
+        # Gene - Dec 26, 2026: Scope duplicate cluster subquery to active triage rows in caller's allowed audiences
+        where.append(
+            f"(ii.similar_article_id IS NOT NULL OR (ii.cluster_key != '' AND ii.cluster_key IN ("
+            f"SELECT ii2.cluster_key FROM import_items ii2 JOIN articles a2 ON a2.id = ii2.article_id "
+            f"WHERE a2.status = 'triage' AND a2.audience IN ({aud_placeholders}) AND ii2.cluster_key != '' "
+            f"GROUP BY ii2.cluster_key HAVING COUNT(*) > 1)))"
+        )
+        params.extend(allowed)
     if audience:
         where.append("a.audience = ?")
         params.append(audience)
@@ -431,7 +438,7 @@ def triage_bulk_action(body: TriageBulkActionRequest, request: Request, user=Dep
 
     if body.action == "approve_draft":
         conn.execute(
-            f"UPDATE articles SET status = 'draft', updated_by_id = ?, updated_at = ? WHERE id IN ({placeholders})",
+            f"UPDATE articles SET status = 'draft', edit_version = COALESCE(edit_version, 1) + 1, updated_by_id = ?, updated_at = ? WHERE id IN ({placeholders})",
             (user["id"], now, *body.article_ids),
         )
         conn.execute(
@@ -442,7 +449,9 @@ def triage_bulk_action(body: TriageBulkActionRequest, request: Request, user=Dep
         conn.execute(
             f"""
             UPDATE articles
-            SET status = 'published', published_at = COALESCE(published_at, ?), updated_by_id = ?, updated_at = ?
+            SET status = 'published', published_at = COALESCE(published_at, ?),
+                scheduled_publish_at = NULL, edit_version = COALESCE(edit_version, 1) + 1,
+                updated_by_id = ?, updated_at = ?
             WHERE id IN ({placeholders})
             """,
             (now, user["id"], now, *body.article_ids),
@@ -453,7 +462,7 @@ def triage_bulk_action(body: TriageBulkActionRequest, request: Request, user=Dep
         )
     elif body.action == "archive":
         conn.execute(
-            f"UPDATE articles SET status = 'archived', updated_by_id = ?, updated_at = ? WHERE id IN ({placeholders})",
+            f"UPDATE articles SET status = 'archived', scheduled_publish_at = NULL, edit_version = COALESCE(edit_version, 1) + 1, updated_by_id = ?, updated_at = ? WHERE id IN ({placeholders})",
             (user["id"], now, *body.article_ids),
         )
         conn.execute(
@@ -463,8 +472,15 @@ def triage_bulk_action(body: TriageBulkActionRequest, request: Request, user=Dep
     elif body.action == "supersede":
         if not body.superseded_by_id:
             raise HTTPException(status_code=400, detail="superseded_by_id is required for supersede action")
+        # Gene - Dec 26, 2026: Reject self-superseding and verify replacement target exists within caller's audience
+        if body.superseded_by_id in body.article_ids:
+            raise HTTPException(status_code=400, detail="An article cannot supersede itself")
+        sup_row = conn.execute("SELECT id, audience FROM articles WHERE id = ?", (body.superseded_by_id,)).fetchone()
+        if not sup_row:
+            raise HTTPException(status_code=400, detail="Superseded-by target article not found")
+        ensure_can_access_audience(user, sup_row["audience"])
         conn.execute(
-            f"UPDATE articles SET status = 'archived', superseded_by_id = ?, updated_by_id = ?, updated_at = ? WHERE id IN ({placeholders})",
+            f"UPDATE articles SET status = 'archived', superseded_by_id = ?, scheduled_publish_at = NULL, edit_version = COALESCE(edit_version, 1) + 1, updated_by_id = ?, updated_at = ? WHERE id IN ({placeholders})",
             (body.superseded_by_id, user["id"], now, *body.article_ids),
         )
         conn.execute(

@@ -233,6 +233,20 @@ def _authorize_record_history(conn, user: dict, entity_type: str, entity_id: str
             trow = conn.execute("SELECT audience FROM article_templates WHERE id = ?", (int(entity_id),)).fetchone()
             if trow and trow["audience"] not in allowed_audiences_for_user(user):
                 raise HTTPException(status_code=403, detail="Insufficient permissions for this template audience")
+            # Gene - Dec 26, 2026: Check latest audit details when template was already deleted
+            if not trow:
+                latest = conn.execute(
+                    "SELECT details_json FROM audit_logs WHERE entity_type = 'template' AND entity_id = ? ORDER BY id DESC LIMIT 1",
+                    (entity_id,),
+                ).fetchone()
+                if latest:
+                    try:
+                        parsed = json.loads(latest["details_json"] or "{}")
+                    except json.JSONDecodeError:
+                        parsed = {}
+                    aud = parsed.get("audience")
+                    if aud and aud not in allowed_audiences_for_user(user):
+                        raise HTTPException(status_code=403, detail="Insufficient permissions for this template audience")
         return
 
     if entity_type == "media":
@@ -251,6 +265,22 @@ def _authorize_record_history(conn, user: dict, entity_type: str, entity_id: str
             ).fetchone()
             if mrow and mrow["aud"] and mrow["aud"] not in allowed_audiences_for_user(user):
                 raise HTTPException(status_code=403, detail="Insufficient permissions for this media audience")
+            # Gene - Dec 26, 2026: Check category audience recorded in audit trail when media was already deleted
+            if not mrow:
+                latest = conn.execute(
+                    "SELECT details_json FROM audit_logs WHERE entity_type = 'media' AND entity_id = ? ORDER BY id DESC LIMIT 1",
+                    (entity_id,),
+                ).fetchone()
+                if latest:
+                    try:
+                        parsed = json.loads(latest["details_json"] or "{}")
+                    except json.JSONDecodeError:
+                        parsed = {}
+                    cat_id = parsed.get("category_id")
+                    if cat_id is not None:
+                        crow = conn.execute("SELECT default_audience FROM categories WHERE id = ?", (cat_id,)).fetchone()
+                        if crow and crow["default_audience"] not in allowed_audiences_for_user(user):
+                            raise HTTPException(status_code=403, detail="Insufficient permissions for this media audience")
         return
 
     if entity_type == "release_note":
@@ -313,9 +343,14 @@ def get_record_audit_history(
 
     is_settings_all = clean_type == "settings" and clean_id in ("_all", "all", "site")
     if is_settings_all:
-        count_sql = "SELECT COUNT(*) FROM audit_logs WHERE entity_type = 'settings'"
+        # Gene - Dec 26, 2026: Hide Super-Admin-only env_config path changes from non-Super-Admin settings history viewers
+        if user.get("is_super_admin"):
+            count_sql = "SELECT COUNT(*) FROM audit_logs WHERE entity_type = 'settings'"
+            where_sql = "WHERE entity_type = 'settings'"
+        else:
+            count_sql = "SELECT COUNT(*) FROM audit_logs WHERE entity_type = 'settings' AND action != 'settings.env_config_update'"
+            where_sql = "WHERE entity_type = 'settings' AND action != 'settings.env_config_update'"
         count_params: tuple = ()
-        where_sql = "WHERE entity_type = 'settings'"
         query_params: list = []
     else:
         count_sql = "SELECT COUNT(*) FROM audit_logs WHERE entity_type = ? AND entity_id = ?"

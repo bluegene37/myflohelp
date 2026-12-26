@@ -31,6 +31,12 @@ function formatApiErrorDetail(detail, fallback) {
 const CSRF_COOKIE_NAME = 'myflo_help_csrf'
 const MUTATING_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE'])
 
+// Gene - Dec 26, 2026: Optional 401 unauthorized listener so expired staff sessions clear cleanly
+let unauthorizedHandler = null
+export function setUnauthorizedHandler(fn) {
+  unauthorizedHandler = typeof fn === 'function' ? fn : null
+}
+
 export function getCsrfToken() {
   if (typeof document === 'undefined' || !document.cookie) return ''
   const parts = document.cookie.split(';')
@@ -110,6 +116,30 @@ export async function apiRequest(path, options = {}) {
     data = await resp.text()
   }
   if (!resp.ok) {
+    // Gene - Dec 26, 2026: Auto-backfill CSRF cookie once via /api/v1/auth/me when a mutating call hits 403 CSRF mismatch
+    const detailStr = typeof data?.detail === 'string' ? data.detail : ''
+    if (
+      resp.status === 403 &&
+      !options._csrfRetried &&
+      MUTATING_METHODS.has(upperMethod) &&
+      detailStr.toLowerCase().includes('csrf')
+    ) {
+      try {
+        await fetch('/api/v1/auth/me', { method: 'GET', credentials: 'include' })
+        if (getCsrfToken()) {
+          return await apiRequest(path, { ...options, _csrfRetried: true })
+        }
+      } catch {
+        // Fall through to surface original 403 error
+      }
+    }
+    if (resp.status === 401 && unauthorizedHandler && !String(path || '').startsWith('/api/v1/auth/')) {
+      try {
+        unauthorizedHandler(path)
+      } catch {
+        // Ignore handler errors
+      }
+    }
     // Gene - Dec, 16, 2026: Keep proxy/gateway HTML pages from showing raw HTML in alerts
     // const message = (data && typeof data === 'object' && data.detail) ? data.detail : `Request failed (${resp.status})`
     // let message = `Request failed (${resp.status})`
@@ -246,10 +276,17 @@ export async function pollJob(jobId, options = {}) {
       timeoutErr.status = 408
       throw timeoutErr
     }
+    // Gene - Dec 26, 2026: Remove abort listener when sleep finishes so long-polling jobs do not leak listeners
     await new Promise((resolve, reject) => {
-      const timer = setTimeout(resolve, intervalMs)
+      let onAbort = null
+      const timer = setTimeout(() => {
+        if (signal && onAbort) {
+          signal.removeEventListener('abort', onAbort)
+        }
+        resolve()
+      }, intervalMs)
       if (signal) {
-        const onAbort = () => {
+        onAbort = () => {
           clearTimeout(timer)
           const abortErr = new Error('Polling cancelled.')
           abortErr.name = 'AbortError'

@@ -41,9 +41,19 @@ def _extract_paragraph_runs_md(p_el: Any) -> tuple[str, bool, int]:
     bold_chars = 0
     max_sz = 0
 
-    for child in p_el.iter():
-        tag = child.tag.split("}")[-1]
-        if tag == "r":
+    # Gene - Dec 26, 2026: Skip mc:Fallback subtrees inside mc:AlternateContent to avoid duplicating shapes/textboxes
+    def _iter_non_fallback_runs(node: Any):
+        for child in node:
+            tag = child.tag.split("}")[-1]
+            if tag == "Fallback":
+                continue
+            if tag == "r":
+                yield child
+            else:
+                yield from _iter_non_fallback_runs(child)
+
+    for child in _iter_non_fallback_runs(p_el):
+        if True:
             # Gene - Dec 12, 2026: Collect run formatting (skip runs nested inside alternateContent fallback if duplicate)
             rpr = child.find(qn("w:rPr"))
             is_bold = False
@@ -91,7 +101,9 @@ def _extract_paragraph_runs_md(p_el: Any) -> tuple[str, bool, int]:
 
     raw_text = "".join(parts)
     # Gene - Dec 12, 2026: Collapse adjacent identical bold markers like **foo****bar** -> **foobar**
-    raw_text = re.sub(r"\*\*\s*\*\*", " ", raw_text)
+    # Gene - Dec 26, 2026: Do not inject a space when collapsing adjacent **** inside a single word
+    raw_text = re.sub(r"\*\*\*\*", "", raw_text)
+    raw_text = re.sub(r"\*\*\s+\*\*", " ", raw_text)
     predominantly_bold = total_chars > 0 and (bold_chars / total_chars) >= 0.8
     return raw_text.strip(), predominantly_bold, max_sz
 
