@@ -2,6 +2,22 @@
   "schema_version": 1,
   "releases": [
     {
+      "version": "1.2.40",
+      "title": "feat: show all 4 scrollable expandable request tables in Broker Monitor",
+      "release_date": "2026-12-26",
+      "commit_sha": "3274adb",
+      "entry_type": "release",
+      "summary": "",
+      "deploy_notes": "",
+      "changes": [
+        {
+          "tag": "feature",
+          "text": "feat: show all 4 scrollable expandable request tables in Broker Monitor"
+        }
+      ],
+      "build_number": 53
+    },
+    {
       "version": "1.2.39",
       "title": "feat: group Studio sidebar into collapsible parent menus with Logs submenu",
       "release_date": "2026-12-26",

@@ -2,6 +2,11 @@
 
 Internal developer and admin release history for myFLO Help Center.
 
+## v1.2.40 (2026-12-26) `3274adb`
+**feat: show all 4 scrollable expandable request tables in Broker Monitor**
+
+- [feature] feat: show all 4 scrollable expandable request tables in Broker Monitor
+
 ## v1.2.39 (2026-12-26) `721fc17`
 **feat: group Studio sidebar into collapsible parent menus with Logs submenu**
 
