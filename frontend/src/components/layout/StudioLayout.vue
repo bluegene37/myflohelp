@@ -393,11 +393,78 @@
       class="flex-1 min-w-0 overflow-x-hidden"
       :class="sidebarCollapsed ? 'p-4 sm:p-5 lg:px-6 lg:py-5' : 'p-4 sm:p-6 lg:p-8'"
     >
+      <!-- Gene - Dec 27, 2026: Global top-bar Broker Alert Pill visible on other Studio pages when rules fire -->
+      <div
+        v-if="showGlobalBrokerAlertPill"
+        class="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-2xl border px-4 py-2.5 shadow-sm"
+        :class="
+          brokerAlerts.counts.critical > 0
+            ? 'border-rose-300 bg-rose-50/90 dark:border-rose-800/80 dark:bg-rose-950/40'
+            : 'border-amber-300 bg-amber-50/90 dark:border-amber-800/80 dark:bg-amber-950/40'
+        "
+      >
+        <button
+          type="button"
+          data-studio-broker-alert-pill
+          @click="brokerAlerts.openDrawer()"
+          class="flex min-w-0 flex-1 flex-wrap items-center gap-2 text-left"
+        >
+          <span
+            class="inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[11px] font-extrabold text-white"
+            :class="brokerAlerts.counts.critical > 0 ? 'bg-rose-600' : 'bg-amber-500'"
+          >
+            <span class="relative flex h-2 w-2">
+              <span class="absolute inline-flex h-full w-full animate-ping rounded-full bg-white opacity-80"></span>
+              <span class="relative inline-flex h-2 w-2 rounded-full bg-white"></span>
+            </span>
+            <span>
+              {{ brokerAlerts.counts.critical > 0 ? `${brokerAlerts.counts.critical} Critical` : `${brokerAlerts.counts.warning} Warning` }}
+              Broker Alert{{ brokerAlerts.counts.total === 1 ? '' : 's' }}
+            </span>
+          </span>
+          <span class="truncate text-xs font-semibold text-[#10221B] dark:text-[#EDF5F0]">
+            {{ globalBrokerAlertPreview }}
+          </span>
+          <span class="text-[11px] font-bold text-[#0A8F5C] underline-offset-2 hover:underline dark:text-[#72CA9B]">
+            Click to see cause
+          </span>
+        </button>
+
+        <RouterLink
+          to="/studio/broker-monitor"
+          class="shrink-0 rounded-lg border border-[#DCEAE2] bg-white px-2.5 py-1 text-[11px] font-semibold text-[#10221B] transition hover:border-[#0A8F5C] hover:text-[#0A8F5C] dark:border-[#1E332B] dark:bg-[#121F1A] dark:text-[#EDF5F0]"
+        >
+          Open Monitor &rarr;
+        </RouterLink>
+      </div>
+
       <RouterView @refresh-counts="loadTriageCount" />
     </div>
 
     <!-- Gene - Dec 26, 2026: Slide-over Studio Background Jobs Activity drawer -->
     <BackgroundJobsDrawer />
+
+    <!-- Gene - Dec 27, 2026: Global Broker Alert Cause Drawer for Studio pages outside Broker Monitor -->
+    <BrokerAlertDrawer
+      v-if="auth.hasMenu('broker_monitor') && route.name !== 'studio-broker-monitor'"
+      :open="brokerAlerts.drawerOpen"
+      :alerts="brokerAlerts.activeAlerts"
+      :rules-by-id="brokerAlerts.rulesById"
+      :snoozed-count="brokerAlerts.snoozedAlertsCount"
+      :sound-enabled="brokerAlerts.soundEnabled"
+      :desktop-enabled="brokerAlerts.desktopEnabled"
+      :desktop-permission="brokerAlerts.desktopPermission"
+      :recent-history="brokerAlerts.recentHistory"
+      :is-on-monitor-page="false"
+      @close="brokerAlerts.closeDrawer()"
+      @toggle-sound="brokerAlerts.toggleSound()"
+      @test-sound="brokerAlerts.testSound('critical')"
+      @toggle-desktop="brokerAlerts.toggleDesktopNotifications()"
+      @snooze="brokerAlerts.snoozeAlert($event, 15)"
+      @clear-snoozes="brokerAlerts.clearSnoozes()"
+      @open-monitor="openBrokerMonitorFromAlert"
+      @inspect-row="openBrokerMonitorFromAlert"
+    />
   </div>
 </template>
 
@@ -451,13 +518,17 @@ import {
   Workflow
 } from 'lucide-vue-next'
 import BackgroundJobsDrawer from '@/components/studio/BackgroundJobsDrawer.vue'
+// Gene - Dec 27, 2026: Global Broker Alert Cause Drawer & Pinia store for cross-Studio alert pills
+import BrokerAlertDrawer from '@/components/studio/BrokerAlertDrawer.vue'
 import { useAuthStore } from '@/stores/auth'
+import { useBrokerAlertsStore } from '@/stores/brokerAlerts'
 import { useJobsStore } from '@/stores/jobs'
 import { useRuntimeStore } from '@/stores/runtime'
 import { useStudioStore } from '@/stores/studio'
 import { useUiStore } from '@/stores/ui'
 
 const auth = useAuthStore()
+const brokerAlerts = useBrokerAlertsStore()
 const jobsStore = useJobsStore()
 const runtime = useRuntimeStore()
 const studio = useStudioStore()
@@ -473,9 +544,37 @@ watch(
   (name) => {
     // Gene - Dec 26, 2026: Also auto-collapse sidebar on Broker Monitor for wide chart and table layouts
     sidebarCollapsed.value = name === 'studio-schema-map' || name === 'studio-broker-monitor'
+    // Gene - Dec 27, 2026: Poll broker alerts in background when away from Broker Monitor, pause when Broker Monitor owns polling
+    if (auth.hasMenu('broker_monitor')) {
+      if (name === 'studio-broker-monitor') {
+        brokerAlerts.stopBackgroundPolling()
+      } else {
+        brokerAlerts.startBackgroundPolling()
+      }
+    }
   },
   { immediate: true }
 )
+
+// Gene - Dec 27, 2026: Show top Studio alert pill on other Studio pages whenever broker alert rules fire
+const showGlobalBrokerAlertPill = computed(
+  () =>
+    auth.hasMenu('broker_monitor') &&
+    route.name !== 'studio-broker-monitor' &&
+    brokerAlerts.counts.total > 0
+)
+
+const globalBrokerAlertPreview = computed(() => {
+  const first = brokerAlerts.activeAlerts[0]
+  if (!first) return ''
+  const extra = brokerAlerts.activeAlerts.length - 1
+  return extra > 0 ? `${first.appName}: ${first.message} (+${extra} more)` : `${first.appName}: ${first.message}`
+})
+
+function openBrokerMonitorFromAlert() {
+  brokerAlerts.closeDrawer()
+  router.push('/studio/broker-monitor')
+}
 
 function toggleSidebarCollapsed() {
   sidebarCollapsed.value = !sidebarCollapsed.value
@@ -580,7 +679,7 @@ const navEntries = computed(() => {
       label: 'Tools & Ops',
       icon: Cpu,
       children: [
-        { key: 'broker_monitor', path: '/studio/broker-monitor', to: '/studio/broker-monitor', label: 'Broker Monitor', icon: Server, menuKey: 'broker_monitor' },
+        { key: 'broker_monitor', path: '/studio/broker-monitor', to: '/studio/broker-monitor', label: 'Broker Monitor', icon: Server, badge: brokerAlerts.counts.total, menuKey: 'broker_monitor' },
         { key: 'schema_map', path: '/studio/schema-map', to: '/studio/schema-map', label: 'Database Map', icon: Database, menuKey: 'schema_map' },
         { key: 'dev_playbook', path: '/studio/dev-playbook', to: '/studio/dev-playbook', label: 'Dev Playbook', icon: BookMarked, menuKey: 'dev_playbook' }
       ]
@@ -701,6 +800,7 @@ async function loadTriageCount() {
 
 async function handleLogout() {
   jobsStore.reset()
+  brokerAlerts.reset()
   await auth.logout()
   router.push('/')
 }
@@ -719,5 +819,7 @@ onMounted(() => {
 
 onBeforeUnmount(() => {
   jobsStore.stopPolling()
+  brokerAlerts.stopBackgroundPolling()
+  brokerAlerts.restoreDocumentTitle()
 })
 </script>

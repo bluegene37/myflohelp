@@ -572,8 +572,8 @@ describe('views/StudioBrokerMonitorView', () => {
     wrapper.unmount()
   })
 
-  // Gene - Dec 27, 2026: Verify live rule alerts banner, row/table rule badges, and adding + saving a new rule in the Rules Manager modal
-  it('shows triggered alert rules in the banner and tables and saves a newly added rule via PUT /api/v1/broker-monitor/rules', async () => {
+  // Gene - Dec 27, 2026: Verify top-bar Alert Pill, Cause Drawer with offending requests, and adding + saving a new rule via Rules Manager
+  it('shows top-bar Alert Pill, opens Cause Drawer on click, and saves a newly added rule via PUT /api/v1/broker-monitor/rules', async () => {
     const snap = makeSnapshot()
     snap.buckets.failed = [
       {
@@ -639,16 +639,27 @@ describe('views/StudioBrokerMonitorView', () => {
     })
     await flushPromises()
 
-    // Gene - Dec 27, 2026: Active Rule Alerts banner shows Critical (multi-program 0s fail) + Warning (0-1s fail & Long 1500+)
-    const banner = wrapper.find('[data-rule-alerts-banner]')
-    expect(banner.exists()).toBe(true)
-    expect(banner.text()).toContain('Can anyone check WaterBrothers?')
-    expect(banner.text()).toContain('watch out for this WaterBrothers.')
-    expect(banner.text()).toContain('Review (Long Requests 1500+)')
-    expect(wrapper.text()).toContain('Critical Alert (1)')
+    // Gene - Dec 27, 2026: Top-bar Alert Pill lights up with critical & warning counts and opens the Cause Drawer when clicked
+    const pill = wrapper.find('[data-broker-alert-pill]')
+    expect(pill.exists()).toBe(true)
+    expect(pill.text()).toContain('1 Critical')
+    expect(pill.text()).toContain('View Cause')
+    expect(wrapper.find('[data-alert-cause-drawer]').exists()).toBe(false)
 
-    // Gene - Dec 27, 2026: Open Rules Manager modal, add App In Use Contention template rule, and save
-    const manageBtn = wrapper.findAll('button').find((b) => b.text().trim() === 'Manage Rules')
+    await pill.trigger('click')
+    await flushPromises()
+
+    const drawer = wrapper.find('[data-alert-cause-drawer]')
+    expect(drawer.exists()).toBe(true)
+    expect(drawer.text()).toContain('Can anyone check WaterBrothers?')
+    expect(drawer.text()).toContain('watch out for this WaterBrothers.')
+    expect(drawer.text()).toContain('Review (Long Requests 1500+)')
+    expect(drawer.text()).toContain('Cause Breakdown')
+    expect(drawer.text()).toContain('SaveJobForm')
+    expect(drawer.text()).toContain('HeavyExport')
+
+    // Gene - Dec 27, 2026: Open Rules Manager modal from Cause Drawer, add App In Use Contention template rule, and save
+    const manageBtn = drawer.findAll('button').find((b) => b.text().trim() === 'Manage Rules')
     expect(manageBtn).toBeTruthy()
     await manageBtn.trigger('click')
     await flushPromises()
@@ -669,7 +680,11 @@ describe('views/StudioBrokerMonitorView', () => {
 
     expect(savedPayload).toBeTruthy()
     expect(savedPayload.rules.length).toBe(10)
-    expect(wrapper.find('[data-rule-alerts-banner]').text()).toContain('INF-APP-IN-USE detected for ETS-WA.')
+
+    // Gene - Dec 27, 2026: Re-open Cause Drawer via top-bar Alert Pill and confirm newly added rule matched ETS-WA
+    await wrapper.find('[data-broker-alert-pill]').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('[data-alert-cause-drawer]').text()).toContain('INF-APP-IN-USE detected for ETS-WA.')
 
     wrapper.unmount()
   })

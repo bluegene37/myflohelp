@@ -5,6 +5,7 @@ import { createMemoryHistory, createRouter } from 'vue-router'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import StudioLayout from '@/components/layout/StudioLayout.vue'
 import { useAuthStore } from '@/stores/auth'
+import { useBrokerAlertsStore } from '@/stores/brokerAlerts'
 import { useJobsStore } from '@/stores/jobs'
 import { useStudioStore } from '@/stores/studio'
 
@@ -57,6 +58,10 @@ async function mountStudioAt(path, user) {
   vi.spyOn(jobs, 'loadJobs').mockResolvedValue()
   vi.spyOn(jobs, 'stopPolling').mockImplementation(() => {})
 
+  const brokerAlerts = useBrokerAlertsStore()
+  vi.spyOn(brokerAlerts, 'startBackgroundPolling').mockImplementation(() => {})
+  vi.spyOn(brokerAlerts, 'stopBackgroundPolling').mockImplementation(() => {})
+
   const router = makeTestRouter()
   await router.push(path)
   await router.isReady()
@@ -65,12 +70,13 @@ async function mountStudioAt(path, user) {
     global: {
       plugins: [pinia, router],
       stubs: {
-        BackgroundJobsDrawer: true
+        BackgroundJobsDrawer: true,
+        Teleport: true
       }
     }
   })
   await flushPromises()
-  return { wrapper, router }
+  return { wrapper, router, brokerAlerts }
 }
 
 describe('components/layout/StudioLayout', () => {
@@ -195,6 +201,72 @@ describe('components/layout/StudioLayout', () => {
 
     expect(wrapper.find('button[aria-label="Collapse sidebar"]').exists()).toBe(true)
     expect(logsBtn.attributes('aria-expanded')).toBe('true')
+
+    wrapper.unmount()
+  })
+
+  // Gene - Dec 27, 2026: Verify top-bar Broker Alert Pill appears on other Studio pages and opens Cause Drawer on click
+  it('shows top-bar Broker Alert Pill on other Studio pages when rules fire and opens the Cause Drawer on click', async () => {
+    const { wrapper, brokerAlerts } = await mountStudioAt('/studio', {
+      full_name: 'Admin User',
+      role: 'admin',
+      is_super_admin: true,
+      menus: {},
+      permissions: {}
+    })
+
+    expect(wrapper.find('[data-studio-broker-alert-pill]').exists()).toBe(false)
+
+    brokerAlerts.ingestSnapshot(
+      {
+        fetched_at: '2026-12-27T01:15:00Z',
+        buckets: {
+          failed: [
+            {
+              bucket: 'failed',
+              submitted_at: '2026-12-27T01:14:50',
+              app_name: 'WaterBrothers',
+              prog_name: 'ProgA',
+              server_name: 'myfloweb19',
+              status: 'FAILED',
+              elapsed_sec: 0,
+              response_text: 'INF-APP-NOT-FOUND'
+            },
+            {
+              bucket: 'failed',
+              submitted_at: '2026-12-27T01:14:55',
+              app_name: 'WaterBrothers',
+              prog_name: 'ProgB',
+              server_name: 'myfloweb19',
+              status: 'FAILED',
+              elapsed_sec: 0,
+              response_text: 'INF-APP-NOT-FOUND'
+            }
+          ],
+          inUse: [],
+          inProgress: [],
+          long: [],
+          autoBatch: [],
+          latest: []
+        }
+      },
+      { notify: false }
+    )
+    await flushPromises()
+
+    const pill = wrapper.find('[data-studio-broker-alert-pill]')
+    expect(pill.exists()).toBe(true)
+    expect(pill.text()).toContain('1 Critical')
+    expect(pill.text()).toContain('Click to see cause')
+
+    await pill.trigger('click')
+    await flushPromises()
+
+    const drawer = wrapper.find('[data-alert-cause-drawer]')
+    expect(drawer.exists()).toBe(true)
+    expect(drawer.text()).toContain('Can anyone check WaterBrothers?')
+    expect(drawer.text()).toContain('ProgA')
+    expect(drawer.text()).toContain('Open Broker Monitor')
 
     wrapper.unmount()
   })

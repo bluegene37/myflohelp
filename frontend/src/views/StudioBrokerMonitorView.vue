@@ -34,6 +34,40 @@
             <component :is="healthBadge.icon" class="h-3.5 w-3.5" />
             {{ healthBadge.label }}
           </span>
+
+          <!-- Gene - Dec 27, 2026: Clickable top-bar Alert Pill that opens the Alert Cause Drawer on screen -->
+          <button
+            v-if="snapshot"
+            type="button"
+            data-broker-alert-pill
+            @click="brokerAlerts.openDrawer()"
+            :title="
+              activeScopedAlerts.length > 0
+                ? 'Click to inspect what caused the active alert(s)'
+                : 'No rule alerts active — click to check sound/desktop alert settings'
+            "
+            class="inline-flex items-center gap-1.5 rounded-full px-3 py-0.5 text-[11px] font-extrabold ring-1 ring-inset transition hover:shadow-sm"
+            :class="
+              scopedAlertCounts.critical > 0
+                ? 'bg-rose-600 text-white ring-rose-600/30 hover:bg-rose-700'
+                : scopedAlertCounts.warning > 0
+                  ? 'bg-amber-500 text-white ring-amber-500/30 hover:bg-amber-600'
+                  : 'bg-[#F2F7F4] text-[#4B6359] ring-[#DCEAE2] hover:border-[#0A8F5C]/50 hover:text-[#10221B] dark:bg-[#172821] dark:text-[#98B3A7] dark:ring-[#1E332B]'
+            "
+          >
+            <span v-if="activeScopedAlerts.length > 0" class="relative flex h-2 w-2">
+              <span class="absolute inline-flex h-full w-full animate-ping rounded-full bg-white opacity-80"></span>
+              <span class="relative inline-flex h-2 w-2 rounded-full bg-white"></span>
+            </span>
+            <BellRing v-else class="h-3 w-3" />
+            <span v-if="scopedAlertCounts.critical > 0">
+              {{ scopedAlertCounts.critical }} Critical{{ scopedAlertCounts.warning > 0 ? ` · ${scopedAlertCounts.warning} Warn` : '' }} &middot; View Cause
+            </span>
+            <span v-else-if="scopedAlertCounts.warning > 0">
+              {{ scopedAlertCounts.warning }} Warning{{ scopedAlertCounts.warning === 1 ? '' : 's' }} &middot; View Cause
+            </span>
+            <span v-else>0 Alerts</span>
+          </button>
         </div>
 
         <p class="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs text-[#4B6359] dark:text-[#98B3A7]">
@@ -109,6 +143,41 @@
           <span>Refresh</span>
         </button>
 
+        <!-- Gene - Dec 27, 2026: Browser sound & Chrome desktop notification quick toggles -->
+        <button
+          type="button"
+          @click="handleToggleSound"
+          :aria-pressed="brokerAlerts.soundEnabled"
+          :title="brokerAlerts.soundEnabled ? 'Browser alert sound ON (click to mute)' : 'Browser alert sound muted (click to enable)'"
+          aria-label="Toggle alert sound"
+          class="myflo-btn-secondary !px-2.5 !py-1.5 !text-xs"
+          :class="brokerAlerts.soundEnabled ? '!border-[#0A8F5C]/50 !text-[#077349] dark:!text-[#72CA9B]' : ''"
+        >
+          <Volume2 v-if="brokerAlerts.soundEnabled" class="h-3.5 w-3.5" />
+          <VolumeX v-else class="h-3.5 w-3.5 opacity-70" />
+        </button>
+
+        <button
+          type="button"
+          @click="handleToggleDesktop"
+          :aria-pressed="brokerAlerts.desktopEnabled && brokerAlerts.desktopPermission === 'granted'"
+          :title="
+            brokerAlerts.desktopEnabled && brokerAlerts.desktopPermission === 'granted'
+              ? 'Chrome desktop alerts ON (click to turn off)'
+              : 'Enable Chrome desktop popup alerts'
+          "
+          aria-label="Toggle desktop notifications"
+          class="myflo-btn-secondary !px-2.5 !py-1.5 !text-xs"
+          :class="
+            brokerAlerts.desktopEnabled && brokerAlerts.desktopPermission === 'granted'
+              ? '!border-[#0A8F5C]/50 !text-[#077349] dark:!text-[#72CA9B]'
+              : ''
+          "
+        >
+          <Bell v-if="brokerAlerts.desktopEnabled && brokerAlerts.desktopPermission === 'granted'" class="h-3.5 w-3.5" />
+          <BellOff v-else class="h-3.5 w-3.5 opacity-70" />
+        </button>
+
         <!-- Gene - Dec 27, 2026: Manage Broker Monitor alert & warning rules -->
         <button
           type="button"
@@ -116,9 +185,9 @@
           title="Manage alert and warning rules"
           class="myflo-btn-secondary !px-3 !py-1.5 !text-xs"
           :class="
-            ruleEvaluation.counts.critical > 0
+            scopedAlertCounts.critical > 0
               ? '!border-rose-300 !bg-rose-50 !text-rose-700 dark:!border-rose-800 dark:!bg-rose-950/50 dark:!text-rose-300'
-              : ruleEvaluation.counts.warning > 0
+              : scopedAlertCounts.warning > 0
                 ? '!border-amber-300 !bg-amber-50 !text-amber-800 dark:!border-amber-800 dark:!bg-amber-950/50 dark:!text-amber-300'
                 : ''
           "
@@ -126,11 +195,11 @@
           <BellRing class="h-3.5 w-3.5" />
           <span>Rules ({{ enabledAlertRulesCount }})</span>
           <span
-            v-if="ruleEvaluation.counts.total > 0"
+            v-if="scopedAlertCounts.total > 0"
             class="rounded-full px-1.5 py-0.2 text-[10px] font-extrabold tabular-nums text-white"
-            :class="ruleEvaluation.counts.critical > 0 ? 'bg-rose-600' : 'bg-amber-500'"
+            :class="scopedAlertCounts.critical > 0 ? 'bg-rose-600' : 'bg-amber-500'"
           >
-            {{ ruleEvaluation.counts.total }}
+            {{ scopedAlertCounts.total }}
           </span>
         </button>
 
@@ -212,149 +281,6 @@
 
     <!-- Live Dashboard Content -->
     <template v-else-if="snapshot">
-      <!-- Gene - Dec 27, 2026: Live Rule Alerts & Warnings Banner driven by configurable Broker Alert Rules -->
-      <section
-        v-if="ruleEvaluation.alerts.length > 0"
-        data-rule-alerts-banner
-        class="overflow-hidden rounded-2xl border shadow-sm"
-        :class="
-          ruleEvaluation.counts.critical > 0
-            ? 'border-rose-300 bg-rose-50/75 ring-1 ring-rose-400/40 dark:border-rose-800/80 dark:bg-rose-950/30 dark:ring-rose-500/30'
-            : 'border-amber-300 bg-amber-50/75 ring-1 ring-amber-400/40 dark:border-amber-800/80 dark:bg-amber-950/30 dark:ring-amber-500/30'
-        "
-      >
-        <div
-          class="h-1 w-full bg-gradient-to-r"
-          :class="ruleEvaluation.counts.critical > 0 ? 'from-rose-500 to-red-500' : 'from-amber-400 to-orange-500'"
-        ></div>
-        <div class="px-4 py-3">
-          <div class="flex flex-wrap items-center justify-between gap-2">
-            <div class="flex flex-wrap items-center gap-2">
-              <span
-                class="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg"
-                :class="
-                  ruleEvaluation.counts.critical > 0
-                    ? 'bg-rose-100 text-rose-700 dark:bg-rose-950/70 dark:text-rose-300'
-                    : 'bg-amber-100 text-amber-700 dark:bg-amber-950/70 dark:text-amber-300'
-                "
-              >
-                <BellRing class="h-4 w-4" />
-              </span>
-              <h2 class="text-xs font-extrabold uppercase tracking-wider text-[#10221B] dark:text-[#EDF5F0]">
-                Rule Alerts &amp; Warnings
-              </h2>
-              <span
-                v-if="ruleEvaluation.counts.critical > 0"
-                class="inline-flex items-center gap-1 rounded-full bg-rose-600 px-2 py-0.5 text-[10px] font-extrabold tabular-nums text-white"
-              >
-                <span class="h-1.5 w-1.5 rounded-full bg-white animate-pulse"></span>
-                {{ ruleEvaluation.counts.critical }} Critical
-              </span>
-              <span
-                v-if="ruleEvaluation.counts.warning > 0"
-                class="rounded-full bg-amber-500 px-2 py-0.5 text-[10px] font-extrabold tabular-nums text-white"
-              >
-                {{ ruleEvaluation.counts.warning }} Warning
-              </span>
-              <span
-                v-if="ruleEvaluation.counts.info > 0"
-                class="rounded-full bg-sky-600 px-2 py-0.5 text-[10px] font-extrabold tabular-nums text-white"
-              >
-                {{ ruleEvaluation.counts.info }} Info
-              </span>
-            </div>
-
-            <div class="flex items-center gap-2">
-              <button
-                type="button"
-                @click="rulesModalOpen = true"
-                class="rounded-lg border border-[#DCEAE2] bg-white px-2.5 py-1 text-[11px] font-semibold text-[#10221B] transition hover:border-[#0A8F5C] hover:text-[#0A8F5C] dark:border-[#1E332B] dark:bg-[#121F1A] dark:text-[#EDF5F0]"
-              >
-                Manage Rules
-              </button>
-              <button
-                type="button"
-                @click="alertsBannerCollapsed = !alertsBannerCollapsed"
-                class="rounded-lg px-2 py-1 text-[11px] font-semibold text-[#4B6359] hover:bg-white/70 dark:text-[#98B3A7] dark:hover:bg-[#121F1A]"
-              >
-                {{ alertsBannerCollapsed ? `Show (${ruleEvaluation.alerts.length})` : 'Hide' }}
-              </button>
-            </div>
-          </div>
-
-          <div
-            v-if="!alertsBannerCollapsed"
-            class="mt-2.5 space-y-1.5 max-h-[240px] overflow-y-auto pr-0.5"
-          >
-            <div
-              v-for="alert in ruleEvaluation.alerts"
-              :key="alert.key"
-              :data-rule-alert-id="alert.ruleId"
-              :data-severity="alert.severity"
-              class="flex flex-wrap items-center justify-between gap-2 rounded-xl border bg-white px-3 py-2 text-xs shadow-sm dark:bg-[#121F1A]"
-              :class="
-                alert.severity === 'critical'
-                  ? 'border-rose-200 border-l-4 border-l-rose-600 dark:border-rose-900/70'
-                  : alert.severity === 'info'
-                    ? 'border-sky-200 border-l-4 border-l-sky-500 dark:border-sky-900/70'
-                    : 'border-amber-200 border-l-4 border-l-amber-500 dark:border-amber-900/70'
-              "
-            >
-              <div class="min-w-0 flex-1">
-                <div class="flex flex-wrap items-center gap-1.5">
-                  <span
-                    class="rounded-full px-2 py-0.5 text-[10px] font-extrabold uppercase tracking-wider"
-                    :class="ruleSeverityBadgeClass(alert.severity)"
-                  >
-                    {{ alert.severity }}
-                  </span>
-                  <span class="font-extrabold text-[#0A8F5C] dark:text-[#6AD18D]">
-                    {{ alert.appName }}
-                  </span>
-                  <span class="font-semibold text-[#10221B] dark:text-[#EDF5F0]">
-                    {{ alert.ruleName }}
-                  </span>
-                </div>
-                <div class="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-[#4B6359] dark:text-[#98B3A7]">
-                  <span class="font-semibold text-[#10221B] dark:text-[#EDF5F0]">{{ alert.message }}</span>
-                  <span>&bull;</span>
-                  <span class="tabular-nums">
-                    {{ alert.appCount }} req{{ alert.appCount === 1 ? '' : 's' }},
-                    {{ alert.distinctPrograms }} prog{{ alert.distinctPrograms === 1 ? '' : 's' }},
-                    max {{ formatElapsed(alert.maxElapsed) }}
-                  </span>
-                  <span v-if="alert.servers.length > 0">&bull; {{ alert.servers.join(', ') }}</span>
-                </div>
-              </div>
-
-              <div class="flex items-center gap-1.5 shrink-0">
-                <button
-                  type="button"
-                  @click="jumpToAlertTable(alert.primaryTable)"
-                  class="rounded-lg border border-[#DCEAE2] bg-[#F9FCFA] px-2 py-1 text-[11px] font-semibold text-[#4B6359] transition hover:border-[#0A8F5C] hover:text-[#0A8F5C] dark:border-[#1E332B] dark:bg-[#0F1B17] dark:text-[#98B3A7]"
-                >
-                  View Table
-                </button>
-                <button
-                  type="button"
-                  @click="selectedApp = alert.appName"
-                  class="rounded-lg border border-[#DCEAE2] bg-[#F9FCFA] px-2 py-1 text-[11px] font-semibold text-[#4B6359] transition hover:border-[#0A8F5C] hover:text-[#0A8F5C] dark:border-[#1E332B] dark:bg-[#0F1B17] dark:text-[#98B3A7]"
-                >
-                  Filter App
-                </button>
-                <button
-                  type="button"
-                  @click="copyText(alert.message, `alert-${alert.key}`)"
-                  class="rounded-lg border border-[#DCEAE2] bg-[#F9FCFA] px-2 py-1 text-[11px] font-semibold text-[#4B6359] transition hover:border-[#0A8F5C] hover:text-[#0A8F5C] dark:border-[#1E332B] dark:bg-[#0F1B17] dark:text-[#98B3A7]"
-                >
-                  {{ copiedKey === `alert-${alert.key}` ? 'Copied' : 'Copy' }}
-                </button>
-              </div>
-            </div>
-          </div>
-        </div>
-      </section>
-
       <!-- Row 1: 6 Interactive KPI Cards -->
       <div class="grid gap-3.5 grid-cols-2 sm:grid-cols-3 xl:grid-cols-6">
         <button
@@ -1494,12 +1420,35 @@
         </div>
       </div>
     </Teleport>
+    <!-- Gene - Dec 27, 2026: Clickable Alert Cause Drawer opened from top-bar Alert Pill -->
+    <BrokerAlertDrawer
+      :open="brokerAlerts.drawerOpen"
+      :alerts="activeScopedAlerts"
+      :rules-by-id="brokerAlerts.rulesById"
+      :snoozed-count="brokerAlerts.snoozedAlertsCount"
+      :sound-enabled="brokerAlerts.soundEnabled"
+      :desktop-enabled="brokerAlerts.desktopEnabled"
+      :desktop-permission="brokerAlerts.desktopPermission"
+      :recent-history="brokerAlerts.recentHistory"
+      :is-on-monitor-page="true"
+      @close="brokerAlerts.closeDrawer()"
+      @toggle-sound="handleToggleSound"
+      @test-sound="handleTestSound"
+      @toggle-desktop="handleToggleDesktop"
+      @snooze="brokerAlerts.snoozeAlert($event, 15)"
+      @clear-snoozes="brokerAlerts.clearSnoozes()"
+      @manage-rules="openRulesFromDrawer"
+      @jump-table="jumpFromDrawer"
+      @filter-app="filterAppFromDrawer"
+      @inspect-row="inspectRowFromDrawer"
+    />
+
     <!-- Gene - Dec 27, 2026: Alert & Warning Rules Manager Modal -->
     <BrokerAlertRulesModal
       :open="rulesModalOpen"
-      :rules-payload="alertRules"
+      :rules-payload="brokerAlerts.rulesPayload"
       :match-count-by-rule-id="ruleEvaluation.matchCountByRuleId"
-      :saving="rulesSaving"
+      :saving="brokerAlerts.rulesSaving"
       @close="rulesModalOpen = false"
       @save="saveAlertRules"
       @reset="resetAlertRules"
@@ -1516,6 +1465,8 @@ import {
   ArrowDown,
   ArrowUp,
   ArrowUpDown,
+  Bell,
+  BellOff,
   BellRing,
   BookMarked,
   Check,
@@ -1533,25 +1484,25 @@ import {
   RefreshCw,
   Search,
   Terminal,
+  Volume2,
+  VolumeX,
   WifiOff,
   X,
   Zap
 } from 'lucide-vue-next'
 // Gene - Dec 26, 2026: Multi-mode selectable chart panel (Traffic, Up/Down Diff, Server Uptime, Load Share, Top Apps)
 import BrokerChartPanel from '@/components/studio/BrokerChartPanel.vue'
-// Gene - Dec 27, 2026: Configurable Broker Monitor alert & warning rules engine and editor modal
+// Gene - Dec 27, 2026: Configurable Broker Monitor alert & warning rules engine, cause drawer, and editor modal
+import BrokerAlertDrawer from '@/components/studio/BrokerAlertDrawer.vue'
 import BrokerAlertRulesModal from '@/components/studio/BrokerAlertRulesModal.vue'
-import {
-  brokerRowSignature,
-  cloneRulesPayload,
-  DEFAULT_BROKER_ALERT_RULES,
-  evaluateBrokerRules
-} from '@/utils/brokerAlertRules'
+import { brokerRowSignature, evaluateBrokerRules } from '@/utils/brokerAlertRules'
 import { apiRequest } from '@/services/api'
 import { useAuthStore } from '@/stores/auth'
+import { useBrokerAlertsStore } from '@/stores/brokerAlerts'
 import { useUiStore } from '@/stores/ui'
 
 const auth = useAuthStore()
+const brokerAlerts = useBrokerAlertsStore()
 const ui = useUiStore()
 
 const snapshot = ref(null)
@@ -1615,11 +1566,8 @@ const engineDetails = ref(null)
 const copiedKey = ref('')
 let copyResetTimer = null
 
-// Gene - Dec 27, 2026: Shared alert & warning rules state persisted via /api/v1/broker-monitor/rules
-const alertRules = ref(cloneRulesPayload(DEFAULT_BROKER_ALERT_RULES))
+// Gene - Dec 27, 2026: Alert rules editor modal toggle (state shared via useBrokerAlertsStore)
 const rulesModalOpen = ref(false)
-const rulesSaving = ref(false)
-const alertsBannerCollapsed = ref(false)
 
 // Curated palette with high contrast across light and dark backgrounds
 const SERVER_PALETTE = [
@@ -1802,9 +1750,9 @@ const connectionBadge = computed(() => {
 
 const healthBadge = computed(() => {
   // Gene - Dec 27, 2026: Elevate top Fleet Health pill when any alert rule fires
-  if (ruleEvaluation.value.counts.critical > 0) {
+  if (scopedAlertCounts.value.critical > 0) {
     return {
-      label: `Critical Alert (${ruleEvaluation.value.counts.critical})`,
+      label: `Critical Alert (${scopedAlertCounts.value.critical})`,
       icon: AlertTriangle,
       classes: 'bg-rose-50 text-rose-700 ring-rose-500/25 dark:bg-rose-950/60 dark:text-rose-300'
     }
@@ -1817,9 +1765,9 @@ const healthBadge = computed(() => {
       classes: 'bg-rose-50 text-rose-700 ring-rose-500/25 dark:bg-rose-950/60 dark:text-rose-300'
     }
   }
-  if (ruleEvaluation.value.counts.warning > 0) {
+  if (scopedAlertCounts.value.warning > 0) {
     return {
-      label: `Rule Warnings (${ruleEvaluation.value.counts.warning})`,
+      label: `Rule Warnings (${scopedAlertCounts.value.warning})`,
       icon: AlertTriangle,
       classes: 'bg-amber-50 text-amber-800 ring-amber-500/25 dark:bg-amber-950/60 dark:text-amber-300'
     }
@@ -1959,10 +1907,20 @@ const filteredBuckets = computed(() => {
 })
 
 // Gene - Dec 27, 2026: Live evaluation of configured alert & warning rules across the 6 filtered tables
-const ruleEvaluation = computed(() => evaluateBrokerRules(alertRules.value, filteredBuckets.value))
-const enabledAlertRulesCount = computed(() =>
-  (alertRules.value?.rules || []).filter((r) => r && r.enabled !== false).length
+const ruleEvaluation = computed(() => evaluateBrokerRules(brokerAlerts.rulesPayload, filteredBuckets.value))
+const enabledAlertRulesCount = computed(() => brokerAlerts.enabledRulesCount)
+const activeScopedAlerts = computed(() =>
+  ruleEvaluation.value.alerts.filter((a) => !brokerAlerts.isSnoozed(a.key))
 )
+const scopedAlertCounts = computed(() => {
+  const list = activeScopedAlerts.value
+  return {
+    total: list.length,
+    critical: list.filter((a) => a.severity === 'critical').length,
+    warning: list.filter((a) => a.severity === 'warning').length,
+    info: list.filter((a) => a.severity === 'info').length
+  }
+})
 
 function rowRuleAlert(row) {
   return ruleEvaluation.value.alertsByRowKey[brokerRowSignature(row)] || null
@@ -1978,9 +1936,50 @@ function ruleSeverityBadgeClass(severity) {
   return 'bg-amber-100 text-amber-800 dark:bg-amber-950/70 dark:text-amber-300'
 }
 
-function jumpToAlertTable(tableKey) {
+function openRulesFromDrawer() {
+  brokerAlerts.closeDrawer()
+  rulesModalOpen.value = true
+}
+
+function jumpFromDrawer(tableKey) {
+  brokerAlerts.closeDrawer()
   viewMode.value = 'overview'
   scrollToTable(tableKey)
+}
+
+function filterAppFromDrawer(appName) {
+  brokerAlerts.closeDrawer()
+  selectedApp.value = appName || ''
+}
+
+function inspectRowFromDrawer(row) {
+  brokerAlerts.closeDrawer()
+  openInspector(row)
+}
+
+function handleToggleSound() {
+  brokerAlerts.toggleSound()
+  ui.notify(brokerAlerts.soundEnabled ? 'Browser alert sound enabled.' : 'Browser alert sound muted.', 'info')
+}
+
+function handleTestSound() {
+  const ok = brokerAlerts.testSound('critical')
+  if (!ok) {
+    ui.notify('Browser audio is unavailable in this environment.', 'warning')
+  }
+}
+
+async function handleToggleDesktop() {
+  const res = await brokerAlerts.toggleDesktopNotifications()
+  if (res.permission === 'unsupported') {
+    ui.notify('Desktop notifications are not supported by this browser.', 'warning')
+  } else if (res.permission === 'denied') {
+    ui.notify('Chrome desktop notifications are blocked in browser site settings.', 'warning')
+  } else if (res.enabled) {
+    ui.notify('Chrome desktop alert popups enabled.', 'success')
+  } else {
+    ui.notify('Chrome desktop alert popups turned off.', 'info')
+  }
 }
 
 // Gene - Dec 27, 2026: All 6 Broker Monitor tables with live alert highlights (Failed, App In Use, In Progress, Long >10s, Auto Batch, Latest)
@@ -2406,6 +2405,8 @@ async function loadSnapshot(force = false) {
     const query = force ? '?force=true' : ''
     const data = await apiRequest(`/api/v1/broker-monitor/snapshot${query}`, { timeoutMs: 12000 })
     snapshot.value = data
+    // Gene - Dec 27, 2026: Feed live snapshot into shared alerts store for sound, desktop popups, and tab title
+    brokerAlerts.ingestSnapshot(data, { notify: true })
     loadError.value = ''
     countdownSec.value = pollIntervalSec.value
   } catch (err) {
@@ -2622,65 +2623,46 @@ function handleVisibilityChange() {
 }
 
 function handleKeydown(e) {
-  if (e.key === 'Escape' && inspectorRow.value) {
-    closeInspector()
-  }
-}
-
-// Gene - Dec 27, 2026: Load, save, and reset shared Broker Monitor alert rules via backend API
-async function loadAlertRules() {
-  try {
-    const data = await apiRequest('/api/v1/broker-monitor/rules', { timeoutMs: 8000 })
-    if (data && Array.isArray(data.rules)) {
-      alertRules.value = cloneRulesPayload(data)
+  if (e.key === 'Escape') {
+    if (brokerAlerts.drawerOpen) {
+      brokerAlerts.closeDrawer()
+    } else if (inspectorRow.value) {
+      closeInspector()
     }
-  } catch {
-    // Gene - Dec 27, 2026: Keep built-in default rules active if rules endpoint is temporarily unavailable
   }
 }
 
+// Gene - Dec 27, 2026: Load, save, and reset shared Broker Monitor alert rules via shared Pinia store
 async function saveAlertRules(nextPayload) {
-  if (rulesSaving.value) return
-  rulesSaving.value = true
+  if (brokerAlerts.rulesSaving) return
   try {
-    const saved = await apiRequest('/api/v1/broker-monitor/rules', {
-      method: 'PUT',
-      body: nextPayload,
-      timeoutMs: 10000
-    })
-    if (saved && Array.isArray(saved.rules)) {
-      alertRules.value = cloneRulesPayload(saved)
-    } else {
-      alertRules.value = cloneRulesPayload(nextPayload)
+    await brokerAlerts.saveRules(nextPayload)
+    if (snapshot.value) {
+      brokerAlerts.ingestSnapshot(snapshot.value, { notify: false })
     }
     rulesModalOpen.value = false
     ui.notify('Alert rules saved.', 'success')
   } catch (err) {
     ui.notify(err?.message || 'Unable to save alert rules.', 'error')
-  } finally {
-    rulesSaving.value = false
   }
 }
 
 async function resetAlertRules() {
-  if (rulesSaving.value) return
-  rulesSaving.value = true
+  if (brokerAlerts.rulesSaving) return
   try {
-    const restored = await apiRequest('/api/v1/broker-monitor/rules/reset', {
-      method: 'POST',
-      timeoutMs: 10000
-    })
-    alertRules.value = cloneRulesPayload(restored && Array.isArray(restored.rules) ? restored : DEFAULT_BROKER_ALERT_RULES)
+    await brokerAlerts.resetRules()
+    if (snapshot.value) {
+      brokerAlerts.ingestSnapshot(snapshot.value, { notify: false })
+    }
     ui.notify('Alert rules reset to defaults.', 'success')
   } catch (err) {
     ui.notify(err?.message || 'Unable to reset alert rules.', 'error')
-  } finally {
-    rulesSaving.value = false
   }
 }
 
 onMounted(() => {
-  loadAlertRules()
+  brokerAlerts.stopBackgroundPolling()
+  brokerAlerts.loadRules()
   loadSnapshot(false)
   tickTimer = setInterval(() => {
     if (paused.value || loading.value) return
