@@ -2,6 +2,11 @@
 
 Internal developer and admin release history for myFLO Help Center.
 
+## v1.2.35 (2026-12-26) `80aec77`
+**feat: add live Broker Monitor proxy and modern Studio dashboard**
+
+- [feature] feat: add live Broker Monitor proxy and modern Studio dashboard
+
 ## v1.2.34 (2026-12-26) `766315b`
 **feat: full-stack security, SQLite concurrency, Studio UX, Schema Map, Rust scanner, and web20 CI/CD overhaul**
 
