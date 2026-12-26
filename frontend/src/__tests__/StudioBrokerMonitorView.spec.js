@@ -467,4 +467,108 @@ describe('views/StudioBrokerMonitorView', () => {
 
     wrapper.unmount()
   })
+
+  // Gene - Dec 27, 2026: Verify all 6 Broker Monitor tables render immediately with live alerts, Hide Empty toggle, and Expand/Collapse
+  it('shows all 6 scrollable request tables with alert highlights by default and supports Hide Empty and Expand/Collapse', async () => {
+    const snap = makeSnapshot()
+    snap.buckets.latest = Array.from({ length: 25 }, (_, i) => ({
+      bucket: 'latest',
+      submitted_at: `2026-12-26T18:${String(10 + Math.floor(i / 2)).padStart(2, '0')}:${String((i * 17) % 60).padStart(2, '0')}`,
+      app_name: `LatestApp${i + 1}`,
+      prog_name: `RunReport${i + 1}`,
+      server_name: 'myflobatch3',
+      server_fqdn: 'myflobatch3.myflo.enets.local',
+      status: 'DONE',
+      elapsed_sec: 1,
+      response_text: '-OK'
+    }))
+    vi.spyOn(api, 'apiRequest').mockResolvedValue(snap)
+
+    const wrapper = mount(StudioBrokerMonitorView, {
+      global: {
+        stubs: {
+          RouterLink: RouterLinkStub,
+          StudioChart: StudioChartStub,
+          Teleport: true
+        }
+      }
+    })
+    await flushPromises()
+
+    // Gene - Dec 27, 2026: All 6 separate tables render immediately without clicking
+    const panels = wrapper.findAll('[data-table-panel]')
+    expect(panels.length).toBe(6)
+    expect(panels.map((p) => p.attributes('data-table-panel'))).toEqual([
+      'failed',
+      'inUse',
+      'inProgress',
+      'long',
+      'autoBatch',
+      'latest'
+    ])
+    expect(wrapper.findAll('[data-table-panel] table').length).toBe(6)
+
+    // Gene - Dec 27, 2026: Active failures, contention, long requests, and batch activity show clear status signals
+    const failedPanel = wrapper.find('[data-table-panel="failed"]')
+    expect(failedPanel.attributes('data-alert')).toBe('true')
+    expect(failedPanel.text()).toContain('Action Needed')
+    expect(failedPanel.text()).toContain('WaterBrothers')
+
+    const inUsePanel = wrapper.find('[data-table-panel="inUse"]')
+    expect(inUsePanel.attributes('data-alert')).toBe('true')
+    expect(inUsePanel.text()).toContain('Contention')
+    expect(inUsePanel.text()).toContain('ETS-WA')
+
+    const longPanel = wrapper.find('[data-table-panel="long"]')
+    expect(longPanel.attributes('data-alert')).toBe('true')
+    expect(longPanel.text()).toContain('Slow • Max 22s')
+
+    const autoBatchPanel = wrapper.find('[data-table-panel="autoBatch"]')
+    expect(autoBatchPanel.text()).toContain('Batch Active')
+    expect(autoBatchPanel.text()).toContain('myFloDemo')
+    expect(autoBatchPanel.text()).toContain('AutoBatchRequester')
+
+    // Gene - Dec 27, 2026: All 25 Latest rows are immediately scrollable in compact container
+    const latestPanel = wrapper.find('[data-table-panel="latest"]')
+    expect(latestPanel.findAll('tbody tr').length).toBe(25)
+    expect(latestPanel.text()).toContain('LatestApp25')
+    expect(latestPanel.attributes('data-expanded')).toBe('false')
+    expect(latestPanel.html()).toContain('max-h-[300px]')
+
+    // Gene - Dec 27, 2026: Clicking Expand widens and uncaps the table; clicking Collapse restores compact scroll
+    const expandBtn = latestPanel.findAll('button').find((b) => b.text().trim() === 'Expand')
+    expect(expandBtn).toBeTruthy()
+    await expandBtn.trigger('click')
+    await flushPromises()
+
+    expect(latestPanel.attributes('data-expanded')).toBe('true')
+    expect(latestPanel.classes()).toContain('xl:col-span-2')
+    expect(latestPanel.html()).not.toContain('max-h-[300px]')
+    expect(latestPanel.text()).toContain('Collapse')
+
+    const collapseBtn = latestPanel.findAll('button').find((b) => b.text().trim() === 'Collapse')
+    await collapseBtn.trigger('click')
+    await flushPromises()
+
+    expect(latestPanel.attributes('data-expanded')).toBe('false')
+    expect(latestPanel.classes()).not.toContain('xl:col-span-2')
+    expect(latestPanel.html()).toContain('max-h-[300px]')
+
+    // Gene - Dec 27, 2026: Hide Empty filters out empty tables when a host filter leaves some buckets empty
+    const webPreset = wrapper.findAll('button').find((b) => b.text().includes('Web (1)'))
+    await webPreset.trigger('click')
+    await flushPromises()
+    expect(wrapper.findAll('[data-table-panel]').length).toBe(6)
+
+    const hideEmptyBtn = wrapper.findAll('button').find((b) => b.text().trim() === 'Hide Empty')
+    await hideEmptyBtn.trigger('click')
+    await flushPromises()
+    expect(wrapper.findAll('[data-table-panel]').map((p) => p.attributes('data-table-panel'))).toEqual([
+      'failed',
+      'inProgress',
+      'long'
+    ])
+
+    wrapper.unmount()
+  })
 })

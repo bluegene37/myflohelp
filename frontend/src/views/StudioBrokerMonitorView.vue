@@ -648,7 +648,7 @@
               </button>
             </div>
 
-            <!-- View Switcher: Overview Split vs Full Table Explorer -->
+            <!-- Gene - Dec 27, 2026: View Switcher - All 6 Tables vs Single Sortable Table -->
             <div
               class="inline-flex rounded-xl border border-[#E2EDE7] bg-[#F6FAF8] p-0.5 text-xs dark:border-[#1E332B] dark:bg-[#0F1B17]"
               role="group"
@@ -664,7 +664,7 @@
                 "
                 class="rounded-lg px-3 py-1.5 transition"
               >
-                Overview
+                All 6 Tables
               </button>
               <button
                 type="button"
@@ -676,7 +676,7 @@
                 "
                 class="rounded-lg px-3 py-1.5 transition"
               >
-                Full Tables
+                Single Table
               </button>
             </div>
           </div>
@@ -710,221 +710,219 @@
           </div>
         </div>
 
-        <!-- MODE A: Operations Overview (Responsive 2-Column Split, Zero Cramped Wrapping) -->
-        <div v-if="viewMode === 'overview'" class="p-4 sm:p-5 space-y-5">
-          <div class="grid gap-5 xl:grid-cols-2">
-            <!-- Panel 1: Failures & App In Use (Last Hour) -->
-            <div class="min-w-0 flex flex-col overflow-hidden rounded-2xl border border-[#E2EDE7] bg-[#F9FCFA] dark:border-[#1E332B] dark:bg-[#0E1915]">
-              <div class="flex items-center justify-between gap-2 border-b border-[#E2EDE7] bg-white px-4 py-3 dark:border-[#1E332B] dark:bg-[#121F1A]">
-                <div class="flex items-center gap-2 min-w-0">
-                  <span class="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-rose-50 text-rose-600 dark:bg-rose-950/60 dark:text-rose-400">
-                    <AlertTriangle class="h-4 w-4" />
-                  </span>
-                  <div class="min-w-0">
-                    <h3 class="truncate text-xs font-bold uppercase tracking-wider text-[#10221B] dark:text-[#EDF5F0]">
-                      Failed &amp; App In Use (1h)
-                    </h3>
-                  </div>
-                </div>
-                <div class="flex items-center gap-1.5 shrink-0">
-                  <span class="rounded-full bg-rose-100 px-2 py-0.5 text-[11px] font-bold tabular-nums text-rose-700 dark:bg-rose-950/70 dark:text-rose-300">
-                    {{ overviewFailedAndInUse.length }}
-                  </span>
-                  <button
-                    type="button"
-                    @click="openBucketTab('failed')"
-                    class="rounded-lg px-2 py-1 text-[11px] font-semibold text-[#0A8F5C] hover:bg-[#ECF7F1] dark:text-[#52B667] dark:hover:bg-[#173026]"
-                  >
-                    Expand &rarr;
-                  </button>
-                </div>
-              </div>
-
-              <div v-if="overviewFailedAndInUse.length === 0" class="flex flex-1 flex-col items-center justify-center px-4 py-10 text-center">
-                <CheckCircle2 class="h-8 w-8 text-emerald-500" />
-                <p class="mt-2 text-xs font-semibold text-[#10221B] dark:text-[#EDF5F0]">
-                  Zero failures in the last hour
-                </p>
-                <p class="mt-0.5 text-[11px] text-[#4B6359] dark:text-[#98B3A7]">
-                  {{ hasActiveFilters ? 'No failed or app-in-use requests match your filters.' : 'All broker requests completed without failure or contention.' }}
-                </p>
-              </div>
-
-              <div v-else class="divide-y divide-[#E2EDE7] overflow-y-auto max-h-[360px] dark:divide-[#1E332B]">
-                <button
-                  v-for="(row, idx) in overviewFailedAndInUse.slice(0, 20)"
-                  :key="`fail-${idx}-${row.submitted_at}-${row.app_name}`"
-                  type="button"
-                  @click="openInspector(row)"
-                  class="flex w-full items-center justify-between gap-3 px-4 py-2.5 text-left transition hover:bg-white dark:hover:bg-[#152620]"
-                >
-                  <div class="min-w-0 flex-1">
-                    <div class="flex flex-wrap items-center gap-1.5">
-                      <span class="font-bold text-xs text-[#10221B] dark:text-[#EDF5F0]">{{ row.app_name || '—' }}</span>
-                      <span
-                        class="rounded px-1.5 py-0.5 text-[10px] font-bold"
-                        :class="
-                          row.bucket === 'inUse'
-                            ? 'bg-orange-100 text-orange-700 dark:bg-orange-950/70 dark:text-orange-300'
-                            : 'bg-rose-100 text-rose-700 dark:bg-rose-950/70 dark:text-rose-300'
-                        "
-                      >
-                        {{ row.bucket === 'inUse' ? 'App In Use' : 'Failed' }}
-                      </span>
-                      <span class="rounded bg-[#EBF5EF] px-1.5 py-0.5 text-[10px] font-semibold text-[#4B6359] dark:bg-[#192C25] dark:text-[#98B3A7]">
-                        {{ row.server_name }}
-                      </span>
-                    </div>
-                    <div class="mt-0.5 truncate font-mono text-[11px] text-[#4B6359] dark:text-[#98B3A7]" :title="row.prog_name">
-                      {{ row.prog_name || '—' }}
-                      <span v-if="row.response_text" class="ml-1.5 font-sans font-semibold text-rose-600 dark:text-rose-400">
-                        &bull; {{ row.response_text }}
-                      </span>
-                    </div>
-                  </div>
-                  <div class="shrink-0 text-right tabular-nums">
-                    <span class="inline-block rounded-md px-1.5 py-0.5 text-[11px] font-bold" :class="elapsedBadgeClass(row.elapsed_sec)">
-                      {{ formatElapsed(row.elapsed_sec) }}
-                    </span>
-                    <div class="mt-0.5 text-[10px] text-[#4B6359] dark:text-[#98B3A7]">
-                      {{ formatTimeOnly(row.submitted_at) }}
-                    </div>
-                  </div>
-                </button>
-              </div>
+        <!-- Gene - Dec 27, 2026: MODE A - Show all 6 scrollable Broker Monitor tables with live alert highlights and per-table Expand/Collapse -->
+        <div v-if="viewMode === 'overview'" class="p-4 sm:p-5 space-y-4">
+          <!-- Gene - Dec 27, 2026: Live 6-table status and quick-jump bar highlighting failures, contention, slow runs, and batch activity -->
+          <div class="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#E2EDE7] bg-[#F6FAF8] px-3 py-2 dark:border-[#1E332B] dark:bg-[#0E1915]">
+            <div class="flex flex-wrap items-center gap-1.5">
+              <button
+                v-for="panel in overviewTables"
+                :key="`jump-${panel.key}`"
+                type="button"
+                @click="scrollToTable(panel.key)"
+                class="inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-semibold transition"
+                :class="panel.pillClass"
+              >
+                <span class="relative flex h-2 w-2 shrink-0">
+                  <span
+                    v-if="panel.pulse"
+                    class="absolute inline-flex h-full w-full animate-ping rounded-full opacity-75"
+                    :class="panel.dotClass"
+                  ></span>
+                  <span class="relative inline-flex h-2 w-2 rounded-full" :class="panel.dotClass"></span>
+                </span>
+                <span>{{ panel.shortTitle }}</span>
+                <span class="rounded-full px-1.5 py-0.2 text-[10px] font-bold tabular-nums" :class="panel.countBadgeClass">
+                  {{ panel.rows.length }}
+                </span>
+                <span v-if="panel.jumpMeta" class="hidden sm:inline text-[10px] opacity-85 tabular-nums">
+                  {{ panel.jumpMeta }}
+                </span>
+              </button>
             </div>
 
-            <!-- Panel 2: Live In Progress & Long Requests (>10s) -->
-            <div class="min-w-0 flex flex-col overflow-hidden rounded-2xl border border-[#E2EDE7] bg-[#F9FCFA] dark:border-[#1E332B] dark:bg-[#0E1915]">
-              <div class="flex items-center justify-between gap-2 border-b border-[#E2EDE7] bg-white px-4 py-3 dark:border-[#1E332B] dark:bg-[#121F1A]">
-                <div class="flex items-center gap-2 min-w-0">
-                  <span class="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-sky-50 text-sky-600 dark:bg-sky-950/60 dark:text-sky-400">
-                    <Activity class="h-4 w-4" />
-                  </span>
-                  <div class="min-w-0">
-                    <h3 class="truncate text-xs font-bold uppercase tracking-wider text-[#10221B] dark:text-[#EDF5F0]">
-                      In Progress &amp; Long Running (&gt;10s)
-                    </h3>
-                  </div>
-                </div>
-                <div class="flex items-center gap-1.5 shrink-0">
-                  <span class="rounded-full bg-sky-100 px-2 py-0.5 text-[11px] font-bold tabular-nums text-sky-700 dark:bg-sky-950/70 dark:text-sky-300">
-                    {{ overviewActiveAndLong.length }}
-                  </span>
-                  <button
-                    type="button"
-                    @click="openBucketTab('inProgress')"
-                    class="rounded-lg px-2 py-1 text-[11px] font-semibold text-[#0A8F5C] hover:bg-[#ECF7F1] dark:text-[#52B667] dark:hover:bg-[#173026]"
-                  >
-                    Expand &rarr;
-                  </button>
-                </div>
-              </div>
-
-              <div v-if="overviewActiveAndLong.length === 0" class="flex flex-1 flex-col items-center justify-center px-4 py-10 text-center">
-                <CheckCircle2 class="h-8 w-8 text-emerald-500" />
-                <p class="mt-2 text-xs font-semibold text-[#10221B] dark:text-[#EDF5F0]">
-                  No active or slow requests right now
-                </p>
-                <p class="mt-0.5 text-[11px] text-[#4B6359] dark:text-[#98B3A7]">
-                  {{ hasActiveFilters ? 'No in-progress or >10s requests match your filters.' : 'Engines are clear and completing under 10 seconds.' }}
-                </p>
-              </div>
-
-              <div v-else class="divide-y divide-[#E2EDE7] overflow-y-auto max-h-[360px] dark:divide-[#1E332B]">
-                <button
-                  v-for="(row, idx) in overviewActiveAndLong.slice(0, 20)"
-                  :key="`act-${idx}-${row.submitted_at}-${row.app_name}`"
-                  type="button"
-                  @click="openInspector(row)"
-                  class="flex w-full items-center justify-between gap-3 px-4 py-2.5 text-left transition hover:bg-white dark:hover:bg-[#152620]"
-                >
-                  <div class="min-w-0 flex-1">
-                    <div class="flex flex-wrap items-center gap-1.5">
-                      <span class="font-bold text-xs text-[#10221B] dark:text-[#EDF5F0]">{{ row.app_name || '—' }}</span>
-                      <span
-                        class="rounded px-1.5 py-0.5 text-[10px] font-bold"
-                        :class="
-                          row.bucket === 'long'
-                            ? 'bg-amber-100 text-amber-800 dark:bg-amber-950/70 dark:text-amber-300'
-                            : 'bg-sky-100 text-sky-700 dark:bg-sky-950/70 dark:text-sky-300'
-                        "
-                      >
-                        {{ row.bucket === 'long' ? 'Long >10s' : 'In Progress' }}
-                      </span>
-                      <span class="rounded bg-[#EBF5EF] px-1.5 py-0.5 text-[10px] font-semibold text-[#4B6359] dark:bg-[#192C25] dark:text-[#98B3A7]">
-                        {{ row.server_name }}
-                      </span>
-                    </div>
-                    <div class="mt-0.5 truncate font-mono text-[11px] text-[#4B6359] dark:text-[#98B3A7]" :title="row.prog_name">
-                      {{ row.prog_name || '—' }}
-                    </div>
-                  </div>
-                  <div class="shrink-0 text-right tabular-nums">
-                    <span class="inline-block rounded-md px-1.5 py-0.5 text-[11px] font-bold" :class="elapsedBadgeClass(row.elapsed_sec)">
-                      {{ formatElapsed(row.elapsed_sec) }}
-                    </span>
-                    <div class="mt-0.5 text-[10px] text-[#4B6359] dark:text-[#98B3A7]">
-                      {{ formatTimeOnly(row.submitted_at) }}
-                    </div>
-                  </div>
-                </button>
-              </div>
-            </div>
+            <button
+              type="button"
+              @click="onlyActiveTables = !onlyActiveTables"
+              :aria-pressed="onlyActiveTables"
+              class="shrink-0 rounded-lg border px-2.5 py-1 text-[11px] font-semibold transition"
+              :class="
+                onlyActiveTables
+                  ? 'border-[#0A8F5C] bg-[#ECF7F1] text-[#077349] dark:border-[#52B667] dark:bg-[#173026] dark:text-[#72CA9B]'
+                  : 'border-[#DCEAE2] bg-white text-[#4B6359] hover:border-[#0A8F5C]/60 hover:text-[#10221B] dark:border-[#1E332B] dark:bg-[#121F1A] dark:text-[#98B3A7] dark:hover:text-[#EDF5F0]'
+              "
+            >
+              {{ onlyActiveTables ? 'Showing Non-Empty' : 'Hide Empty' }}
+            </button>
           </div>
 
-          <!-- Secondary Buckets Quick Strip: Auto Batch & Latest Requests -->
-          <div class="grid gap-4 md:grid-cols-2">
-            <div class="flex items-center justify-between gap-3 rounded-2xl border border-[#E2EDE7] bg-[#F9FCFA] px-4 py-3.5 dark:border-[#1E332B] dark:bg-[#0E1915]">
-              <div class="flex items-center gap-3 min-w-0">
-                <span class="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-emerald-50 text-emerald-600 dark:bg-emerald-950/60 dark:text-emerald-400">
-                  <Layers class="h-4 w-4" />
-                </span>
-                <div class="min-w-0">
-                  <div class="text-xs font-bold text-[#10221B] dark:text-[#EDF5F0]">
-                    Auto Batch Requests
-                    <span class="ml-1.5 rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-bold tabular-nums text-emerald-700 dark:bg-emerald-950/70 dark:text-emerald-300">
-                      {{ filteredBuckets.autoBatch.length }}
-                    </span>
-                  </div>
-                  <p class="truncate text-[11px] text-[#4B6359] dark:text-[#98B3A7]">
-                    Scheduled tenant batch runners across batch hosts
-                  </p>
-                </div>
-              </div>
-              <button
-                type="button"
-                @click="openBucketTab('autoBatch')"
-                class="myflo-btn-secondary !px-3 !py-1.5 !text-xs shrink-0"
-              >
-                Inspect &rarr;
-              </button>
-            </div>
+          <div
+            v-if="visibleOverviewTables.length === 0"
+            class="flex flex-col items-center justify-center rounded-2xl border border-dashed border-[#DCEAE2] px-4 py-8 text-center dark:border-[#1E332B]"
+          >
+            <CheckCircle2 class="h-7 w-7 text-emerald-500" />
+            <p class="mt-2 text-xs font-semibold text-[#10221B] dark:text-[#EDF5F0]">
+              All 6 broker tables are currently empty
+            </p>
+            <button
+              type="button"
+              @click="onlyActiveTables = false"
+              class="mt-2 text-xs font-semibold text-[#0A8F5C] hover:underline dark:text-[#52B667]"
+            >
+              Show all 6 tables
+            </button>
+          </div>
 
-            <div class="flex items-center justify-between gap-3 rounded-2xl border border-[#E2EDE7] bg-[#F9FCFA] px-4 py-3.5 dark:border-[#1E332B] dark:bg-[#0E1915]">
-              <div class="flex items-center gap-3 min-w-0">
-                <span class="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-teal-50 text-teal-600 dark:bg-teal-950/60 dark:text-teal-400">
-                  <Clock class="h-4 w-4" />
-                </span>
-                <div class="min-w-0">
-                  <div class="text-xs font-bold text-[#10221B] dark:text-[#EDF5F0]">
-                    Latest Completed Requests
-                    <span class="ml-1.5 rounded-full bg-teal-100 px-2 py-0.5 text-[10px] font-bold tabular-nums text-teal-700 dark:bg-teal-950/70 dark:text-teal-300">
-                      {{ filteredBuckets.latest.length }}
+          <div v-else class="grid gap-5 xl:grid-cols-2">
+            <div
+              v-for="panel in visibleOverviewTables"
+              :key="panel.key"
+              :id="`broker-table-${panel.key}`"
+              :data-table-panel="panel.key"
+              :data-expanded="isTableExpanded(panel.key) ? 'true' : 'false'"
+              :data-alert="panel.hasAlert ? 'true' : 'false'"
+              class="min-w-0 flex flex-col overflow-hidden rounded-2xl border bg-[#F9FCFA] transition dark:bg-[#0E1915]"
+              :class="[
+                panel.cardRingClass,
+                isTableExpanded(panel.key) ? 'xl:col-span-2' : '',
+                highlightedTableKey === panel.key ? 'ring-2 ring-[#0A8F5C]' : ''
+              ]"
+            >
+              <div class="h-1 w-full bg-gradient-to-r" :class="panel.accentGradient"></div>
+              <div
+                class="flex flex-wrap items-center justify-between gap-2 border-b border-[#E2EDE7] px-4 py-2.5 dark:border-[#1E332B]"
+                :class="panel.headerTintClass"
+              >
+                <div class="flex items-center gap-2 min-w-0">
+                  <span
+                    class="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg"
+                    :class="panel.iconBoxClass"
+                  >
+                    <component :is="panel.icon" class="h-4 w-4" />
+                  </span>
+                  <div class="min-w-0 flex flex-wrap items-center gap-2">
+                    <h3 class="truncate text-xs font-bold uppercase tracking-wider text-[#10221B] dark:text-[#EDF5F0]">
+                      {{ panel.title }}
+                    </h3>
+                    <span
+                      class="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-bold tabular-nums"
+                      :class="panel.signalClass"
+                    >
+                      <span
+                        v-if="panel.pulse"
+                        class="h-1.5 w-1.5 rounded-full animate-pulse"
+                        :class="panel.dotClass"
+                      ></span>
+                      {{ panel.signalLabel }}
                     </span>
                   </div>
-                  <p class="truncate text-[11px] text-[#4B6359] dark:text-[#98B3A7]">
-                    Most recent broker requests and response codes
-                  </p>
+                </div>
+                <div class="flex items-center gap-1.5 shrink-0">
+                  <span
+                    class="rounded-full px-2 py-0.5 text-[11px] font-bold tabular-nums"
+                    :class="panel.countBadgeClass"
+                  >
+                    {{ panel.rows.length }}
+                  </span>
+                  <button
+                    type="button"
+                    @click="toggleTableExpand(panel.key)"
+                    :aria-expanded="isTableExpanded(panel.key)"
+                    :title="isTableExpanded(panel.key) ? `Collapse ${panel.title}` : `Expand ${panel.title}`"
+                    class="inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[11px] font-semibold transition"
+                    :class="
+                      isTableExpanded(panel.key)
+                        ? 'border-[#0A8F5C] bg-[#ECF7F1] text-[#077349] hover:bg-[#DCF1E6] dark:border-[#52B667] dark:bg-[#173026] dark:text-[#72CA9B]'
+                        : 'border-[#DCEAE2] bg-white text-[#0A8F5C] hover:border-[#0A8F5C] hover:bg-[#ECF7F1] dark:border-[#1E332B] dark:bg-[#0F1B17] dark:text-[#52B667] dark:hover:bg-[#173026]'
+                    "
+                  >
+                    <Minimize2 v-if="isTableExpanded(panel.key)" class="h-3 w-3" />
+                    <Maximize2 v-else class="h-3 w-3" />
+                    <span>{{ isTableExpanded(panel.key) ? 'Collapse' : 'Expand' }}</span>
+                  </button>
                 </div>
               </div>
-              <button
-                type="button"
-                @click="openBucketTab('latest')"
-                class="myflo-btn-secondary !px-3 !py-1.5 !text-xs shrink-0"
+
+              <div v-if="panel.rows.length === 0" class="flex items-center gap-2.5 px-4 py-4 text-xs text-[#4B6359] dark:text-[#98B3A7]">
+                <CheckCircle2 class="h-4 w-4 shrink-0 text-emerald-500" />
+                <span>{{ hasActiveFilters ? panel.emptyFilteredSubtext : panel.emptySubtext }}</span>
+              </div>
+
+              <div
+                v-else
+                class="overflow-x-auto"
+                :class="isTableExpanded(panel.key) ? '' : 'max-h-[300px] overflow-y-auto'"
               >
-                Inspect &rarr;
-              </button>
+                <table class="min-w-full divide-y divide-[#E2EDE7] text-left text-xs dark:divide-[#1E332B]">
+                  <thead class="sticky top-0 z-10 bg-[#F6FAF8] text-[10px] font-bold uppercase tracking-wider text-[#4B6359] dark:bg-[#0F1B17] dark:text-[#98B3A7]">
+                    <tr>
+                      <th scope="col" class="whitespace-nowrap px-3.5 py-2.5">App / Program</th>
+                      <th scope="col" class="whitespace-nowrap px-3 py-2.5">Server</th>
+                      <th scope="col" class="whitespace-nowrap px-3 py-2.5">Time</th>
+                      <th scope="col" class="whitespace-nowrap px-3 py-2.5 text-right">Elapsed</th>
+                      <th scope="col" class="whitespace-nowrap px-3 py-2.5">Status</th>
+                    </tr>
+                  </thead>
+                  <tbody class="divide-y divide-[#E2EDE7] bg-white dark:divide-[#1E332B] dark:bg-[#121F1A]">
+                    <tr
+                      v-for="(row, idx) in panel.rows"
+                      :key="`${panel.key}-${idx}-${row.bucket}-${row.submitted_at}-${row.app_name}-${row.prog_name}`"
+                      @click="openInspector(row)"
+                      class="cursor-pointer transition hover:bg-[#F4FAF6] dark:hover:bg-[#172821]"
+                      :class="[panel.rowAccentClass, overviewRowHighlightClass(row)]"
+                    >
+                      <td class="px-3.5 py-2 align-top">
+                        <button
+                          type="button"
+                          @click.stop="openInspector(row)"
+                          class="block w-full text-left focus:outline-none"
+                        >
+                          <div class="font-bold text-xs text-[#0A8F5C] dark:text-[#6AD18D]">
+                            {{ row.app_name || '—' }}
+                          </div>
+                          <div
+                            class="mt-0.5 font-mono text-[11px] text-[#4B6359] dark:text-[#98B3A7]"
+                            :class="isTableExpanded(panel.key) ? 'break-words' : 'max-w-[220px] truncate'"
+                            :title="row.prog_name"
+                          >
+                            {{ row.prog_name || '—' }}
+                          </div>
+                          <div
+                            v-if="row.response_text && row.response_text !== '-OK'"
+                            class="mt-0.5 font-mono text-[10px] font-semibold text-rose-600 dark:text-rose-400"
+                            :class="isTableExpanded(panel.key) ? 'break-words' : 'max-w-[220px] truncate'"
+                            :title="row.response_text"
+                          >
+                            {{ row.response_text }}
+                          </div>
+                        </button>
+                      </td>
+                      <td class="whitespace-nowrap px-3 py-2 align-top">
+                        <span
+                          class="inline-flex items-center gap-1.5 rounded-full bg-[#F2F7F4] px-2 py-0.5 text-[10px] font-semibold text-[#10221B] dark:bg-[#182A23] dark:text-[#D9EAE1]"
+                          :title="row.server_fqdn"
+                        >
+                          <span class="h-1.5 w-1.5 rounded-full" :style="{ backgroundColor: serverColor(row.server_name) }"></span>
+                          {{ row.server_name }}
+                        </span>
+                      </td>
+                      <td class="whitespace-nowrap px-3 py-2 align-top tabular-nums text-[11px] text-[#4B6359] dark:text-[#98B3A7]" :title="row.submitted_at">
+                        {{ formatTimeOnly(row.submitted_at) }}
+                      </td>
+                      <td class="whitespace-nowrap px-3 py-2 align-top text-right tabular-nums">
+                        <span class="inline-block rounded-md px-1.5 py-0.5 text-[11px] font-bold" :class="elapsedBadgeClass(row.elapsed_sec)">
+                          {{ formatElapsed(row.elapsed_sec) }}
+                        </span>
+                      </td>
+                      <td class="whitespace-nowrap px-3 py-2 align-top">
+                        <span class="rounded-full px-2 py-0.5 text-[10px] font-bold" :class="overviewRowBadgeClass(row)">
+                          {{ overviewRowBadgeLabel(row) }}
+                        </span>
+                      </td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
             </div>
           </div>
         </div>
@@ -1325,6 +1323,8 @@ import {
   Copy,
   Layers,
   Lock,
+  Maximize2,
+  Minimize2,
   Pause,
   Play,
   RefreshCw,
@@ -1387,6 +1387,11 @@ const selectedServers = ref([]) // empty = all servers; non-empty = checked subs
 
 // Request workspace view state
 const viewMode = ref('overview') // 'overview' | 'table'
+// Gene - Dec 27, 2026: Track optional inline full-width/full-height expansion, non-empty filter, and jump highlight across the 6 tables
+const expandedTables = ref({})
+const onlyActiveTables = ref(false)
+const highlightedTableKey = ref('')
+let highlightResetTimer = null
 const activeTab = ref('attention') // 'attention' | 'failed' | 'inUse' | 'inProgress' | 'long' | 'autoBatch' | 'latest'
 const sortBy = ref('submitted_at')
 const sortDir = ref('desc')
@@ -1721,17 +1726,277 @@ const filteredBuckets = computed(() => {
   }
 })
 
-const overviewFailedAndInUse = computed(() =>
-  [...filteredBuckets.value.failed, ...filteredBuckets.value.inUse].sort((a, b) =>
-    String(b.submitted_at || '').localeCompare(String(a.submitted_at || ''))
-  )
+// Gene - Dec 27, 2026: All 6 Broker Monitor tables with live alert highlights (Failed, App In Use, In Progress, Long >10s, Auto Batch, Latest)
+const overviewTables = computed(() => {
+  const failedRows = filteredBuckets.value.failed
+  const inUseRows = filteredBuckets.value.inUse
+  const inProgressRows = filteredBuckets.value.inProgress
+  const longRows = filteredBuckets.value.long
+  const autoBatchRows = filteredBuckets.value.autoBatch
+  const latestRows = filteredBuckets.value.latest
+
+  const maxInProgressSec = Math.max(...inProgressRows.map((r) => Number(r.elapsed_sec || 0)), 0)
+  const maxLongSec = Math.max(...longRows.map((r) => Number(r.elapsed_sec || 0)), 0)
+  const batchIssueCount = autoBatchRows.filter(
+    (r) => String(r.status || '').toUpperCase() === 'FAILED' || Number(r.elapsed_sec || 0) > 10
+  ).length
+  const latestIssueCount = latestRows.filter(
+    (r) => String(r.status || '').toUpperCase() === 'FAILED' || Number(r.elapsed_sec || 0) > 10
+  ).length
+  const idleGradient = 'from-[#D7E6DD] to-[#E6F0EA] dark:from-[#1D3229] dark:to-[#182A22]'
+  const idlePill =
+    'border-[#E2EDE7] bg-white text-[#4B6359] hover:border-[#0A8F5C]/50 hover:text-[#10221B] dark:border-[#1E332B] dark:bg-[#121F1A] dark:text-[#98B3A7] dark:hover:text-[#EDF5F0]'
+
+  return [
+    {
+      key: 'failed',
+      title: 'Failed (1h)',
+      shortTitle: 'Failed',
+      icon: AlertTriangle,
+      rows: failedRows,
+      hasAlert: failedRows.length > 0,
+      pulse: failedRows.length > 0,
+      accentGradient: failedRows.length > 0 ? 'from-rose-500 to-red-500' : idleGradient,
+      cardRingClass: failedRows.length > 0
+        ? 'border-rose-300 ring-1 ring-rose-400/40 dark:border-rose-700/80 dark:ring-rose-500/30'
+        : 'border-[#E2EDE7] dark:border-[#1E332B]',
+      headerTintClass: failedRows.length > 0 ? 'bg-rose-50/75 dark:bg-rose-950/35' : 'bg-white dark:bg-[#121F1A]',
+      iconBoxClass: 'bg-rose-50 text-rose-600 dark:bg-rose-950/60 dark:text-rose-400',
+      dotClass: failedRows.length > 0 ? 'bg-rose-500' : 'bg-emerald-500/70',
+      countBadgeClass: failedRows.length > 0
+        ? 'bg-rose-600 text-white dark:bg-rose-500'
+        : 'bg-[#E6F0EA] text-[#4B6359] dark:bg-[#1A2D26] dark:text-[#98B3A7]',
+      signalLabel: failedRows.length > 0 ? 'Action Needed' : 'Clear',
+      signalClass: failedRows.length > 0
+        ? 'bg-rose-100 text-rose-700 dark:bg-rose-950/80 dark:text-rose-300'
+        : 'bg-[#ECF7F1] text-[#077349] dark:bg-[#173026] dark:text-[#72CA9B]',
+      pillClass: failedRows.length > 0
+        ? 'border-rose-300 bg-rose-50 text-rose-700 hover:border-rose-400 dark:border-rose-800 dark:bg-rose-950/50 dark:text-rose-300'
+        : idlePill,
+      jumpMeta: '',
+      rowAccentClass: 'border-l-2 border-l-rose-500',
+      emptySubtext: 'Zero failures in the last hour.',
+      emptyFilteredSubtext: 'No failed requests match your filters.'
+    },
+    {
+      key: 'inUse',
+      title: 'App In Use (1h)',
+      shortTitle: 'App In Use',
+      icon: Lock,
+      rows: inUseRows,
+      hasAlert: inUseRows.length > 0,
+      pulse: inUseRows.length > 0,
+      accentGradient: inUseRows.length > 0 ? 'from-orange-400 to-amber-500' : idleGradient,
+      cardRingClass: inUseRows.length > 0
+        ? 'border-orange-300 ring-1 ring-orange-400/40 dark:border-orange-700/80 dark:ring-orange-500/30'
+        : 'border-[#E2EDE7] dark:border-[#1E332B]',
+      headerTintClass: inUseRows.length > 0 ? 'bg-orange-50/75 dark:bg-orange-950/35' : 'bg-white dark:bg-[#121F1A]',
+      iconBoxClass: 'bg-orange-50 text-orange-600 dark:bg-orange-950/60 dark:text-orange-400',
+      dotClass: inUseRows.length > 0 ? 'bg-orange-500' : 'bg-emerald-500/70',
+      countBadgeClass: inUseRows.length > 0
+        ? 'bg-orange-500 text-white dark:bg-orange-500'
+        : 'bg-[#E6F0EA] text-[#4B6359] dark:bg-[#1A2D26] dark:text-[#98B3A7]',
+      signalLabel: inUseRows.length > 0 ? 'Contention' : 'Clear',
+      signalClass: inUseRows.length > 0
+        ? 'bg-orange-100 text-orange-700 dark:bg-orange-950/80 dark:text-orange-300'
+        : 'bg-[#ECF7F1] text-[#077349] dark:bg-[#173026] dark:text-[#72CA9B]',
+      pillClass: inUseRows.length > 0
+        ? 'border-orange-300 bg-orange-50 text-orange-700 hover:border-orange-400 dark:border-orange-800 dark:bg-orange-950/50 dark:text-orange-300'
+        : idlePill,
+      jumpMeta: '',
+      rowAccentClass: 'border-l-2 border-l-orange-500',
+      emptySubtext: 'No INF-APP-IN-USE contention in the last hour.',
+      emptyFilteredSubtext: 'No App In Use requests match your filters.'
+    },
+    {
+      key: 'inProgress',
+      title: 'In Progress',
+      shortTitle: 'In Progress',
+      icon: Activity,
+      rows: inProgressRows,
+      hasAlert: maxInProgressSec > 10,
+      pulse: inProgressRows.length > 0,
+      accentGradient: inProgressRows.length > 0 ? 'from-sky-400 to-blue-500' : idleGradient,
+      cardRingClass: maxInProgressSec > 10
+        ? 'border-sky-300 ring-1 ring-sky-400/40 dark:border-sky-700/80 dark:ring-sky-500/30'
+        : 'border-[#E2EDE7] dark:border-[#1E332B]',
+      headerTintClass: inProgressRows.length > 0 ? 'bg-sky-50/65 dark:bg-sky-950/30' : 'bg-white dark:bg-[#121F1A]',
+      iconBoxClass: 'bg-sky-50 text-sky-600 dark:bg-sky-950/60 dark:text-sky-400',
+      dotClass: inProgressRows.length > 0 ? 'bg-sky-500' : 'bg-slate-400',
+      countBadgeClass: inProgressRows.length > 0
+        ? 'bg-sky-600 text-white dark:bg-sky-500'
+        : 'bg-[#E6F0EA] text-[#4B6359] dark:bg-[#1A2D26] dark:text-[#98B3A7]',
+      signalLabel: inProgressRows.length > 0 ? `Running • Max ${formatElapsed(maxInProgressSec)}` : 'Idle',
+      signalClass: inProgressRows.length > 0
+        ? 'bg-sky-100 text-sky-700 dark:bg-sky-950/80 dark:text-sky-300'
+        : 'bg-[#F2F7F4] text-[#4B6359] dark:bg-[#182A23] dark:text-[#98B3A7]',
+      pillClass: inProgressRows.length > 0
+        ? 'border-sky-300 bg-sky-50 text-sky-700 hover:border-sky-400 dark:border-sky-800 dark:bg-sky-950/50 dark:text-sky-300'
+        : idlePill,
+      jumpMeta: inProgressRows.length > 0 ? `max ${formatElapsed(maxInProgressSec)}` : '',
+      rowAccentClass: 'border-l-2 border-l-sky-500',
+      emptySubtext: 'No requests currently executing in the queue.',
+      emptyFilteredSubtext: 'No in-progress requests match your filters.'
+    },
+    {
+      key: 'long',
+      title: 'Long (>10s)',
+      shortTitle: 'Long (>10s)',
+      icon: Clock,
+      rows: longRows,
+      hasAlert: longRows.length > 0,
+      pulse: longRows.length > 0,
+      accentGradient: longRows.length > 0 ? 'from-amber-400 to-yellow-500' : idleGradient,
+      cardRingClass: longRows.length > 0
+        ? 'border-amber-300 ring-1 ring-amber-400/45 dark:border-amber-700/80 dark:ring-amber-500/30'
+        : 'border-[#E2EDE7] dark:border-[#1E332B]',
+      headerTintClass: longRows.length > 0 ? 'bg-amber-50/75 dark:bg-amber-950/35' : 'bg-white dark:bg-[#121F1A]',
+      iconBoxClass: 'bg-amber-50 text-amber-600 dark:bg-amber-950/60 dark:text-amber-400',
+      dotClass: longRows.length > 0 ? 'bg-amber-500' : 'bg-emerald-500/70',
+      countBadgeClass: longRows.length > 0
+        ? 'bg-amber-500 text-white dark:bg-amber-500'
+        : 'bg-[#E6F0EA] text-[#4B6359] dark:bg-[#1A2D26] dark:text-[#98B3A7]',
+      signalLabel: longRows.length > 0 ? `Slow • Max ${formatElapsed(maxLongSec)}` : 'All <10s',
+      signalClass: longRows.length > 0
+        ? 'bg-amber-100 text-amber-800 dark:bg-amber-950/80 dark:text-amber-300'
+        : 'bg-[#ECF7F1] text-[#077349] dark:bg-[#173026] dark:text-[#72CA9B]',
+      pillClass: longRows.length > 0
+        ? 'border-amber-300 bg-amber-50 text-amber-800 hover:border-amber-400 dark:border-amber-800 dark:bg-amber-950/50 dark:text-amber-300'
+        : idlePill,
+      jumpMeta: longRows.length > 0 ? `max ${formatElapsed(maxLongSec)}` : '',
+      rowAccentClass: 'border-l-2 border-l-amber-500',
+      emptySubtext: 'All broker requests completing under 10 seconds.',
+      emptyFilteredSubtext: 'No slow requests (>10s) match your filters.'
+    },
+    {
+      key: 'autoBatch',
+      title: 'Auto Batch',
+      shortTitle: 'Auto Batch',
+      icon: Layers,
+      rows: autoBatchRows,
+      hasAlert: batchIssueCount > 0,
+      pulse: batchIssueCount > 0,
+      accentGradient: batchIssueCount > 0 ? 'from-amber-400 to-emerald-500' : 'from-emerald-500 to-teal-400',
+      cardRingClass: batchIssueCount > 0
+        ? 'border-amber-300 ring-1 ring-amber-400/40 dark:border-amber-700/80 dark:ring-amber-500/30'
+        : 'border-[#E2EDE7] dark:border-[#1E332B]',
+      headerTintClass: 'bg-white dark:bg-[#121F1A]',
+      iconBoxClass: 'bg-emerald-50 text-emerald-600 dark:bg-emerald-950/60 dark:text-emerald-400',
+      dotClass: batchIssueCount > 0 ? 'bg-amber-500' : 'bg-emerald-500',
+      countBadgeClass: 'bg-emerald-100 text-emerald-700 dark:bg-emerald-950/70 dark:text-emerald-300',
+      signalLabel: batchIssueCount > 0
+        ? `${batchIssueCount} Slow/Fail`
+        : autoBatchRows.length > 0
+          ? 'Batch Active'
+          : 'No Batch',
+      signalClass: batchIssueCount > 0
+        ? 'bg-amber-100 text-amber-800 dark:bg-amber-950/80 dark:text-amber-300'
+        : 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300',
+      pillClass: autoBatchRows.length > 0
+        ? 'border-emerald-200 bg-emerald-50/80 text-emerald-700 hover:border-emerald-400 dark:border-emerald-900/70 dark:bg-emerald-950/40 dark:text-emerald-300'
+        : idlePill,
+      jumpMeta: batchIssueCount > 0 ? `${batchIssueCount} issue` : '',
+      rowAccentClass: 'border-l-2 border-l-emerald-500',
+      emptySubtext: 'No scheduled tenant batch runners reported in this snapshot.',
+      emptyFilteredSubtext: 'No auto batch requests match your filters.'
+    },
+    {
+      key: 'latest',
+      title: 'Latest Requests',
+      shortTitle: 'Latest',
+      icon: Clock,
+      rows: latestRows,
+      hasAlert: latestIssueCount > 0,
+      pulse: false,
+      accentGradient: 'from-teal-500 to-cyan-500',
+      cardRingClass: 'border-[#E2EDE7] dark:border-[#1E332B]',
+      headerTintClass: 'bg-white dark:bg-[#121F1A]',
+      iconBoxClass: 'bg-teal-50 text-teal-600 dark:bg-teal-950/60 dark:text-teal-400',
+      dotClass: 'bg-teal-500',
+      countBadgeClass: 'bg-teal-100 text-teal-700 dark:bg-teal-950/70 dark:text-teal-300',
+      signalLabel: latestIssueCount > 0
+        ? `${latestIssueCount} Slow/Fail`
+        : latestRows.length > 0
+          ? 'Recent Feed'
+          : 'No Data',
+      signalClass: latestIssueCount > 0
+        ? 'bg-amber-100 text-amber-800 dark:bg-amber-950/80 dark:text-amber-300'
+        : 'bg-teal-50 text-teal-700 dark:bg-teal-950/60 dark:text-teal-300',
+      pillClass: latestRows.length > 0
+        ? 'border-teal-200 bg-teal-50/80 text-teal-700 hover:border-teal-400 dark:border-teal-900/70 dark:bg-teal-950/40 dark:text-teal-300'
+        : idlePill,
+      jumpMeta: '',
+      rowAccentClass: 'border-l-2 border-l-teal-500',
+      emptySubtext: 'No latest broker requests reported in this snapshot.',
+      emptyFilteredSubtext: 'No latest requests match your filters.'
+    }
+  ]
+})
+
+const visibleOverviewTables = computed(() =>
+  onlyActiveTables.value ? overviewTables.value.filter((t) => t.rows.length > 0) : overviewTables.value
 )
 
-const overviewActiveAndLong = computed(() =>
-  [...filteredBuckets.value.inProgress, ...filteredBuckets.value.long].sort(
-    (a, b) => Number(b.elapsed_sec || 0) - Number(a.elapsed_sec || 0)
-  )
-)
+function isTableExpanded(key) {
+  return Boolean(expandedTables.value[key])
+}
+
+function toggleTableExpand(key) {
+  expandedTables.value = {
+    ...expandedTables.value,
+    [key]: !expandedTables.value[key]
+  }
+}
+
+// Gene - Dec 27, 2026: Jump directly to one of the 6 broker tables and briefly highlight it
+function scrollToTable(key) {
+  if (onlyActiveTables.value) {
+    onlyActiveTables.value = false
+  }
+  highlightedTableKey.value = key
+  if (highlightResetTimer) clearTimeout(highlightResetTimer)
+  highlightResetTimer = setTimeout(() => {
+    highlightedTableKey.value = ''
+  }, 1600)
+  if (typeof document !== 'undefined') {
+    const el = document.getElementById(`broker-table-${key}`)
+    if (el && typeof el.scrollIntoView === 'function') {
+      el.scrollIntoView({ behavior: 'smooth', block: 'nearest' })
+    }
+  }
+}
+
+// Gene - Dec 27, 2026: Highlight failed or slow rows inside any table (including Auto Batch and Latest)
+function overviewRowHighlightClass(row) {
+  const st = String(row.status || '').toUpperCase()
+  if (st === 'FAILED' || row.bucket === 'failed') {
+    return 'bg-rose-50/40 dark:bg-rose-950/20'
+  }
+  if (row.bucket === 'inUse') {
+    return 'bg-orange-50/40 dark:bg-orange-950/20'
+  }
+  if (Number(row.elapsed_sec || 0) > 10) {
+    return 'bg-amber-50/45 dark:bg-amber-950/20'
+  }
+  return ''
+}
+
+// Gene - Dec 27, 2026: Preserve distinct bucket badges (App In Use, Long >10s) inside the 6 overview tables
+function overviewRowBadgeLabel(row) {
+  if (row.bucket === 'inUse') return 'App In Use'
+  if (row.bucket === 'long') return 'Long >10s'
+  return formatStatusLabel(row)
+}
+
+function overviewRowBadgeClass(row) {
+  if (row.bucket === 'inUse') {
+    return 'bg-orange-100 text-orange-700 dark:bg-orange-950/70 dark:text-orange-300'
+  }
+  if (row.bucket === 'long') {
+    return 'bg-amber-100 text-amber-800 dark:bg-amber-950/70 dark:text-amber-300'
+  }
+  return statusBadgeClass(row)
+}
 
 const attentionCombined = computed(() => [
   ...filteredBuckets.value.failed,
@@ -2106,6 +2371,7 @@ onMounted(() => {
 onBeforeUnmount(() => {
   if (tickTimer) clearInterval(tickTimer)
   if (copyResetTimer) clearTimeout(copyResetTimer)
+  if (highlightResetTimer) clearTimeout(highlightResetTimer)
   document.removeEventListener('visibilitychange', handleVisibilityChange)
   window.removeEventListener('keydown', handleKeydown)
 })
