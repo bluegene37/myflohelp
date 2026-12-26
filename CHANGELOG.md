@@ -2,6 +2,11 @@
 
 Internal developer and admin release history for myFLO Help Center.
 
+## v1.2.39 (2026-12-26) `721fc17`
+**feat: group Studio sidebar into collapsible parent menus with Logs submenu**
+
+- [feature] feat: group Studio sidebar into collapsible parent menus with Logs submenu
+
 ## v1.2.38 (2026-12-26) `60dc232`
 **feat: default Broker Monitor traffic chart to gradient lines**
 
