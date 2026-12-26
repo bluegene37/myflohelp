@@ -411,4 +411,60 @@ describe('views/StudioBrokerMonitorView', () => {
 
     wrapper.unmount()
   })
+
+  // Gene - Dec, 26, 2026: verify Traffic defaults to gradient Lines and can switch to Stacked fill
+  it('defaults Traffic chart to gradient Lines and switches to Stacked fill on click', async () => {
+    vi.spyOn(api, 'apiRequest').mockResolvedValue(makeSnapshot())
+
+    const wrapper = mount(StudioBrokerMonitorView, {
+      global: {
+        stubs: {
+          RouterLink: RouterLinkStub,
+          StudioChart: StudioChartStub,
+          Teleport: true
+        }
+      }
+    })
+    await flushPromises()
+
+    const chart = wrapper.findComponent(StudioChartStub)
+    const defaultDataset = chart.props('data').datasets[0]
+    expect(chart.props('options').scales.y.stacked).toBe(false)
+    expect(defaultDataset.fill).toBe(true)
+    expect(typeof defaultDataset.backgroundColor).toBe('function')
+
+    // Fallback returns top rgba when chartArea is not ready yet
+    expect(defaultDataset.backgroundColor({ chart: {} })).toMatch(/^rgba\(\d+, \d+, \d+, 0\.28\)$/)
+
+    // When chartArea exists, creates a top-to-bottom vertical gradient fading to 0 alpha
+    const stops = []
+    const fakeGrad = { addColorStop: (offset, color) => stops.push([offset, color]) }
+    const createLinearGradient = vi.fn(() => fakeGrad)
+    const result = defaultDataset.backgroundColor({
+      chart: {
+        chartArea: { top: 10, bottom: 210 },
+        ctx: { createLinearGradient }
+      }
+    })
+    expect(result).toBe(fakeGrad)
+    expect(createLinearGradient).toHaveBeenCalledWith(0, 10, 0, 210)
+    expect(stops[0][0]).toBe(0)
+    expect(stops[0][1]).toMatch(/^rgba\(\d+, \d+, \d+, 0\.28\)$/)
+    expect(stops[1][0]).toBe(1)
+    expect(stops[1][1]).toMatch(/^rgba\(\d+, \d+, \d+, 0\)$/)
+
+    // Clicking Stacked enables stacked y-axis and solid translucent area fill
+    const stackedBtn = wrapper.findAll('button').find((b) => b.text().trim() === 'Stacked')
+    expect(stackedBtn).toBeTruthy()
+    await stackedBtn.trigger('click')
+    await flushPromises()
+
+    const stackedChart = wrapper.findComponent(StudioChartStub)
+    expect(stackedChart.props('options').scales.y.stacked).toBe(true)
+    expect(stackedChart.props('data').datasets[0].fill).toBe(true)
+    expect(typeof stackedChart.props('data').datasets[0].backgroundColor).toBe('string')
+    expect(stackedChart.props('data').datasets[0].backgroundColor).toMatch(/^rgba\(\d+, \d+, \d+, 0\.55\)$/)
+
+    wrapper.unmount()
+  })
 })

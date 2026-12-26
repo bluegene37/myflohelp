@@ -32,6 +32,7 @@
       <!-- Mode-specific sub-controls + time window -->
       <div class="flex flex-wrap items-center gap-2">
         <!-- Traffic sub-mode -->
+        <!--
         <div
           v-if="activeMode === 'traffic'"
           class="inline-flex rounded-lg border border-[#E2EDE7] bg-[#F6FAF8] p-0.5 text-[11px] dark:border-[#1E332B] dark:bg-[#0F1B17]"
@@ -53,6 +54,33 @@
             class="rounded-md px-2 py-1 font-semibold transition"
           >
             Lines
+          </button>
+        </div>
+        -->
+        <!-- Gene - Dec, 26, 2026: put Lines first to match the new default gradient line style -->
+        <div
+          v-if="activeMode === 'traffic'"
+          class="inline-flex rounded-lg border border-[#E2EDE7] bg-[#F6FAF8] p-0.5 text-[11px] dark:border-[#1E332B] dark:bg-[#0F1B17]"
+          role="group"
+          aria-label="Traffic chart style"
+        >
+          <button
+            type="button"
+            @click="trafficStyle = 'line'"
+            :aria-pressed="trafficStyle === 'line'"
+            :class="subBtnClass(trafficStyle === 'line')"
+            class="rounded-md px-2 py-1 font-semibold transition"
+          >
+            Lines
+          </button>
+          <button
+            type="button"
+            @click="trafficStyle = 'stacked'"
+            :aria-pressed="trafficStyle === 'stacked'"
+            :class="subBtnClass(trafficStyle === 'stacked')"
+            class="rounded-md px-2 py-1 font-semibold transition"
+          >
+            Stacked
           </button>
         </div>
 
@@ -573,7 +601,9 @@ const localWindowMin = ref(props.windowMin || 120)
 // Gene - Dec 26, 2026: Track 24h vs 12h clock formatting for bottom time-axis labels
 const localTimeFormat = ref(props.timeFormat === '12h' ? '12h' : '24h')
 
-const trafficStyle = ref('stacked') // 'stacked' | 'line'
+// const trafficStyle = ref('stacked') // 'stacked' | 'line'
+// Gene - Dec, 26, 2026: default traffic chart to gradient lines instead of full stacked fill
+const trafficStyle = ref('line') // 'line' | 'stacked'
 const diffStyle = ref('minute') // 'minute' | 'period'
 const uptimeStyle = ref('heartbeat') // 'heartbeat' | 'bars'
 const loadStyle = ref('grouped') // 'grouped' | 'share'
@@ -664,6 +694,16 @@ function hexToRgba(hex, alpha) {
   return `rgba(${r}, ${g}, ${b}, ${alpha})`
 }
 
+// Gene - Dec, 26, 2026: vertical area gradient for traffic lines, matching the dashboard trend chart
+function makeVerticalGradient(ctx, topColor, bottomColor) {
+  const { chartArea, ctx: canvasCtx } = ctx?.chart || {}
+  if (!chartArea || !canvasCtx) return topColor
+  const grad = canvasCtx.createLinearGradient(0, chartArea.top, 0, chartArea.bottom)
+  grad.addColorStop(0, topColor)
+  grad.addColorStop(1, bottomColor)
+  return grad
+}
+
 // Gene - Dec 26, 2026: Format minute timestamp in either 24h (HH:MM) or 12h (h:MM AM/PM) clock
 function formatMinuteLabel(isoStr) {
   const s = String(isoStr || '')
@@ -736,6 +776,7 @@ const windowStats = computed(() => {
 })
 
 // 1. TRAFFIC TREND CHART
+/*
 const trafficChartData = computed(() => {
   const { minutes, series } = slicedTraffic.value
   const isStacked = trafficStyle.value === 'stacked'
@@ -753,6 +794,33 @@ const trafficChartData = computed(() => {
         tension: 0.28,
         pointRadius: 0,
         pointHoverRadius: 4,
+        pointHitRadius: 10
+      }
+    })
+  }
+})
+*/
+// Gene - Dec, 26, 2026: give Lines mode the same vertical gradient fade used on the dashboard trend chart
+const trafficChartData = computed(() => {
+  const { minutes, series } = slicedTraffic.value
+  const isStacked = trafficStyle.value === 'stacked'
+  return {
+    labels: minutes.map((m) => formatMinuteLabel(m)),
+    datasets: series.map((s) => {
+      const color = serverColor(s.server_name)
+      return {
+        label: s.server_name,
+        data: s.counts,
+        borderColor: color,
+        backgroundColor: isStacked
+          ? hexToRgba(color, 0.55)
+          : (ctx) => makeVerticalGradient(ctx, hexToRgba(color, 0.28), hexToRgba(color, 0.0)),
+        borderWidth: isStacked ? 1.5 : 2.25,
+        fill: true,
+        tension: isStacked ? 0.28 : 0.36,
+        pointRadius: 0,
+        pointHoverRadius: 5,
+        pointBackgroundColor: color,
         pointHitRadius: 10
       }
     })
