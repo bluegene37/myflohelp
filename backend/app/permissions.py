@@ -50,6 +50,13 @@ MENU_CATALOG: list[dict[str, Any]] = [
         "description": "Developer standards, runbook flows with sub-tasks, SQL/code snippets, QA checklists, and tools.",
         "super_admin_only": False,
     },
+    # Gene - Dec 26, 2026: Live uniPaaS Broker Monitor menu enabled for all Studio staff access levels
+    {
+        "key": "broker_monitor",
+        "label": "Broker Monitor",
+        "description": "Live uniPaaS Broker Monitor traffic chart, active requests, failures, and server diagnostics.",
+        "super_admin_only": False,
+    },
     {
         "key": "templates",
         "label": "Templates",
@@ -376,9 +383,10 @@ DEFAULT_ACCESS_LEVELS: list[dict[str, Any]] = [
         #     {"dashboard", "import", "triage", "articles", "templates", "media", "categories"},
         # ),
         # Gene - Dec, 17, 2026: Include workflows menu by default for editor access level
+        # Gene - Dec 26, 2026: Include broker_monitor menu by default for editor access level
         "menus": _dict_for(
             ALL_MENU_KEYS,
-            {"dashboard", "import", "triage", "articles", "workflows", "templates", "media", "categories"},
+            {"dashboard", "import", "triage", "articles", "workflows", "broker_monitor", "templates", "media", "categories"},
         ),
         "permissions": _dict_for(
             ALL_PERMISSION_KEYS,
@@ -428,9 +436,10 @@ DEFAULT_ACCESS_LEVELS: list[dict[str, Any]] = [
         #     },
         # ),
         # Gene - Dec, 23, 2026: Give developers access to dev_playbook by default
+        # Gene - Dec 26, 2026: Include broker_monitor menu by default for developer access level
         "menus": _dict_for(
             ALL_MENU_KEYS,
-            {"dashboard", "import", "triage", "articles", "workflows", "schema_map", "dev_playbook", "release_notes", "templates", "media", "categories"},
+            {"dashboard", "import", "triage", "articles", "workflows", "schema_map", "dev_playbook", "broker_monitor", "release_notes", "templates", "media", "categories"},
         ),
         "permissions": _dict_for(
             ALL_PERMISSION_KEYS,
@@ -460,9 +469,10 @@ DEFAULT_ACCESS_LEVELS: list[dict[str, Any]] = [
         #     {"dashboard", "import", "triage", "articles", "templates", "media", "categories"},
         # ),
         # Gene - Dec, 17, 2026: Include workflows menu by default for support access level
+        # Gene - Dec 26, 2026: Include broker_monitor menu by default for support access level
         "menus": _dict_for(
             ALL_MENU_KEYS,
-            {"dashboard", "import", "triage", "articles", "workflows", "templates", "media", "categories"},
+            {"dashboard", "import", "triage", "articles", "workflows", "broker_monitor", "templates", "media", "categories"},
         ),
         "permissions": _dict_for(
             ALL_PERMISSION_KEYS,

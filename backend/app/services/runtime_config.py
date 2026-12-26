@@ -129,6 +129,15 @@ ENV_CONFIG_SPECS: tuple[EnvConfigSpec, ...] = (
         description="Base URL used in emailed links (e.g. https://help.myflo.com.au).",
         value_type="url",
     ),
+    # Gene - Dec 26, 2026: Allow Super Admin runtime override of upstream WebBrokerMonitorV2 URL
+    EnvConfigSpec(
+        env_key="MYFLO_BROKER_MONITOR_URL",
+        db_key="broker_monitor_url",
+        category="Banner & App Runtime",
+        label="Broker Monitor Upstream URL",
+        description="Base URL for the internal WebBrokerMonitorV2 service proxied by Broker Monitor (e.g. http://192.168.100.70:58801).",
+        value_type="url",
+    ),
     EnvConfigSpec(
         env_key="MYFLO_RESET_TOKEN_EXPIRE_HOURS",
         db_key="reset_token_expire_hours",
@@ -484,6 +493,13 @@ def resolve_reset_token_expire_hours(conn: sqlite3.Connection | None, settings: 
         except ValueError:
             pass
     return max(1, min(168, int(settings.myflo_reset_token_expire_hours or 24)))
+
+
+# Gene - Dec 26, 2026: Resolve effective WebBrokerMonitorV2 upstream base URL from DB override or .env default
+def resolve_broker_monitor_url(conn: sqlite3.Connection | None, settings: Settings) -> str:
+    override = get_db_setting(conn, "broker_monitor_url")
+    raw = override if override is not None else settings.myflo_broker_monitor_url
+    return (raw or "").strip().rstrip("/")
 
 
 def _check_path_exists(spec: EnvConfigSpec, effective_value: str, settings: Settings) -> bool | None:

@@ -601,6 +601,21 @@ def initialize_database(seed_welcome: bool = True) -> None:
                     (json.dumps(lvl_menus), json.dumps(lvl_perms), now, lvl_row["id"]),
                 )
 
+        # Gene - Dec 26, 2026: Non-destructively backfill broker_monitor menu onto existing staff levels when absent
+        for lvl_row in conn.execute(
+            "SELECT id, menus_json FROM access_levels WHERE slug IN ('admin', 'editor', 'developer', 'support')"
+        ).fetchall():
+            try:
+                lvl_menus = json.loads(lvl_row["menus_json"] or "{}")
+            except json.JSONDecodeError:
+                lvl_menus = {}
+            if "broker_monitor" not in lvl_menus:
+                lvl_menus["broker_monitor"] = True
+                conn.execute(
+                    "UPDATE access_levels SET menus_json = ?, updated_at = ? WHERE id = ?",
+                    (json.dumps(lvl_menus), now, lvl_row["id"]),
+                )
+
         # Gene - Dec 12, 2026: Seed default admin user if no users exist yet
         user_count = conn.execute("SELECT COUNT(*) FROM users").fetchone()[0]
         admin_id = None

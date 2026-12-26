@@ -63,6 +63,8 @@ export const useAuthStore = defineStore('auth', () => {
       ['schema_map', '/studio/schema-map'],
       // Gene - Dec, 23, 2026: Allow Dev Playbook as fallback landing route
       ['dev_playbook', '/studio/dev-playbook'],
+      // Gene - Dec 26, 2026: Allow Broker Monitor as fallback landing route
+      ['broker_monitor', '/studio/broker-monitor'],
       ['triage', '/studio/triage'],
       ['import', '/studio/import'],
       ['templates', '/studio/templates'],

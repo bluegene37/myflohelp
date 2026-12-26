@@ -313,6 +313,8 @@ import {
   PanelLeftOpen,
   PlusCircle,
   ScrollText,
+  // Gene - Dec 26, 2026: Icon for live Broker Monitor menu item
+  Server,
   Settings,
   ShieldCheck,
   Sun,
@@ -341,7 +343,8 @@ const sidebarCollapsed = ref(false)
 watch(
   () => route.name,
   (name) => {
-    sidebarCollapsed.value = name === 'studio-schema-map'
+    // Gene - Dec 26, 2026: Also auto-collapse sidebar on Broker Monitor for wide chart and table layouts
+    sidebarCollapsed.value = name === 'studio-schema-map' || name === 'studio-broker-monitor'
   },
   { immediate: true }
 )
@@ -365,6 +368,8 @@ const navItems = computed(() => {
     { to: '/studio/schema-map', label: 'Database Map', icon: Database, menuKey: 'schema_map' },
     // Gene - Dec, 23, 2026: Developer and admin Dev Playbook menu item
     { to: '/studio/dev-playbook', label: 'Dev Playbook', icon: BookMarked, menuKey: 'dev_playbook' },
+    // Gene - Dec 26, 2026: Live uniPaaS Broker Monitor menu item
+    { to: '/studio/broker-monitor', label: 'Broker Monitor', icon: Server, menuKey: 'broker_monitor' },
     { to: '/studio/templates', label: 'Templates', icon: LayoutTemplate, menuKey: 'templates' },
     { to: '/studio/media', label: 'Media Library', icon: Images, menuKey: 'media' },
     { to: '/studio/categories', label: 'Categories', icon: FolderTree, menuKey: 'categories' },

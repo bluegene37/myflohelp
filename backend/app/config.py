@@ -104,6 +104,10 @@ class Settings(BaseSettings):
     # Gene - Dec, 25, 2026: configurable Rust scanner thread cap (0 = auto) and sqlcmd timeout
     myflo_schema_scanner_jobs: int = 0
     myflo_schema_sql_timeout_sec: int = 90
+    # Gene - Dec 26, 2026: Upstream WebBrokerMonitorV2 proxy URL, timeout, and short snapshot cache TTL
+    myflo_broker_monitor_url: str = "http://192.168.100.70:58801"
+    myflo_broker_monitor_timeout_sec: int = 8
+    myflo_broker_monitor_cache_ttl_sec: int = 5
 
     _jwt_secret_is_ephemeral: bool = PrivateAttr(default=False)
 
