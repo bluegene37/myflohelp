@@ -2,6 +2,11 @@
 
 Internal developer and admin release history for myFLO Help Center.
 
+## v1.2.38 (2026-12-26) `60dc232`
+**feat: default Broker Monitor traffic chart to gradient lines**
+
+- [feature] feat: default Broker Monitor traffic chart to gradient lines
+
 ## v1.2.37 (2026-12-26) `19a410d`
 **feat: add 12 hr / 24 hr time option at bottom of Broker Monitor chart**
 
