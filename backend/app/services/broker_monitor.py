@@ -198,6 +198,14 @@ def _build_server_rollups(
                 "avg_rpm": 0.0,
                 "total_window_requests": 0,
                 "max_elapsed_sec": 0,
+                # Gene - Dec 26, 2026: Uptime, trailing silence, and short-term trend metrics for up/down charts
+                "active_minutes": 0,
+                "total_minutes": 0,
+                "uptime_pct": 0.0,
+                "last_active_minute": "",
+                "silent_minutes_trailing": 0,
+                "delta_rpm": 0,
+                "trend_pct": 0.0,
                 "status": "healthy",
             }
             stats[short] = entry
@@ -205,12 +213,46 @@ def _build_server_rollups(
             entry["server_fqdn"] = fqdn
         return entry
 
+    minutes = traffic.get("minutes") or []
     for s in traffic.get("series") or []:
         entry = ensure_server(s["server_name"], s["server_fqdn"])
         entry["latest_rpm"] = int(s["latest_rpm"])
         entry["peak_rpm"] = int(s["peak_rpm"])
         entry["avg_rpm"] = float(s["avg_rpm"])
         entry["total_window_requests"] = int(s["total_requests"])
+        # Gene - Dec 26, 2026: Compute per-server active minutes, trailing silence, delta RPM, and 15m trend
+        counts = [int(c) for c in (s.get("counts") or [])]
+        total_min = len(counts)
+        active_min = sum(1 for c in counts if c > 0)
+        entry["total_minutes"] = total_min
+        entry["active_minutes"] = active_min
+        entry["uptime_pct"] = round((active_min / total_min) * 100.0, 1) if total_min else 0.0
+        entry["delta_rpm"] = (counts[-1] - counts[-2]) if total_min >= 2 else 0
+
+        last_active_idx = -1
+        for idx in range(total_min - 1, -1, -1):
+            if counts[idx] > 0:
+                last_active_idx = idx
+                break
+        if last_active_idx >= 0:
+            entry["silent_minutes_trailing"] = (total_min - 1) - last_active_idx
+            entry["last_active_minute"] = minutes[last_active_idx] if last_active_idx < len(minutes) else ""
+        else:
+            entry["silent_minutes_trailing"] = total_min
+            entry["last_active_minute"] = ""
+
+        span = min(15, total_min // 2)
+        if span > 0:
+            recent_sum = sum(counts[-span:])
+            prev_sum = sum(counts[-2 * span : -span])
+            if prev_sum > 0:
+                entry["trend_pct"] = round(((recent_sum - prev_sum) / prev_sum) * 100.0, 1)
+            elif recent_sum > 0:
+                entry["trend_pct"] = 100.0
+            else:
+                entry["trend_pct"] = 0.0
+        else:
+            entry["trend_pct"] = 0.0
 
     bucket_to_field = {
         "inProgress": "in_progress",

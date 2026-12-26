@@ -230,146 +230,213 @@
         </button>
       </div>
 
-      <!-- Row 2: Synchronized Traffic Chart + Fleet Health -->
-      <div class="grid gap-5 xl:grid-cols-12">
-        <!-- Traffic Chart Card -->
-        <section class="min-w-0 overflow-hidden rounded-2xl border border-[#E2EDE7] bg-white p-5 shadow-sm xl:col-span-8 dark:border-[#1E332B] dark:bg-[#121F1A]">
-          <div class="flex flex-wrap items-start justify-between gap-3">
-            <div class="min-w-0">
-              <div class="flex flex-wrap items-center gap-2">
-                <h2 class="text-sm font-bold text-[#10221B] dark:text-[#EDF5F0]">
-                  Requests per Minute by Server
-                </h2>
-                <span
-                  v-if="selectedServer"
-                  class="inline-flex items-center gap-1 rounded-full bg-[#ECF7F1] px-2 py-0.5 text-[11px] font-semibold text-[#0A8F5C] dark:bg-[#173026] dark:text-[#72CA9B]"
-                >
-                  Focused: {{ selectedServer }}
-                  <button
-                    type="button"
-                    @click="selectedServer = ''"
-                    class="rounded-full p-0.5 hover:bg-[#0A8F5C]/15"
-                    aria-label="Clear server focus"
-                  >
-                    <X class="h-3 w-3" />
-                  </button>
-                </span>
-              </div>
-              <p class="mt-0.5 text-xs text-[#4B6359] dark:text-[#98B3A7] tabular-nums">
-                {{ windowStats.totalRequests.toLocaleString() }} requests over last {{ trafficWindowLabel }}
-                &bull; Peak {{ windowStats.peakRpm }}/min
-                &bull; Avg {{ windowStats.avgRpm }}/min
-              </p>
-            </div>
-
-            <div class="flex flex-wrap items-center gap-2">
-              <!-- Stacked vs Lines -->
-              <div
-                class="inline-flex rounded-lg border border-[#E2EDE7] bg-[#F6FAF8] p-0.5 text-[11px] dark:border-[#1E332B] dark:bg-[#0F1B17]"
-                role="group"
-                aria-label="Chart display style"
-              >
-                <button
-                  type="button"
-                  @click="chartStyle = 'stacked'"
-                  :class="
-                    chartStyle === 'stacked'
-                      ? 'bg-white text-[#10221B] shadow-sm dark:bg-[#1A2D26] dark:text-[#EDF5F0]'
-                      : 'text-[#4B6359] dark:text-[#98B3A7]'
-                  "
-                  class="rounded-md px-2 py-1 font-semibold transition"
-                >
-                  Stacked
-                </button>
-                <button
-                  type="button"
-                  @click="chartStyle = 'line'"
-                  :class="
-                    chartStyle === 'line'
-                      ? 'bg-white text-[#10221B] shadow-sm dark:bg-[#1A2D26] dark:text-[#EDF5F0]'
-                      : 'text-[#4B6359] dark:text-[#98B3A7]'
-                  "
-                  class="rounded-md px-2 py-1 font-semibold transition"
-                >
-                  Lines
-                </button>
-              </div>
-
-              <!-- Time Window -->
-              <div
-                class="inline-flex rounded-lg border border-[#E2EDE7] bg-[#F6FAF8] p-0.5 text-[11px] dark:border-[#1E332B] dark:bg-[#0F1B17]"
-                role="group"
-                aria-label="Traffic chart window"
-              >
-                <button
-                  v-for="win in [30, 60, 120]"
-                  :key="win"
-                  type="button"
-                  @click="trafficWindowMin = win"
-                  :class="
-                    trafficWindowMin === win
-                      ? 'bg-[#0A8F5C] text-white shadow-sm'
-                      : 'text-[#4B6359] hover:text-[#10221B] dark:text-[#98B3A7] dark:hover:text-[#EDF5F0]'
-                  "
-                  class="rounded-md px-2 py-1 font-semibold tabular-nums transition"
-                >
-                  {{ win === 120 ? '2h' : `${win}m` }}
-                </button>
-              </div>
-            </div>
-          </div>
-
-          <!-- Interactive Synchronized Server Chips -->
-          <div v-if="trafficSeries.length > 0" class="mt-3 flex flex-wrap items-center gap-1.5">
+      <!-- Row 2A: Server Multi-Select Scope Bar & Dual-Chart Compare Toggle -->
+      <section class="min-w-0 rounded-2xl border border-[#E2EDE7] bg-white px-4 py-3 shadow-sm dark:border-[#1E332B] dark:bg-[#121F1A]">
+        <div class="flex flex-wrap items-center justify-between gap-2.5">
+          <div class="flex flex-wrap items-center gap-1.5">
+            <span class="mr-1 text-[11px] font-bold uppercase tracking-wider text-[#4B6359] dark:text-[#98B3A7]">
+              Check Hosts:
+            </span>
             <button
               type="button"
-              @click="selectedServer = ''"
+              @click="selectServerPreset('all')"
+              :class="presetBtnClass(activePreset === 'all')"
+              class="rounded-full border px-2.5 py-1 text-[11px] font-semibold transition"
+            >
+              All ({{ servers.length }})
+            </button>
+            <button
+              v-if="webServers.length > 0"
+              type="button"
+              @click="selectServerPreset('web')"
+              :class="presetBtnClass(activePreset === 'web')"
+              class="rounded-full border px-2.5 py-1 text-[11px] font-semibold transition"
+            >
+              Web ({{ webServers.length }})
+            </button>
+            <button
+              v-if="batchServers.length > 0"
+              type="button"
+              @click="selectServerPreset('batch')"
+              :class="presetBtnClass(activePreset === 'batch')"
+              class="rounded-full border px-2.5 py-1 text-[11px] font-semibold transition"
+            >
+              Batch ({{ batchServers.length }})
+            </button>
+            <button
+              v-if="activeNowServers.length > 0 && activeNowServers.length < servers.length"
+              type="button"
+              @click="selectServerPreset('active')"
+              :class="presetBtnClass(activePreset === 'active')"
+              class="rounded-full border px-2.5 py-1 text-[11px] font-semibold transition"
+            >
+              Active Now ({{ activeNowServers.length }})
+            </button>
+            <button
+              v-if="issueServers.length > 0"
+              type="button"
+              @click="selectServerPreset('issues')"
               :class="
-                !selectedServer
+                activePreset === 'issues'
+                  ? 'border-rose-500 bg-rose-50 text-rose-700 dark:border-rose-500 dark:bg-rose-950/60 dark:text-rose-300'
+                  : 'border-rose-200 bg-rose-50/50 text-rose-700 hover:border-rose-400 dark:border-rose-900/60 dark:bg-rose-950/30 dark:text-rose-300'
+              "
+              class="rounded-full border px-2.5 py-1 text-[11px] font-semibold transition"
+            >
+              Issues ({{ issueServers.length }})
+            </button>
+          </div>
+
+          <div class="flex items-center gap-2">
+            <span
+              v-if="selectedServers.length > 0"
+              class="rounded-full bg-[#ECF7F1] px-2.5 py-0.5 text-[11px] font-bold tabular-nums text-[#077349] dark:bg-[#173026] dark:text-[#72CA9B]"
+            >
+              {{ selectedServers.length }} of {{ servers.length }} selected
+            </span>
+            <button
+              type="button"
+              @click="compareMode = !compareMode"
+              :aria-pressed="compareMode"
+              class="inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-semibold transition"
+              :class="
+                compareMode
                   ? 'border-[#0A8F5C] bg-[#ECF7F1] text-[#077349] dark:border-[#52B667] dark:bg-[#173026] dark:text-[#72CA9B]'
-                  : 'border-[#E2EDE7] bg-white text-[#4B6359] hover:border-[#0A8F5C]/50 dark:border-[#1E332B] dark:bg-[#0F1B17] dark:text-[#98B3A7]'
+                  : 'border-[#DCEAE2] bg-white text-[#4B6359] hover:border-[#0A8F5C]/60 hover:text-[#10221B] dark:border-[#1E332B] dark:bg-[#0F1B17] dark:text-[#98B3A7] dark:hover:text-[#EDF5F0]'
               "
-              class="inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-semibold transition"
             >
-              All Servers
-            </button>
-            <button
-              v-for="s in trafficSeries"
-              :key="s.server_name"
-              type="button"
-              @click="toggleServerFilter(s.server_name)"
-              :class="
-                selectedServer === s.server_name
-                  ? 'border-[#0A8F5C] bg-[#ECF7F1] text-[#10221B] ring-1 ring-[#0A8F5C]/30 dark:border-[#52B667] dark:bg-[#173026] dark:text-[#EDF5F0]'
-                  : selectedServer
-                    ? 'border-[#E2EDE7] bg-white/60 text-[#4B6359] opacity-55 hover:opacity-100 dark:border-[#1E332B] dark:bg-[#0F1B17] dark:text-[#98B3A7]'
-                    : 'border-[#E2EDE7] bg-white text-[#10221B] hover:border-[#0A8F5C]/50 dark:border-[#1E332B] dark:bg-[#0F1B17] dark:text-[#EDF5F0]'
-              "
-              class="inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-medium transition"
-            >
-              <span class="h-2 w-2 rounded-full" :style="{ backgroundColor: serverColor(s.server_name) }"></span>
-              <span class="font-semibold">{{ s.server_name }}</span>
-              <span class="tabular-nums text-[10px] text-[#4B6359] dark:text-[#98B3A7]">{{ s.latest_rpm }}/m</span>
+              <Columns2 class="h-3.5 w-3.5" />
+              <span>{{ compareMode ? 'Single Chart View' : 'Compare 2 Charts' }}</span>
             </button>
           </div>
+        </div>
 
-          <div class="mt-4">
-            <StudioChart
-              v-if="trafficChartData.labels.length > 0"
-              type="line"
-              :data="trafficChartData"
-              :options="trafficChartOptions"
-              height-class="h-72"
-              aria-label="Broker requests per minute by server"
-            />
-            <div
-              v-else
-              class="flex h-72 items-center justify-center rounded-xl border border-dashed border-[#DCEAE2] text-xs text-[#4B6359] dark:border-[#1E332B] dark:text-[#98B3A7]"
+        <!-- Multi-Select Checkable Server Chips -->
+        <div v-if="servers.length > 0" class="mt-2.5 flex flex-wrap items-center gap-1.5">
+          <button
+            v-for="srv in servers"
+            :key="srv.server_name"
+            type="button"
+            @click="toggleServerFilter(srv.server_name)"
+            :aria-pressed="isServerChecked(srv.server_name)"
+            class="inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-medium transition"
+            :class="
+              isServerChecked(srv.server_name)
+                ? selectedServers.length > 0
+                  ? 'border-[#0A8F5C] bg-[#ECF7F1] text-[#10221B] ring-1 ring-[#0A8F5C]/25 dark:border-[#52B667] dark:bg-[#173026] dark:text-[#EDF5F0]'
+                  : 'border-[#DCEAE2] bg-[#F9FCFA] text-[#10221B] hover:border-[#0A8F5C]/60 dark:border-[#1E332B] dark:bg-[#0F1B17] dark:text-[#EDF5F0]'
+                : 'border-[#E2EDE7] bg-white/60 text-[#4B6359] opacity-50 hover:opacity-100 dark:border-[#1E332B] dark:bg-[#0F1B17] dark:text-[#98B3A7]'
+            "
+          >
+            <span
+              class="flex h-3.5 w-3.5 items-center justify-center rounded-full border"
+              :style="
+                isServerChecked(srv.server_name)
+                  ? { backgroundColor: serverColor(srv.server_name), borderColor: serverColor(srv.server_name) }
+                  : { borderColor: serverColor(srv.server_name) }
+              "
             >
-              No per-minute traffic points available for the selected filter.
+              <Check v-if="isServerChecked(srv.server_name)" class="h-2.5 w-2.5 text-white" />
+            </span>
+            <span class="font-semibold">{{ srv.server_name }}</span>
+            <span class="tabular-nums text-[10px] text-[#4B6359] dark:text-[#98B3A7]">{{ srv.latest_rpm }}/m</span>
+            <span
+              v-if="Number(srv.trend_pct || 0) > 0"
+              class="text-[10px] font-bold text-emerald-600 dark:text-emerald-400"
+              :title="`15m trend: +${srv.trend_pct}%`"
+            >&uarr;</span>
+            <span
+              v-else-if="Number(srv.trend_pct || 0) < 0"
+              class="text-[10px] font-bold text-rose-600 dark:text-rose-400"
+              :title="`15m trend: ${srv.trend_pct}%`"
+            >&darr;</span>
+          </button>
+        </div>
+      </section>
+
+      <!-- Row 2B (Dual Compare Mode): Two Independent Selectable Charts Side by Side -->
+      <div v-if="compareMode" class="space-y-4">
+        <div class="grid gap-5 xl:grid-cols-2">
+          <BrokerChartPanel
+            v-model="primaryChartMode"
+            v-model:window-min="trafficWindowMin"
+            title-prefix="Chart A"
+            :snapshot="snapshot"
+            :selected-servers="selectedServers"
+            :server-color-map="serverColorObject"
+            compact
+            @select-server="toggleServerFilter"
+            @select-app="focusAppFilter"
+            @inspect-request="openInspector"
+          />
+          <BrokerChartPanel
+            v-model="secondaryChartMode"
+            v-model:window-min="trafficWindowMin"
+            title-prefix="Chart B"
+            :snapshot="snapshot"
+            :selected-servers="selectedServers"
+            :server-color-map="serverColorObject"
+            compact
+            @select-server="toggleServerFilter"
+            @select-app="focusAppFilter"
+            @inspect-request="openInspector"
+          />
+        </div>
+
+        <!-- Compact Fleet Health Strip under Dual Charts -->
+        <div class="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-4 xl:grid-cols-7">
+          <button
+            v-for="srv in servers"
+            :key="`strip-${srv.server_name}`"
+            type="button"
+            @click="toggleServerFilter(srv.server_name)"
+            class="rounded-xl border p-3 text-left transition"
+            :class="
+              selectedServers.includes(srv.server_name)
+                ? 'border-[#0A8F5C] bg-[#ECF7F1]/70 ring-1 ring-[#0A8F5C]/30 dark:border-[#52B667] dark:bg-[#173026]/80'
+                : 'border-[#E2EDE7] bg-white hover:border-[#0A8F5C]/45 dark:border-[#1E332B] dark:bg-[#121F1A]'
+            "
+          >
+            <div class="flex items-center justify-between gap-1.5">
+              <div class="flex items-center gap-1.5 min-w-0">
+                <span class="h-2 w-2 shrink-0 rounded-full" :class="serverStatusDot(srv.status)"></span>
+                <span class="truncate text-xs font-bold text-[#10221B] dark:text-[#EDF5F0]">{{ srv.server_name }}</span>
+              </div>
+              <span class="text-xs font-extrabold tabular-nums text-[#10221B] dark:text-[#EDF5F0]">{{ srv.latest_rpm }}/m</span>
             </div>
-          </div>
-        </section>
+            <div class="mt-1.5 flex items-center justify-between gap-1 text-[10px] tabular-nums text-[#4B6359] dark:text-[#98B3A7]">
+              <span>{{ Number(srv.uptime_pct ?? 100) }}% up</span>
+              <span
+                v-if="Number(srv.silent_minutes_trailing || 0) >= 5"
+                class="font-bold text-rose-600 dark:text-rose-400"
+              >
+                Silent {{ srv.silent_minutes_trailing }}m
+              </span>
+              <span
+                v-else-if="Number(srv.trend_pct || 0) !== 0"
+                :class="Number(srv.trend_pct) > 0 ? 'font-bold text-emerald-600 dark:text-emerald-400' : 'font-bold text-rose-600 dark:text-rose-400'"
+              >
+                {{ Number(srv.trend_pct) > 0 ? '+' : '' }}{{ srv.trend_pct }}%
+              </span>
+              <span v-else>Steady</span>
+            </div>
+          </button>
+        </div>
+      </div>
+
+      <!-- Row 2B (Single Chart Mode): Selectable Chart Studio + Server Fleet Health Sidebar -->
+      <div v-else class="grid gap-5 xl:grid-cols-12">
+        <BrokerChartPanel
+          v-model="primaryChartMode"
+          v-model:window-min="trafficWindowMin"
+          :snapshot="snapshot"
+          :selected-servers="selectedServers"
+          :server-color-map="serverColorObject"
+          class="xl:col-span-8"
+          @select-server="toggleServerFilter"
+          @select-app="focusAppFilter"
+          @inspect-request="openInspector"
+        />
 
         <!-- Server Fleet Health Card -->
         <section class="min-w-0 flex flex-col overflow-hidden rounded-2xl border border-[#E2EDE7] bg-white p-5 shadow-sm xl:col-span-4 dark:border-[#1E332B] dark:bg-[#121F1A]">
@@ -377,13 +444,13 @@
             <div>
               <h2 class="text-sm font-bold text-[#10221B] dark:text-[#EDF5F0]">Server Fleet Health</h2>
               <p class="text-[11px] text-[#4B6359] dark:text-[#98B3A7]">
-                Click any host to filter chart &amp; tables
+                Click hosts to check/uncheck across charts &amp; tables
               </p>
             </div>
             <button
-              v-if="selectedServer"
+              v-if="selectedServers.length > 0"
               type="button"
-              @click="selectedServer = ''"
+              @click="selectServerPreset('all')"
               class="rounded-lg px-2 py-1 text-[11px] font-semibold text-[#0A8F5C] hover:bg-[#ECF7F1] dark:text-[#52B667] dark:hover:bg-[#173026]"
             >
               Show All
@@ -398,9 +465,11 @@
               @click="toggleServerFilter(srv.server_name)"
               class="w-full rounded-xl border p-3 text-left transition"
               :class="
-                selectedServer === srv.server_name
+                selectedServers.includes(srv.server_name)
                   ? 'border-[#0A8F5C] bg-[#ECF7F1]/70 ring-1 ring-[#0A8F5C]/30 dark:border-[#52B667] dark:bg-[#173026]/80'
-                  : 'border-[#E2EDE7] bg-[#F9FCFA] hover:border-[#0A8F5C]/45 hover:bg-white dark:border-[#1E332B] dark:bg-[#0F1B17] dark:hover:bg-[#152620]'
+                  : selectedServers.length > 0
+                    ? 'border-[#E2EDE7] bg-[#F9FCFA] opacity-60 hover:opacity-100 hover:border-[#0A8F5C]/45 dark:border-[#1E332B] dark:bg-[#0F1B17]'
+                    : 'border-[#E2EDE7] bg-[#F9FCFA] hover:border-[#0A8F5C]/45 hover:bg-white dark:border-[#1E332B] dark:bg-[#0F1B17] dark:hover:bg-[#152620]'
               "
             >
               <div class="flex items-center justify-between gap-2">
@@ -423,11 +492,25 @@
                     {{ srv.role }}
                   </span>
                 </div>
-                <div class="shrink-0 text-right tabular-nums">
-                  <span class="text-xs font-extrabold text-[#10221B] dark:text-[#EDF5F0]">
-                    {{ srv.latest_rpm }}
+                <div class="flex items-center gap-1.5 shrink-0 text-right tabular-nums">
+                  <span
+                    v-if="Number(srv.trend_pct || 0) !== 0"
+                    class="rounded px-1 py-0.5 text-[9px] font-bold"
+                    :class="
+                      Number(srv.trend_pct) > 0
+                        ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950/70 dark:text-emerald-300'
+                        : 'bg-rose-50 text-rose-700 dark:bg-rose-950/70 dark:text-rose-300'
+                    "
+                    title="Recent 15m vs prior 15m traffic trend"
+                  >
+                    {{ Number(srv.trend_pct) > 0 ? '+' : '' }}{{ srv.trend_pct }}%
                   </span>
-                  <span class="text-[10px] text-[#4B6359] dark:text-[#98B3A7]">/min</span>
+                  <span>
+                    <span class="text-xs font-extrabold text-[#10221B] dark:text-[#EDF5F0]">
+                      {{ srv.latest_rpm }}
+                    </span>
+                    <span class="text-[10px] text-[#4B6359] dark:text-[#98B3A7]">/min</span>
+                  </span>
                 </div>
               </div>
 
@@ -470,10 +553,16 @@
                     {{ srv.long }} Slow
                   </span>
                   <span
-                    v-if="srv.failed === 0 && srv.in_use === 0 && srv.in_progress === 0 && srv.long === 0"
+                    v-if="Number(srv.silent_minutes_trailing || 0) >= 5"
+                    class="rounded bg-rose-50 px-1.5 py-0.5 font-bold text-rose-700 dark:bg-rose-950/60 dark:text-rose-300"
+                  >
+                    Silent {{ srv.silent_minutes_trailing }}m
+                  </span>
+                  <span
+                    v-if="srv.failed === 0 && srv.in_use === 0 && srv.in_progress === 0 && srv.long === 0 && Number(srv.silent_minutes_trailing || 0) < 5"
                     class="text-[#4B6359] dark:text-[#98B3A7]"
                   >
-                    Peak {{ srv.peak_rpm }}/min
+                    {{ Number(srv.uptime_pct ?? 100) }}% up &bull; Peak {{ srv.peak_rpm }}/m
                   </span>
                 </div>
                 <span class="text-[#4B6359] dark:text-[#98B3A7]">
@@ -529,13 +618,17 @@
                 <option v-for="app in uniqueApps" :key="app" :value="app">{{ app }}</option>
               </select>
 
-              <!-- Server Select -->
+              <!-- Server Select (synced with multi-select host picker above) -->
               <select
-                v-model="selectedServer"
+                :value="serverSelectValue"
+                @change="handleServerDropdownChange($event.target.value)"
                 aria-label="Filter by server"
                 class="rounded-xl border border-[#DCEAE2] bg-[#F6FAF8] px-3 py-2 text-xs font-medium text-[#10221B] focus:border-[#0A8F5C] focus:outline-none focus:ring-2 focus:ring-[#0A8F5C]/20 dark:border-[#1E332B] dark:bg-[#0F1B17] dark:text-[#EDF5F0]"
               >
                 <option value="">All Servers ({{ servers.length }})</option>
+                <option v-if="selectedServers.length > 1" value="__multi__">
+                  {{ selectedServers.length }} Servers Checked
+                </option>
                 <option v-for="srv in servers" :key="srv.server_name" :value="srv.server_name">
                   {{ srv.server_name }}
                 </option>
@@ -1225,6 +1318,7 @@ import {
   CheckCircle2,
   ChevronRight,
   Clock,
+  Columns2,
   Copy,
   Layers,
   Lock,
@@ -1237,7 +1331,8 @@ import {
   X,
   Zap
 } from 'lucide-vue-next'
-import StudioChart from '@/components/studio/StudioChart.vue'
+// Gene - Dec 26, 2026: Multi-mode selectable chart panel (Traffic, Up/Down Diff, Server Uptime, Load Share, Top Apps)
+import BrokerChartPanel from '@/components/studio/BrokerChartPanel.vue'
 import { apiRequest } from '@/services/api'
 import { useAuthStore } from '@/stores/auth'
 import { useUiStore } from '@/stores/ui'
@@ -1255,14 +1350,16 @@ const paused = ref(false)
 const countdownSec = ref(30)
 let tickTimer = null
 
-// Chart controls
-const chartStyle = ref('stacked') // 'stacked' | 'line'
+// Gene - Dec 26, 2026: Selectable chart modes, compare toggle, and multi-server scope
+const primaryChartMode = ref('traffic') // 'traffic' | 'diff' | 'uptime' | 'load' | 'apps'
+const secondaryChartMode = ref('diff')
+const compareMode = ref(false)
 const trafficWindowMin = ref(120) // 30 | 60 | 120
 
-// Unified filters (synchronized across chart, fleet list, and request tables)
+// Unified filters (synchronized across charts, fleet list, and request tables)
 const searchQuery = ref('')
 const selectedApp = ref('')
-const selectedServer = ref('')
+const selectedServers = ref([]) // empty = all servers; non-empty = checked subset
 
 // Request workspace view state
 const viewMode = ref('overview') // 'overview' | 'table'
@@ -1353,6 +1450,75 @@ const serverColorMap = computed(() => {
 
 function serverColor(name) {
   return serverColorMap.value.get(name) || '#0A8F5C'
+}
+
+// Gene - Dec 26, 2026: Plain object color map and host group presets for multi-server checking
+const serverColorObject = computed(() => Object.fromEntries(serverColorMap.value.entries()))
+const webServers = computed(() => servers.value.filter((s) => s.role === 'web').map((s) => s.server_name))
+const batchServers = computed(() => servers.value.filter((s) => s.role === 'batch').map((s) => s.server_name))
+const activeNowServers = computed(() =>
+  servers.value.filter((s) => Number(s.latest_rpm || 0) > 0 || Number(s.in_progress || 0) > 0).map((s) => s.server_name)
+)
+const issueServers = computed(() =>
+  servers.value
+    .filter((s) => s.status === 'critical' || s.status === 'warning' || Number(s.silent_minutes_trailing || 0) >= 5)
+    .map((s) => s.server_name)
+)
+
+const activePreset = computed(() => {
+  const sel = selectedServers.value
+  if (sel.length === 0) return 'all'
+  const selSet = new Set(sel)
+  const matches = (list) => list.length > 0 && list.length === selSet.size && list.every((n) => selSet.has(n))
+  if (matches(webServers.value)) return 'web'
+  if (matches(batchServers.value)) return 'batch'
+  if (matches(activeNowServers.value)) return 'active'
+  if (matches(issueServers.value)) return 'issues'
+  return 'custom'
+})
+
+const serverSelectValue = computed(() => {
+  if (selectedServers.value.length === 0) return ''
+  if (selectedServers.value.length === 1) return selectedServers.value[0]
+  return '__multi__'
+})
+
+function isServerChecked(name) {
+  return selectedServers.value.length === 0 || selectedServers.value.includes(name)
+}
+
+function presetBtnClass(active) {
+  return active
+    ? 'border-[#0A8F5C] bg-[#ECF7F1] text-[#077349] dark:border-[#52B667] dark:bg-[#173026] dark:text-[#72CA9B]'
+    : 'border-[#E2EDE7] bg-white text-[#4B6359] hover:border-[#0A8F5C]/50 hover:text-[#10221B] dark:border-[#1E332B] dark:bg-[#0F1B17] dark:text-[#98B3A7] dark:hover:text-[#EDF5F0]'
+}
+
+function selectServerPreset(preset) {
+  if (preset === 'all') {
+    selectedServers.value = []
+  } else if (preset === 'web') {
+    selectedServers.value = [...webServers.value]
+  } else if (preset === 'batch') {
+    selectedServers.value = [...batchServers.value]
+  } else if (preset === 'active') {
+    selectedServers.value = [...activeNowServers.value]
+  } else if (preset === 'issues') {
+    selectedServers.value = [...issueServers.value]
+  }
+}
+
+function handleServerDropdownChange(val) {
+  if (!val) {
+    selectedServers.value = []
+  } else if (val !== '__multi__') {
+    selectedServers.value = [val]
+  }
+}
+
+function focusAppFilter(appName) {
+  selectedApp.value = appName || ''
+  viewMode.value = 'table'
+  activeTab.value = 'latest'
 }
 
 const connectionBadge = computed(() => {
@@ -1499,125 +1665,13 @@ const kpiCards = computed(() => [
   }
 ])
 
-// Traffic window slicing + server synchronization
-const trafficWindowLabel = computed(() => (trafficWindowMin.value === 120 ? '2 hours' : `${trafficWindowMin.value} min`))
-
-const slicedTraffic = computed(() => {
-  const minutes = snapshot.value?.traffic?.minutes || []
-  const rawSeries = trafficSeries.value
-  const sliceCount = Math.min(minutes.length, trafficWindowMin.value)
-  const startIdx = Math.max(0, minutes.length - sliceCount)
-  const slicedMinutes = minutes.slice(startIdx)
-  const activeSeries = selectedServer.value
-    ? rawSeries.filter((s) => s.server_name === selectedServer.value)
-    : rawSeries
-  const slicedSeries = activeSeries.map((s) => ({
-    ...s,
-    counts: (s.counts || []).slice(startIdx)
-  }))
-  return { minutes: slicedMinutes, series: slicedSeries }
-})
-
-const windowStats = computed(() => {
-  const { minutes, series } = slicedTraffic.value
-  const totals = new Array(minutes.length).fill(0)
-  for (const s of series) {
-    s.counts.forEach((v, i) => {
-      totals[i] += Number(v || 0)
-    })
-  }
-  const totalRequests = totals.reduce((acc, v) => acc + v, 0)
-  const peakRpm = totals.length > 0 ? Math.max(...totals) : 0
-  const avgRpm = totals.length > 0 ? Number((totalRequests / totals.length).toFixed(1)) : 0
-  return { totalRequests, peakRpm, avgRpm }
-})
-
-function hexToRgba(hex, alpha) {
-  const clean = hex.replace('#', '')
-  const r = parseInt(clean.slice(0, 2), 16)
-  const g = parseInt(clean.slice(2, 4), 16)
-  const b = parseInt(clean.slice(4, 6), 16)
-  return `rgba(${r}, ${g}, ${b}, ${alpha})`
-}
-
-const trafficChartData = computed(() => {
-  const { minutes, series } = slicedTraffic.value
-  const isStacked = chartStyle.value === 'stacked'
-  return {
-    labels: minutes.map((m) => formatMinuteLabel(m)),
-    datasets: series.map((s) => {
-      const color = serverColor(s.server_name)
-      return {
-        label: s.server_name,
-        data: s.counts,
-        borderColor: color,
-        backgroundColor: isStacked ? hexToRgba(color, 0.55) : hexToRgba(color, 0.12),
-        borderWidth: isStacked ? 1.5 : 2,
-        fill: isStacked ? true : false,
-        tension: 0.28,
-        pointRadius: 0,
-        pointHoverRadius: 4,
-        pointHitRadius: 10
-      }
-    })
-  }
-})
-
-const trafficChartOptions = computed(() => {
-  const isDark = ui.dark
-  const isStacked = chartStyle.value === 'stacked'
-  const gridColor = isDark ? 'rgba(152, 179, 167, 0.12)' : 'rgba(16, 34, 27, 0.07)'
-  const tickColor = isDark ? '#98B3A7' : '#4B6359'
-  return {
-    interaction: { mode: 'index', intersect: false },
-    animation: { duration: 220 },
-    plugins: {
-      legend: { display: false },
-      tooltip: {
-        backgroundColor: isDark ? '#0B1411' : '#10221B',
-        titleColor: '#EDF5F0',
-        bodyColor: '#D8EBE0',
-        borderColor: '#0A8F5C',
-        borderWidth: 1,
-        padding: 10,
-        callbacks: {
-          footer(items) {
-            if (!items || items.length <= 1) return ''
-            const total = items.reduce((acc, item) => acc + Number(item.parsed?.y || 0), 0)
-            return `Total: ${total} req/min`
-          }
-        }
-      }
-    },
-    scales: {
-      x: {
-        grid: { display: false },
-        ticks: {
-          color: tickColor,
-          maxTicksLimit: 10,
-          autoSkip: true,
-          font: { size: 11 }
-        }
-      },
-      y: {
-        stacked: isStacked,
-        beginAtZero: true,
-        grid: { color: gridColor },
-        ticks: {
-          color: tickColor,
-          precision: 0,
-          font: { size: 11 }
-        }
-      }
-    }
-  }
-})
-
-// Filtering across all 6 buckets
-const hasActiveFilters = computed(() => Boolean(searchQuery.value.trim() || selectedApp.value || selectedServer.value))
+// Filtering across all 6 buckets (supports multi-server selection)
+const hasActiveFilters = computed(() =>
+  Boolean(searchQuery.value.trim() || selectedApp.value || selectedServers.value.length > 0)
+)
 
 function matchesFilters(row) {
-  if (selectedServer.value && row.server_name !== selectedServer.value) return false
+  if (selectedServers.value.length > 0 && !selectedServers.value.includes(row.server_name)) return false
   if (selectedApp.value && row.app_name !== selectedApp.value) return false
   const q = searchQuery.value.trim().toLowerCase()
   if (!q) return true
@@ -1738,7 +1792,7 @@ const sortedActiveRows = computed(() => {
 
 const visibleActiveRows = computed(() => sortedActiveRows.value.slice(0, visibleLimit.value))
 
-watch([activeTab, searchQuery, selectedApp, selectedServer], () => {
+watch([activeTab, searchQuery, selectedApp, selectedServers], () => {
   visibleLimit.value = 50
 })
 
@@ -1860,14 +1914,26 @@ function togglePause() {
   }
 }
 
+// Gene - Dec 26, 2026: Solo first server click from All, then allow multi-select toggling; last removal resets to All
 function toggleServerFilter(serverName) {
-  selectedServer.value = selectedServer.value === serverName ? '' : serverName
+  const current = selectedServers.value
+  if (current.length === 0) {
+    selectedServers.value = [serverName]
+    return
+  }
+  if (current.includes(serverName)) {
+    const next = current.filter((n) => n !== serverName)
+    selectedServers.value = next
+  } else {
+    const next = [...current, serverName]
+    selectedServers.value = next.length >= servers.value.length ? [] : next
+  }
 }
 
 function clearFilters() {
   searchQuery.value = ''
   selectedApp.value = ''
-  selectedServer.value = ''
+  selectedServers.value = []
 }
 
 function openBucketTab(tabKey) {

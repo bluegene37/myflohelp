@@ -1,4 +1,4 @@
-// Gene - Dec 26, 2026: Component tests for StudioBrokerMonitorView live feed, synchronized filtering, and inspector drawer
+// Gene - Dec 26, 2026: Component tests for StudioBrokerMonitorView multi-chart modes (Diff, Uptime, Load, Apps), multi-server picker, compare view, and inspector drawer
 import { flushPromises, mount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
@@ -12,7 +12,7 @@ const RouterLinkStub = {
 
 const StudioChartStub = {
   props: ['type', 'data', 'options', 'heightClass', 'ariaLabel'],
-  template: '<div class="studio-chart-stub" :data-datasets="data?.datasets?.length || 0"></div>'
+  template: '<div class="studio-chart-stub" :data-type="type" :data-datasets="data?.datasets?.length || 0" :data-points="data?.labels?.length || 0"></div>'
 }
 
 function makeSnapshot() {
@@ -57,6 +57,13 @@ function makeSnapshot() {
         avg_rpm: 24.0,
         total_window_requests: 2800,
         max_elapsed_sec: 22,
+        active_minutes: 4,
+        total_minutes: 4,
+        uptime_pct: 100.0,
+        last_active_minute: '2026-12-26T18:19:00',
+        silent_minutes_trailing: 0,
+        delta_rpm: 8,
+        trend_pct: 25.0,
         status: 'critical'
       },
       {
@@ -74,30 +81,42 @@ function makeSnapshot() {
         avg_rpm: 14.5,
         total_window_requests: 1400,
         max_elapsed_sec: 0,
+        active_minutes: 3,
+        total_minutes: 4,
+        uptime_pct: 75.0,
+        last_active_minute: '2026-12-26T18:19:00',
+        silent_minutes_trailing: 0,
+        delta_rpm: -4,
+        trend_pct: -12.5,
         status: 'critical'
       }
     ],
     traffic: {
-      minutes: ['2026-12-26T18:18:00', '2026-12-26T18:19:00'],
-      total_per_minute: [36, 48],
+      minutes: [
+        '2026-12-26T18:16:00',
+        '2026-12-26T18:17:00',
+        '2026-12-26T18:18:00',
+        '2026-12-26T18:19:00'
+      ],
+      total_per_minute: [14, 32, 44, 48],
       series: [
         {
           server_name: 'myfloweb19',
           server_fqdn: 'myfloweb19.myflo.enets.local',
-          counts: [22, 30],
-          total_requests: 52,
+          counts: [14, 18, 22, 30],
+          total_requests: 84,
           latest_rpm: 30,
           peak_rpm: 30,
-          avg_rpm: 26.0
+          avg_rpm: 21.0
         },
         {
           server_name: 'myflobatch3',
           server_fqdn: 'myflobatch3.myflo.enets.local',
-          counts: [14, 18],
-          total_requests: 32,
+          counts: [0, 14, 22, 18],
+          total_requests: 54,
           latest_rpm: 18,
-          peak_rpm: 18,
-          avg_rpm: 16.0
+          peak_rpm: 22,
+          avg_rpm: 13.5
         }
       ]
     },
@@ -189,7 +208,7 @@ describe('views/StudioBrokerMonitorView', () => {
     setActivePinia(createPinia())
   })
 
-  it('renders live KPIs, synchronizes server filtering with chart, and opens inspector with graceful 500 fallback', async () => {
+  it('switches across Traffic, Up/Down Diff, Server Uptime, Load Share, Top Apps, and Compare 2 Charts with host filtering', async () => {
     const requestedUrls = []
     vi.spyOn(api, 'apiRequest').mockImplementation(async (path) => {
       requestedUrls.push(path)
@@ -222,22 +241,65 @@ describe('views/StudioBrokerMonitorView', () => {
 
     expect(wrapper.text()).toContain('Broker Monitor')
     expect(wrapper.text()).toContain('Failures Detected')
-    expect(wrapper.text()).toContain('WaterBrothers')
-    expect(wrapper.text()).toContain('ETS-WA')
     expect(wrapper.find('.studio-chart-stub').attributes('data-datasets')).toBe('2')
 
-    // Click myfloweb19 chip to synchronize chart and tables to that server
-    const web19Chip = wrapper.findAll('button').find((b) => b.text().includes('myfloweb19') && b.text().includes('30/m'))
-    expect(web19Chip).toBeTruthy()
-    await web19Chip.trigger('click')
+    // Switch to Up / Down Diff chart and verify diverging bar chart + surge/drop badges
+    const diffTab = wrapper.findAll('button[role="tab"]').find((b) => b.text().includes('Up / Down Diff'))
+    expect(diffTab).toBeTruthy()
+    await diffTab.trigger('click')
+    await flushPromises()
+    expect(wrapper.find('.studio-chart-stub').attributes('data-type')).toBe('bar')
+    expect(wrapper.text()).toContain('Max +18')
+
+    // Switch diff sub-mode to This Hr vs Prev Hr
+    const periodBtn = wrapper.findAll('button').find((b) => b.text().includes('This Hr vs Prev Hr'))
+    await periodBtn.trigger('click')
+    await flushPromises()
+    expect(wrapper.text()).toContain('Comparing latest 2m vs previous 2m')
+
+    // Switch to Server Uptime Heartbeat timeline
+    const uptimeTab = wrapper.findAll('button[role="tab"]').find((b) => b.text().includes('Server Uptime'))
+    await uptimeTab.trigger('click')
+    await flushPromises()
+    expect(wrapper.text()).toContain('100% active')
+    expect(wrapper.text()).toContain('75% active')
+
+    // Switch to Load Share Doughnut
+    const loadTab = wrapper.findAll('button[role="tab"]').find((b) => b.text().includes('Load Share'))
+    await loadTab.trigger('click')
+    await flushPromises()
+    expect(wrapper.find('.studio-chart-stub').attributes('data-type')).toBe('bar')
+    const shareBtn = wrapper.findAll('button').find((b) => b.text().trim() === 'Fleet Share')
+    await shareBtn.trigger('click')
+    await flushPromises()
+    expect(wrapper.find('.studio-chart-stub').attributes('data-type')).toBe('doughnut')
+
+    // Switch back to Traffic and toggle Compare 2 Charts side-by-side mode
+    const trafficTab = wrapper.findAll('button[role="tab"]').find((b) => b.text().trim() === 'Traffic')
+    await trafficTab.trigger('click')
     await flushPromises()
 
+    const compareBtn = wrapper.findAll('button').find((b) => b.text().includes('Compare 2 Charts'))
+    await compareBtn.trigger('click')
+    await flushPromises()
+    expect(wrapper.text()).toContain('Chart A')
+    expect(wrapper.text()).toContain('Chart B')
+    expect(wrapper.findAll('.studio-chart-stub').length).toBe(2)
+
+    // Exit compare mode and select Web preset to synchronize chart + request workspace
+    const singleBtn = wrapper.findAll('button').find((b) => b.text().includes('Single Chart View'))
+    await singleBtn.trigger('click')
+    await flushPromises()
+
+    const webPreset = wrapper.findAll('button').find((b) => b.text().includes('Web (1)'))
+    await webPreset.trigger('click')
+    await flushPromises()
+    expect(wrapper.text()).toContain('1 of 2 selected')
     expect(wrapper.find('.studio-chart-stub').attributes('data-datasets')).toBe('1')
-    expect(wrapper.text()).toContain('Focused: myfloweb19')
     expect(wrapper.text()).toContain('WaterBrothers')
     expect(wrapper.text()).not.toContain('AutoBatchRequester')
 
-    // Click WaterBrothers row to open Inspector Drawer and verify graceful 500 fallback + diagnostic SQL
+    // Open Request & Engine Inspector Drawer and verify graceful 500 fallback + diagnostic SQL
     const wbRowBtn = wrapper.findAll('button').find((b) => b.text().includes('WaterBrothers') && b.text().includes('GetFormSummary'))
     await wbRowBtn.trigger('click')
     await flushPromises()

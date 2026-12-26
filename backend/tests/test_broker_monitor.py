@@ -243,13 +243,19 @@ def test_broker_monitor_snapshot_normalization_cache_and_stale_fallback(isolated
     assert summary["peak_rpm"] == 30
     assert summary["health_state"] == "critical"
 
-    # Space-padded FQDNs are trimmed cleanly
+    # Space-padded FQDNs are trimmed cleanly and uptime/delta metrics computed
     servers_by_name = {s["server_name"]: s for s in body1["servers"]}
     assert servers_by_name["myfloweb19"]["server_fqdn"] == "myfloweb19.myflo.enets.local"
     assert servers_by_name["myflobatch3"]["server_fqdn"] == "myflobatch3.myflo.enets.local"
     assert servers_by_name["myflobatch3"]["role"] == "batch"
     assert servers_by_name["myfloweb19"]["role"] == "web"
     assert servers_by_name["myfloweb19"]["failed"] == 1
+    assert servers_by_name["myfloweb19"]["active_minutes"] == 2
+    assert servers_by_name["myfloweb19"]["total_minutes"] == 2
+    assert servers_by_name["myfloweb19"]["uptime_pct"] == 100.0
+    assert servers_by_name["myfloweb19"]["delta_rpm"] == 8
+    assert servers_by_name["myfloweb19"]["silent_minutes_trailing"] == 0
+    assert servers_by_name["myfloweb19"]["trend_pct"] == 66.7
 
     # InProgress sorted longest elapsed first
     in_prog = body1["buckets"]["inProgress"]
