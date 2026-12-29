@@ -2,6 +2,11 @@
 
 Internal developer and admin release history for myFLO Help Center.
 
+## v1.2.46 (2026-12-29) `f7438ae`
+**fix: prevent fallback card flash during /help screen redirects**
+
+- [fix] fix: prevent fallback card flash during /help screen redirects
+
 ## v1.2.45 (2026-12-29) `741cad1`
 **fix: eliminate SQLite write-lock timeouts during Database Map scans**
 

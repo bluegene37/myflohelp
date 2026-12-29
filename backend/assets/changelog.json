@@ -2,6 +2,22 @@
   "schema_version": 1,
   "releases": [
     {
+      "version": "1.2.46",
+      "title": "fix: prevent fallback card flash during /help screen redirects",
+      "release_date": "2026-12-29",
+      "commit_sha": "f7438ae",
+      "entry_type": "release",
+      "summary": "",
+      "deploy_notes": "",
+      "changes": [
+        {
+          "tag": "fix",
+          "text": "fix: prevent fallback card flash during /help screen redirects"
+        }
+      ],
+      "build_number": 59
+    },
+    {
       "version": "1.2.45",
       "title": "fix: eliminate SQLite write-lock timeouts during Database Map scans",
       "release_date": "2026-12-29",
