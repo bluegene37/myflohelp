@@ -539,17 +539,22 @@ const router = useRouter()
 const route = useRoute()
 const mobileOpen = ref(false)
 // Gene - Dec, 22, 2026: collapse sidebar on Database Map, expand on other menus, and allow manual toggle
+// Gene - Dec 29, 2026: auto-collapse only on Database Map and preserve user expand/collapse state on all other pages
 const sidebarCollapsed = ref(false)
+const autoCollapsedBySchemaMap = ref(false)
 
 watch(
   () => route.name,
   (name) => {
-    // Gene - Dec 26, 2026: Also auto-collapse sidebar on Broker Monitor for wide chart and table layouts
-    // Gene - Dec 29, 2026: Auto-collapse sidebar on API Reference for split master-detail endpoint view
-    sidebarCollapsed.value =
-      name === 'studio-schema-map' ||
-      name === 'studio-broker-monitor' ||
-      name === 'studio-api-catalog'
+    if (name === 'studio-schema-map') {
+      if (!sidebarCollapsed.value) {
+        autoCollapsedBySchemaMap.value = true
+      }
+      sidebarCollapsed.value = true
+    } else if (autoCollapsedBySchemaMap.value) {
+      sidebarCollapsed.value = false
+      autoCollapsedBySchemaMap.value = false
+    }
     // Gene - Dec 27, 2026: Poll broker alerts in background when away from Broker Monitor, pause when Broker Monitor owns polling
     if (auth.hasMenu('broker_monitor')) {
       if (name === 'studio-broker-monitor') {
@@ -583,6 +588,8 @@ function openBrokerMonitorFromAlert() {
 }
 
 function toggleSidebarCollapsed() {
+  // Gene - Dec 29, 2026: Clear Database Map auto-collapse flag on manual toggle so user preference sticks across other pages
+  autoCollapsedBySchemaMap.value = false
   sidebarCollapsed.value = !sidebarCollapsed.value
 }
 
@@ -780,6 +787,8 @@ function groupTooltip(group) {
 
 function toggleGroup(key) {
   if (sidebarCollapsed.value && !mobileOpen.value) {
+    // Gene - Dec 29, 2026: Clear Database Map auto-collapse flag when expanding from a collapsed rail group click
+    autoCollapsedBySchemaMap.value = false
     sidebarCollapsed.value = false
     openGroups.value = { ...openGroups.value, [key]: true }
     saveOpenGroups()

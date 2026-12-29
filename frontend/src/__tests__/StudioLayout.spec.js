@@ -186,8 +186,9 @@ describe('components/layout/StudioLayout', () => {
     devMount.wrapper.unmount()
   })
 
-  it('expands a collapsed desktop sidebar when clicking a parent group icon', async () => {
-    const { wrapper } = await mountStudioAt('/studio/broker-monitor', {
+  // Gene - Dec 29, 2026: Verify only Database Map auto-collapses sidebar while Broker Monitor and API Reference stay expanded
+  it('auto-collapses only on Database Map and keeps sidebar expanded on other Studio pages', async () => {
+    const { wrapper, router } = await mountStudioAt('/studio/schema-map', {
       full_name: 'Admin User',
       role: 'admin',
       is_super_admin: true,
@@ -195,9 +196,22 @@ describe('components/layout/StudioLayout', () => {
       permissions: {}
     })
 
-    // Broker Monitor auto-collapses the desktop sidebar
-    const collapseToggle = wrapper.find('button[aria-label="Expand sidebar"]')
-    expect(collapseToggle.exists()).toBe(true)
+    // Database Map auto-collapses the desktop sidebar
+    expect(wrapper.find('button[aria-label="Expand sidebar"]').exists()).toBe(true)
+
+    // Navigating away from Database Map to API Reference or Broker Monitor restores the expanded sidebar
+    await router.push('/studio/api-catalog')
+    await flushPromises()
+    expect(wrapper.find('button[aria-label="Collapse sidebar"]').exists()).toBe(true)
+
+    await router.push('/studio/broker-monitor')
+    await flushPromises()
+    expect(wrapper.find('button[aria-label="Collapse sidebar"]').exists()).toBe(true)
+
+    // Returning to Database Map auto-collapses again, and clicking a parent group expands it
+    await router.push('/studio/schema-map')
+    await flushPromises()
+    expect(wrapper.find('button[aria-label="Expand sidebar"]').exists()).toBe(true)
 
     const logsBtn = wrapper.find('nav button[aria-label="Logs"]')
     await logsBtn.trigger('click')
