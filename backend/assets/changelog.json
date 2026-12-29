@@ -2,6 +2,22 @@
   "schema_version": 1,
   "releases": [
     {
+      "version": "1.2.43",
+      "title": "feat: add categorized developer API Reference with C# controller scanner and full params",
+      "release_date": "2026-12-29",
+      "commit_sha": "0e7be21",
+      "entry_type": "release",
+      "summary": "",
+      "deploy_notes": "",
+      "changes": [
+        {
+          "tag": "feature",
+          "text": "feat: add categorized developer API Reference with C# controller scanner and full params"
+        }
+      ],
+      "build_number": 56
+    },
+    {
       "version": "1.2.42",
       "title": "feat: add browser sound, Chrome notifications, top-bar Alert Pill, and Cause Drawer",
       "release_date": "2026-12-26",

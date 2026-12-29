@@ -2,6 +2,11 @@
 
 Internal developer and admin release history for myFLO Help Center.
 
+## v1.2.43 (2026-12-29) `0e7be21`
+**feat: add categorized developer API Reference with C# controller scanner and full params**
+
+- [feature] feat: add categorized developer API Reference with C# controller scanner and full params
+
 ## v1.2.42 (2026-12-26) `7337bca`
 **feat: add browser sound, Chrome notifications, top-bar Alert Pill, and Cause Drawer**
 
