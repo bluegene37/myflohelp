@@ -2,6 +2,11 @@
 
 Internal developer and admin release history for myFLO Help Center.
 
+## v1.2.45 (2026-12-29) `741cad1`
+**fix: eliminate SQLite write-lock timeouts during Database Map scans**
+
+- [fix] fix: eliminate SQLite write-lock timeouts during Database Map scans
+
 ## v1.2.44 (2026-12-29) `eebe064`
 **fix: auto-collapse Studio sidebar only on Database Map**
 
