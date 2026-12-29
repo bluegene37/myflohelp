@@ -108,6 +108,8 @@ class Settings(BaseSettings):
     myflo_broker_monitor_url: str = "http://192.168.100.70:58801"
     myflo_broker_monitor_timeout_sec: int = 8
     myflo_broker_monitor_cache_ttl_sec: int = 5
+    # Gene - Dec 29, 2026: Optional default C# MyfloAPI source directory for live API Reference scans
+    myflo_api_source_dir: str = ""
 
     _jwt_secret_is_ephemeral: bool = PrivateAttr(default=False)
 

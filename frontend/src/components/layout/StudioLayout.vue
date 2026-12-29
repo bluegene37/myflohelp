@@ -483,6 +483,8 @@ import {
   // Gene - Dec, 23, 2026: Icon for Dev Playbook menu item
   BookMarked,
   BookOpen,
+  // Gene - Dec 29, 2026: Icon for developer API Reference menu item
+  Code2,
   ChevronDown,
   Cpu,
   // Gene - Dec 19, 2026: Icon for Database Map menu item
@@ -543,7 +545,11 @@ watch(
   () => route.name,
   (name) => {
     // Gene - Dec 26, 2026: Also auto-collapse sidebar on Broker Monitor for wide chart and table layouts
-    sidebarCollapsed.value = name === 'studio-schema-map' || name === 'studio-broker-monitor'
+    // Gene - Dec 29, 2026: Auto-collapse sidebar on API Reference for split master-detail endpoint view
+    sidebarCollapsed.value =
+      name === 'studio-schema-map' ||
+      name === 'studio-broker-monitor' ||
+      name === 'studio-api-catalog'
     // Gene - Dec 27, 2026: Poll broker alerts in background when away from Broker Monitor, pause when Broker Monitor owns polling
     if (auth.hasMenu('broker_monitor')) {
       if (name === 'studio-broker-monitor') {
@@ -681,7 +687,9 @@ const navEntries = computed(() => {
       children: [
         { key: 'broker_monitor', path: '/studio/broker-monitor', to: '/studio/broker-monitor', label: 'Broker Monitor', icon: Server, badge: brokerAlerts.counts.total, menuKey: 'broker_monitor' },
         { key: 'schema_map', path: '/studio/schema-map', to: '/studio/schema-map', label: 'Database Map', icon: Database, menuKey: 'schema_map' },
-        { key: 'dev_playbook', path: '/studio/dev-playbook', to: '/studio/dev-playbook', label: 'Dev Playbook', icon: BookMarked, menuKey: 'dev_playbook' }
+        { key: 'dev_playbook', path: '/studio/dev-playbook', to: '/studio/dev-playbook', label: 'Dev Playbook', icon: BookMarked, menuKey: 'dev_playbook' },
+        // Gene - Dec 29, 2026: Developer API Reference submenu item
+        { key: 'api_catalog', path: '/studio/api-catalog', to: '/studio/api-catalog', label: 'API Reference', icon: Code2, menuKey: 'api_catalog' }
       ]
     },
     {

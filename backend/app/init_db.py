@@ -8,7 +8,8 @@ from .auth import hash_password
 from .config import ENV_ONLY_SECRET_KEYS, get_settings
 # from .database import db_session, init_schema, save_article_content_and_sync, utc_now_iso
 # Gene - Dec, 25, 2026: rebuild dev_playbook_fts after seeding built-in playbook entries
-from .database import db_session, init_schema, rebuild_dev_playbook_fts, save_article_content_and_sync, utc_now_iso
+# Gene - Dec 29, 2026: rebuild api_catalog_fts after seeding built-in API Reference endpoints
+from .database import db_session, init_schema, rebuild_api_catalog_fts, rebuild_dev_playbook_fts, save_article_content_and_sync, utc_now_iso
 from .permissions import DEFAULT_ACCESS_LEVELS, fallback_level_slug_for_role
 from .services.email_service import seed_default_email_templates
 # Gene - Dec, 25, 2026: mark interrupted background jobs as failed on DB startup
@@ -616,6 +617,31 @@ def initialize_database(seed_welcome: bool = True) -> None:
                     (json.dumps(lvl_menus), now, lvl_row["id"]),
                 )
 
+        # Gene - Dec 29, 2026: Non-destructively backfill api_catalog menu and manage permission onto existing admin and developer levels
+        for lvl_row in conn.execute(
+            "SELECT id, menus_json, permissions_json FROM access_levels WHERE slug IN ('admin', 'developer')"
+        ).fetchall():
+            try:
+                lvl_menus = json.loads(lvl_row["menus_json"] or "{}")
+            except json.JSONDecodeError:
+                lvl_menus = {}
+            try:
+                lvl_perms = json.loads(lvl_row["permissions_json"] or "{}")
+            except json.JSONDecodeError:
+                lvl_perms = {}
+            changed = False
+            if "api_catalog" not in lvl_menus:
+                lvl_menus["api_catalog"] = True
+                changed = True
+            if "api_catalog.manage" not in lvl_perms:
+                lvl_perms["api_catalog.manage"] = True
+                changed = True
+            if changed:
+                conn.execute(
+                    "UPDATE access_levels SET menus_json = ?, permissions_json = ?, updated_at = ? WHERE id = ?",
+                    (json.dumps(lvl_menus), json.dumps(lvl_perms), now, lvl_row["id"]),
+                )
+
         # Gene - Dec 12, 2026: Seed default admin user if no users exist yet
         user_count = conn.execute("SELECT COUNT(*) FROM users").fetchone()[0]
         admin_id = None
@@ -751,6 +777,9 @@ def initialize_database(seed_welcome: bool = True) -> None:
 
         # Gene - Dec, 23, 2026: Seed built-in Dev Playbook items once on fresh installs
         seed_default_dev_playbook(conn, now, admin_id)
+
+        # Gene - Dec 29, 2026: Seed built-in myFLO API Reference catalog from versioned JSON asset
+        seed_default_api_catalog(conn, now, admin_id)
 
         # Gene - Dec, 25, 2026: fail any queued/running background jobs left over from a prior process
         fail_stale_jobs(conn)
@@ -1065,6 +1094,158 @@ def seed_default_dev_playbook(
     )
     # Gene - Dec, 25, 2026: keep dev_playbook_fts populated after seeding/updating built-in playbook entries
     rebuild_dev_playbook_fts(conn)
+    return {"seeded": seeded, "updated": updated, "existing": existing_count, "skipped": False}
+
+
+# Gene - Dec 29, 2026: Load and seed built-in myFLO API Reference endpoints from JSON asset
+API_CATALOG_SEED_FILE = Path(__file__).resolve().parents[1] / "assets" / "api_catalog_seed.json"
+API_CATALOG_SEED_VERSION_KEY = "api_catalog_seed_version"
+
+
+def seed_default_api_catalog(
+    conn,
+    now: str,
+    admin_id: int | None = None,
+    only_missing: bool = False,
+) -> dict[str, int | bool]:
+    """Insert built-in API Reference endpoints by seed version, or restore missing defaults."""
+    if not API_CATALOG_SEED_FILE.is_file():
+        return {"seeded": 0, "updated": 0, "existing": 0, "skipped": True}
+
+    raw = json.loads(API_CATALOG_SEED_FILE.read_text(encoding="utf-8"))
+    seed_version = int(raw.get("version") or 1) if isinstance(raw, dict) else 1
+    stored_version = 0
+
+    if not only_missing:
+        ver_row = conn.execute(
+            "SELECT value FROM app_settings WHERE key = ?",
+            (API_CATALOG_SEED_VERSION_KEY,),
+        ).fetchone()
+        if ver_row and str(ver_row["value"] or "").strip().isdigit():
+            stored_version = int(str(ver_row["value"]).strip())
+        if stored_version >= seed_version:
+            return {"seeded": 0, "updated": 0, "existing": 0, "skipped": True}
+
+    items = raw.get("items") if isinstance(raw, dict) else []
+    if not isinstance(items, list):
+        items = []
+
+    seeded = 0
+    updated = 0
+    existing_count = 0
+
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        slug = str(item.get("slug") or "").strip()
+        route = str(item.get("route") or "").strip()
+        title = str(item.get("title") or "").strip()
+        if not slug or not route or not title:
+            continue
+
+        found = conn.execute(
+            "SELECT id, is_builtin, is_custom_edited FROM api_catalog_endpoints WHERE slug = ?",
+            (slug,),
+        ).fetchone()
+
+        params_json = json.dumps(item.get("params") if isinstance(item.get("params"), list) else [])
+        body_fields_json = json.dumps(item.get("body_fields") if isinstance(item.get("body_fields"), list) else [])
+        status_codes_json = json.dumps(item.get("status_codes") if isinstance(item.get("status_codes"), list) else [200])
+        tags_json = json.dumps(item.get("tags") if isinstance(item.get("tags"), list) else [])
+
+        if found:
+            if not only_missing and bool(found["is_builtin"]) and not bool(found["is_custom_edited"]):
+                conn.execute(
+                    """
+                    UPDATE api_catalog_endpoints
+                    SET http_method = ?, route = ?, title = ?, category = ?, api_group = ?,
+                        controller_name = ?, action_name = ?, source_file = ?, auth_mode = ?,
+                        summary = ?, usage_notes = ?, params_json = ?, body_schema_name = ?,
+                        body_fields_json = ?, sample_request = ?, response_shape = ?,
+                        status_codes_json = ?, curl_example = ?, tags_json = ?,
+                        is_deprecated = ?, updated_at = ?
+                    WHERE id = ?
+                    """,
+                    (
+                        str(item.get("http_method") or "GET").upper(),
+                        route,
+                        title,
+                        str(item.get("category") or "system-diagnostics"),
+                        str(item.get("api_group") or "v2"),
+                        str(item.get("controller_name") or ""),
+                        str(item.get("action_name") or ""),
+                        str(item.get("source_file") or ""),
+                        str(item.get("auth_mode") or "jwt"),
+                        str(item.get("summary") or ""),
+                        str(item.get("usage_notes") or ""),
+                        params_json,
+                        str(item.get("body_schema_name") or ""),
+                        body_fields_json,
+                        str(item.get("sample_request") or ""),
+                        str(item.get("response_shape") or ""),
+                        status_codes_json,
+                        str(item.get("curl_example") or ""),
+                        tags_json,
+                        1 if item.get("is_deprecated") else 0,
+                        now,
+                        int(found["id"]),
+                    ),
+                )
+                updated += 1
+            else:
+                existing_count += 1
+            continue
+
+        conn.execute(
+            """
+            INSERT INTO api_catalog_endpoints (
+                slug, http_method, route, title, category, api_group,
+                controller_name, action_name, source_file, auth_mode,
+                summary, usage_notes, params_json, body_schema_name,
+                body_fields_json, sample_request, response_shape,
+                status_codes_json, curl_example, tags_json,
+                is_deprecated, is_builtin, is_custom_edited,
+                created_by, created_by_name, updated_by, updated_by_name,
+                created_at, updated_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 0, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                slug,
+                str(item.get("http_method") or "GET").upper(),
+                route,
+                title,
+                str(item.get("category") or "system-diagnostics"),
+                str(item.get("api_group") or "v2"),
+                str(item.get("controller_name") or ""),
+                str(item.get("action_name") or ""),
+                str(item.get("source_file") or ""),
+                str(item.get("auth_mode") or "jwt"),
+                str(item.get("summary") or ""),
+                str(item.get("usage_notes") or ""),
+                params_json,
+                str(item.get("body_schema_name") or ""),
+                body_fields_json,
+                str(item.get("sample_request") or ""),
+                str(item.get("response_shape") or ""),
+                status_codes_json,
+                str(item.get("curl_example") or ""),
+                tags_json,
+                1 if item.get("is_deprecated") else 0,
+                admin_id,
+                "Built-in Seed",
+                admin_id,
+                "Built-in Seed",
+                now,
+                now,
+            ),
+        )
+        seeded += 1
+
+    conn.execute(
+        "INSERT OR REPLACE INTO app_settings (key, value, updated_at) VALUES (?, ?, ?)",
+        (API_CATALOG_SEED_VERSION_KEY, str(seed_version), now),
+    )
+    rebuild_api_catalog_fts(conn)
     return {"seeded": seeded, "updated": updated, "existing": existing_count, "skipped": False}
 
 

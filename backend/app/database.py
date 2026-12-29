@@ -831,6 +831,62 @@ CREATE INDEX IF NOT EXISTS idx_background_jobs_user ON background_jobs(created_b
 CREATE INDEX IF NOT EXISTS idx_media_assets_storage_path ON media_assets(storage_path);
 CREATE INDEX IF NOT EXISTS idx_revisions_created ON article_revisions(created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_schema_table_usages_prog_mode ON schema_table_usages(scan_id, program_id, access_mode);
+
+-- Gene - Dec 29, 2026: Categorized developer API Reference endpoints and FTS5 search index
+CREATE TABLE IF NOT EXISTS api_catalog_endpoints (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    slug TEXT NOT NULL UNIQUE,
+    http_method TEXT NOT NULL DEFAULT 'GET',
+    route TEXT NOT NULL,
+    title TEXT NOT NULL,
+    category TEXT NOT NULL DEFAULT 'system-diagnostics',
+    api_group TEXT NOT NULL DEFAULT 'v2',
+    controller_name TEXT NOT NULL DEFAULT '',
+    action_name TEXT NOT NULL DEFAULT '',
+    source_file TEXT NOT NULL DEFAULT '',
+    auth_mode TEXT NOT NULL DEFAULT 'jwt',
+    summary TEXT NOT NULL DEFAULT '',
+    usage_notes TEXT NOT NULL DEFAULT '',
+    params_json TEXT NOT NULL DEFAULT '[]',
+    body_schema_name TEXT NOT NULL DEFAULT '',
+    body_fields_json TEXT NOT NULL DEFAULT '[]',
+    sample_request TEXT NOT NULL DEFAULT '',
+    response_shape TEXT NOT NULL DEFAULT '',
+    status_codes_json TEXT NOT NULL DEFAULT '[200]',
+    curl_example TEXT NOT NULL DEFAULT '',
+    tags_json TEXT NOT NULL DEFAULT '[]',
+    is_deprecated INTEGER NOT NULL DEFAULT 0,
+    is_builtin INTEGER NOT NULL DEFAULT 0,
+    is_custom_edited INTEGER NOT NULL DEFAULT 0,
+    created_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    created_by_name TEXT NOT NULL DEFAULT '',
+    updated_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    updated_by_name TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    edit_version INTEGER NOT NULL DEFAULT 1
+);
+
+CREATE INDEX IF NOT EXISTS idx_api_catalog_category ON api_catalog_endpoints(category, api_group, route);
+CREATE INDEX IF NOT EXISTS idx_api_catalog_group ON api_catalog_endpoints(api_group, http_method, route);
+CREATE INDEX IF NOT EXISTS idx_api_catalog_controller ON api_catalog_endpoints(controller_name);
+CREATE INDEX IF NOT EXISTS idx_api_catalog_route ON api_catalog_endpoints(route, http_method);
+
+CREATE VIRTUAL TABLE IF NOT EXISTS api_catalog_fts USING fts5(
+    endpoint_id UNINDEXED,
+    title,
+    http_method,
+    route,
+    category,
+    api_group,
+    controller_name,
+    summary,
+    usage_notes,
+    params_text,
+    body_fields_text,
+    tags,
+    tokenize='porter unicode61'
+);
 """
 
 
@@ -967,6 +1023,92 @@ def init_schema(conn: sqlite3.Connection) -> None:
     pb_fts_count = conn.execute("SELECT COUNT(*) FROM dev_playbook_fts").fetchone()[0]
     if pb_count > 0 and pb_fts_count == 0:
         rebuild_dev_playbook_fts(conn)
+    # Gene - Dec 29, 2026: Backfill api_catalog_fts if endpoints exist without FTS rows
+    api_count = conn.execute("SELECT COUNT(*) FROM api_catalog_endpoints").fetchone()[0]
+    api_fts_count = conn.execute("SELECT COUNT(*) FROM api_catalog_fts").fetchone()[0]
+    if api_count > 0 and api_fts_count == 0:
+        rebuild_api_catalog_fts(conn)
+
+
+def _flatten_api_fields_text(fields: list) -> str:
+    """Flatten nested API body fields into searchable plain text."""
+    parts: list[str] = []
+    for f in fields:
+        if not isinstance(f, dict):
+            continue
+        parts.append(str(f.get("name") or ""))
+        parts.append(str(f.get("type") or ""))
+        parts.append(str(f.get("description") or ""))
+        nested = f.get("fields")
+        if isinstance(nested, list) and nested:
+            parts.append(_flatten_api_fields_text(nested))
+    return " ".join(p for p in parts if p)
+
+
+def sync_api_catalog_fts(conn: sqlite3.Connection, endpoint_id: int) -> None:
+    """Refresh FTS5 search entry for a single API Reference endpoint."""
+    conn.execute("DELETE FROM api_catalog_fts WHERE endpoint_id = ?", (str(endpoint_id),))
+    row = conn.execute(
+        """
+        SELECT id, title, http_method, route, category, api_group, controller_name,
+               action_name, summary, usage_notes, params_json, body_schema_name,
+               body_fields_json, tags_json
+        FROM api_catalog_endpoints WHERE id = ?
+        """,
+        (endpoint_id,),
+    ).fetchone()
+    if not row:
+        return
+    try:
+        params = json.loads(row["params_json"] or "[]")
+    except json.JSONDecodeError:
+        params = []
+    try:
+        body_fields = json.loads(row["body_fields_json"] or "[]")
+    except json.JSONDecodeError:
+        body_fields = []
+    try:
+        tags = json.loads(row["tags_json"] or "[]")
+    except json.JSONDecodeError:
+        tags = []
+
+    params_text = " ".join(
+        f"{p.get('name', '')} {p.get('in', '')} {p.get('type', '')} {p.get('description', '')}"
+        for p in params
+        if isinstance(p, dict)
+    )
+    body_text = f"{row['body_schema_name'] or ''} {_flatten_api_fields_text(body_fields if isinstance(body_fields, list) else [])}".strip()
+    controller_text = f"{row['controller_name'] or ''} {row['action_name'] or ''}".strip()
+
+    conn.execute(
+        """
+        INSERT INTO api_catalog_fts (
+            endpoint_id, title, http_method, route, category, api_group,
+            controller_name, summary, usage_notes, params_text, body_fields_text, tags
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """,
+        (
+            str(endpoint_id),
+            row["title"] or "",
+            row["http_method"] or "",
+            row["route"] or "",
+            row["category"] or "",
+            row["api_group"] or "",
+            controller_text,
+            row["summary"] or "",
+            row["usage_notes"] or "",
+            params_text,
+            body_text,
+            " ".join(str(t) for t in tags),
+        ),
+    )
+
+
+def rebuild_api_catalog_fts(conn: sqlite3.Connection) -> None:
+    """Rebuild api_catalog_fts for all API Reference endpoints."""
+    conn.execute("DELETE FROM api_catalog_fts")
+    for r in conn.execute("SELECT id FROM api_catalog_endpoints").fetchall():
+        sync_api_catalog_fts(conn, int(r["id"]))
 
 
 def sync_dev_playbook_fts(conn: sqlite3.Connection, item_id: int) -> None:

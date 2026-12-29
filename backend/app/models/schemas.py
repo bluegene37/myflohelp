@@ -432,3 +432,86 @@ class DevPlaybookSubtaskUpdateRequest(BaseModel):
     command_hint: str | None = Field(default=None, max_length=1500)
     is_done: bool | None = None
     sort_order: int | None = None
+
+
+# Gene - Dec 29, 2026: Schemas for developer API Reference endpoints, parameters, and C# controller scans
+ApiHttpMethodType = Literal["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS", "SIGNALR"]
+ApiGroupType = Literal["v1", "v2", "v2-offline", "v2-scheduler", "signalr", "custom"]
+ApiAuthModeType = Literal["jwt", "custom_auth", "anonymous"]
+ApiParamInType = Literal["header", "route", "query", "body", "form", "hub_arg"]
+
+
+class ApiParamInput(BaseModel):
+    name: str = Field(min_length=1, max_length=140)
+    param_in: ApiParamInType = Field(default="query", alias="in")
+    type: str = Field(default="string", max_length=120)
+    required: bool = False
+    default: str = Field(default="", max_length=200)
+    description: str = Field(default="", max_length=1000)
+
+    model_config = {"populate_by_name": True}
+
+
+class ApiBodyFieldInput(BaseModel):
+    name: str = Field(min_length=1, max_length=140)
+    cs_name: str = Field(default="", max_length=140)
+    type: str = Field(default="string", max_length=120)
+    required: bool = False
+    nullable: bool = False
+    default: str = Field(default="", max_length=200)
+    description: str = Field(default="", max_length=1000)
+    fields: list[dict] = Field(default_factory=list)
+
+
+class ApiCatalogCreateRequest(BaseModel):
+    http_method: ApiHttpMethodType = "GET"
+    route: str = Field(min_length=1, max_length=300)
+    title: str = Field(min_length=1, max_length=200)
+    slug: str | None = Field(default=None, max_length=140)
+    category: str = Field(default="system-diagnostics", max_length=80)
+    api_group: ApiGroupType = "v2"
+    controller_name: str = Field(default="", max_length=120)
+    action_name: str = Field(default="", max_length=120)
+    source_file: str = Field(default="", max_length=260)
+    auth_mode: ApiAuthModeType = "jwt"
+    summary: str = Field(default="", max_length=1000)
+    usage_notes: str = Field(default="", max_length=4000)
+    params: list[ApiParamInput] = Field(default_factory=list)
+    body_schema_name: str = Field(default="", max_length=140)
+    body_fields: list[ApiBodyFieldInput] = Field(default_factory=list)
+    sample_request: str = Field(default="", max_length=30000)
+    response_shape: str = Field(default="JSON response", max_length=300)
+    status_codes: list[int] = Field(default_factory=lambda: [200])
+    curl_example: str = Field(default="", max_length=12000)
+    tags: list[str] = Field(default_factory=list)
+    is_deprecated: bool = False
+
+
+class ApiCatalogUpdateRequest(BaseModel):
+    http_method: ApiHttpMethodType | None = None
+    route: str | None = Field(default=None, min_length=1, max_length=300)
+    title: str | None = Field(default=None, min_length=1, max_length=200)
+    slug: str | None = Field(default=None, max_length=140)
+    category: str | None = Field(default=None, max_length=80)
+    api_group: ApiGroupType | None = None
+    controller_name: str | None = Field(default=None, max_length=120)
+    action_name: str | None = Field(default=None, max_length=120)
+    source_file: str | None = Field(default=None, max_length=260)
+    auth_mode: ApiAuthModeType | None = None
+    summary: str | None = Field(default=None, max_length=1000)
+    usage_notes: str | None = Field(default=None, max_length=4000)
+    params: list[ApiParamInput] | None = None
+    body_schema_name: str | None = Field(default=None, max_length=140)
+    body_fields: list[ApiBodyFieldInput] | None = None
+    sample_request: str | None = Field(default=None, max_length=30000)
+    response_shape: str | None = Field(default=None, max_length=300)
+    status_codes: list[int] | None = None
+    curl_example: str | None = Field(default=None, max_length=12000)
+    tags: list[str] | None = None
+    is_deprecated: bool | None = None
+    expected_version: int | None = None
+
+
+class ApiCatalogScanRequest(BaseModel):
+    source_dir: str = Field(min_length=1, max_length=500)
+    overwrite_custom_edits: bool = False

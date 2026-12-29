@@ -30,6 +30,7 @@ function makeTestRouter() {
           { path: 'broker-monitor', name: 'studio-broker-monitor', component: Dummy },
           { path: 'schema-map', name: 'studio-schema-map', component: Dummy },
           { path: 'dev-playbook', name: 'studio-dev-playbook', component: Dummy },
+          { path: 'api-catalog', name: 'studio-api-catalog', component: Dummy },
           { path: 'audit-logs', name: 'studio-audit-logs', component: Dummy },
           { path: 'release-notes', name: 'studio-release-notes', component: Dummy },
           { path: 'access', name: 'studio-access', component: Dummy },
@@ -170,11 +171,14 @@ describe('components/layout/StudioLayout', () => {
       menus: {
         dashboard: true,
         articles: true,
+        api_catalog: true,
         release_notes: true
       },
       permissions: {}
     })
     const devNav = devMount.wrapper.find('nav')
+    expect(devNav.find('button[aria-label="Tools & Ops"]').exists()).toBe(true)
+    expect(devNav.find('a[aria-label="API Reference"]').exists()).toBe(true)
     expect(devNav.find('button[aria-label="Logs"]').exists()).toBe(true)
     expect(devNav.find('a[aria-label="Release Changelogs"]').exists()).toBe(true)
     expect(devNav.find('a[aria-label="Audit Logs"]').exists()).toBe(false)

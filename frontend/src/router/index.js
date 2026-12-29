@@ -38,6 +38,8 @@ const StudioWorkflowsView = () => import('@/views/StudioWorkflowsView.vue')
 const StudioSchemaMapView = () => import('@/views/StudioSchemaMapView.vue')
 // Gene - Dec, 23, 2026: Lazy-load developer and admin Dev Playbook view
 const StudioDevPlaybookView = () => import('@/views/StudioDevPlaybookView.vue')
+// Gene - Dec 29, 2026: Lazy-load developer and admin API Reference view
+const StudioApiCatalogView = () => import('@/views/StudioApiCatalogView.vue')
 // Gene - Dec 22, 2026: Lazy-load developer and admin Release Notes & Changelog view
 const StudioReleaseNotesView = () => import('@/views/StudioReleaseNotesView.vue')
 // Gene - Dec 26, 2026: Lazy-load live Broker Monitor view
@@ -70,6 +72,8 @@ const routes = [
       { path: 'schema-map', name: 'studio-schema-map', component: StudioSchemaMapView, meta: { menuKey: 'schema_map' } },
       // Gene - Dec, 23, 2026: Dev Playbook route guarded by dev_playbook menu key
       { path: 'dev-playbook', name: 'studio-dev-playbook', component: StudioDevPlaybookView, meta: { menuKey: 'dev_playbook' } },
+      // Gene - Dec 29, 2026: Developer API Reference route guarded by api_catalog menu key
+      { path: 'api-catalog', name: 'studio-api-catalog', component: StudioApiCatalogView, meta: { menuKey: 'api_catalog' } },
       // Gene - Dec 26, 2026: Live Broker Monitor route guarded by broker_monitor menu key
       { path: 'broker-monitor', name: 'studio-broker-monitor', component: StudioBrokerMonitorView, meta: { menuKey: 'broker_monitor' } },
       { path: 'editor/:id?', name: 'studio-editor', component: StudioEditorView, meta: { permission: 'articles.create_edit' } },

@@ -50,6 +50,13 @@ MENU_CATALOG: list[dict[str, Any]] = [
         "description": "Developer standards, runbook flows with sub-tasks, SQL/code snippets, QA checklists, and tools.",
         "super_admin_only": False,
     },
+    # Gene - Dec 29, 2026: Developer and admin API Reference menu for categorized myFLO API endpoints and parameters
+    {
+        "key": "api_catalog",
+        "label": "API Reference",
+        "description": "Categorized myFLO API endpoints (V1, V2, Offline, Scheduler, SignalR) with usage notes and all parameters.",
+        "super_admin_only": False,
+    },
     # Gene - Dec 26, 2026: Live uniPaaS Broker Monitor menu enabled for all Studio staff access levels
     {
         "key": "broker_monitor",
@@ -275,6 +282,14 @@ PERMISSION_CATALOG: list[dict[str, Any]] = [
         "description": "Create, edit, pin, delete, and update sub-tasks in the developer playbook.",
         "super_admin_only": False,
     },
+    # Gene - Dec 29, 2026: Permission to edit, scan, and import/export endpoints in API Reference
+    {
+        "key": "api_catalog.manage",
+        "group": "Developer & Releases",
+        "label": "Manage & Scan API Reference",
+        "description": "Add, edit, delete, scan C# controllers, and import/export API Reference endpoints.",
+        "super_admin_only": False,
+    },
 ]
 
 AUDIENCE_CATALOG: list[dict[str, Any]] = [
@@ -437,9 +452,10 @@ DEFAULT_ACCESS_LEVELS: list[dict[str, Any]] = [
         # ),
         # Gene - Dec, 23, 2026: Give developers access to dev_playbook by default
         # Gene - Dec 26, 2026: Include broker_monitor menu by default for developer access level
+        # Gene - Dec 29, 2026: Include api_catalog menu and manage permission by default for developer access level
         "menus": _dict_for(
             ALL_MENU_KEYS,
-            {"dashboard", "import", "triage", "articles", "workflows", "schema_map", "dev_playbook", "broker_monitor", "release_notes", "templates", "media", "categories"},
+            {"dashboard", "import", "triage", "articles", "workflows", "schema_map", "dev_playbook", "api_catalog", "broker_monitor", "release_notes", "templates", "media", "categories"},
         ),
         "permissions": _dict_for(
             ALL_PERMISSION_KEYS,
@@ -452,6 +468,7 @@ DEFAULT_ACCESS_LEVELS: list[dict[str, Any]] = [
                 "schema_map.scan",
                 "release_notes.manage",
                 "dev_playbook.manage",
+                "api_catalog.manage",
             },
         ),
         "audiences": ["public", "internal", "developer"],

@@ -27,12 +27,13 @@ export const useAuthStore = defineStore('auth', () => {
     //   ? key !== 'access_levels'
     //   : !['settings', 'access_levels', 'email_templates', 'audit_logs', 'schema_map', 'release_notes'].includes(key)
     // Gene - Dec, 23, 2026: Restrict dev_playbook fallback to admin and developer roles
-    if (key === 'release_notes' || key === 'dev_playbook') {
+    // Gene - Dec 29, 2026: Restrict api_catalog fallback to admin and developer roles
+    if (key === 'release_notes' || key === 'dev_playbook' || key === 'api_catalog') {
       return user.value.role === 'admin' || user.value.role === 'developer'
     }
     return user.value.role === 'admin'
       ? key !== 'access_levels'
-      : !['settings', 'access_levels', 'email_templates', 'audit_logs', 'schema_map', 'dev_playbook', 'release_notes'].includes(key)
+      : !['settings', 'access_levels', 'email_templates', 'audit_logs', 'schema_map', 'dev_playbook', 'api_catalog', 'release_notes'].includes(key)
   }
 
   function hasPermission(key) {
@@ -63,6 +64,8 @@ export const useAuthStore = defineStore('auth', () => {
       ['schema_map', '/studio/schema-map'],
       // Gene - Dec, 23, 2026: Allow Dev Playbook as fallback landing route
       ['dev_playbook', '/studio/dev-playbook'],
+      // Gene - Dec 29, 2026: Allow API Reference as fallback landing route
+      ['api_catalog', '/studio/api-catalog'],
       // Gene - Dec 26, 2026: Allow Broker Monitor as fallback landing route
       ['broker_monitor', '/studio/broker-monitor'],
       ['triage', '/studio/triage'],

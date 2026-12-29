@@ -181,6 +181,8 @@ ALLOWED_RECORD_ENTITY_TYPES = frozenset(
         "release_note",
         # Gene - Dec, 23, 2026: Allow per-record audit drawer on Dev Playbook items
         "dev_playbook",
+        # Gene - Dec 29, 2026: Allow per-record audit drawer on API Reference endpoints
+        "api_catalog",
         "schema_scan_folder",
         "schema_scan",
         "email_template",
@@ -292,6 +294,12 @@ def _authorize_record_history(conn, user: dict, entity_type: str, entity_id: str
     if entity_type == "dev_playbook":
         if not has_menu(user, "dev_playbook"):
             raise HTTPException(status_code=403, detail="Missing menu access: dev_playbook")
+        return
+
+    # Gene - Dec 29, 2026: Check api_catalog menu before serving API Reference audit history
+    if entity_type == "api_catalog":
+        if not has_menu(user, "api_catalog"):
+            raise HTTPException(status_code=403, detail="Missing menu access: api_catalog")
         return
 
     if entity_type in ("schema_scan_folder", "schema_scan"):

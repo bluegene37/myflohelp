@@ -30,7 +30,8 @@ from .services.job_runner import shutdown_job_executor
 # from .routers import access_levels, articles, audit, auth, categories, context, dev_playbook, email, email_templates, exports, feedback_settings, imports, media, release_notes, schema_map, search, templates
 # Gene - Dec, 25, 2026: mount background jobs router
 # Gene - Dec 26, 2026: Import broker_monitor router for live uniPaaS Broker Monitor proxy
-from .routers import access_levels, articles, audit, auth, broker_monitor, categories, context, dev_playbook, email, email_templates, exports, feedback_settings, imports, jobs, media, release_notes, schema_map, search, templates
+# Gene - Dec 29, 2026: Import api_catalog router for developer API Reference endpoints
+from .routers import access_levels, api_catalog, articles, audit, auth, broker_monitor, categories, context, dev_playbook, email, email_templates, exports, feedback_settings, imports, jobs, media, release_notes, schema_map, search, templates
 from .services.email_service import get_smtp_config
 from .services.exporter_pdf import find_browser_executable
 # Gene - Dec 21, 2026: resolve DB-overridden staging banner and folder scan capability dynamically
@@ -212,6 +213,8 @@ app.include_router(release_notes.router)
 app.include_router(jobs.router)
 # Gene - Dec 26, 2026: Register live Broker Monitor proxy routes
 app.include_router(broker_monitor.router)
+# Gene - Dec 29, 2026: Register developer/admin API Reference routes
+app.include_router(api_catalog.router)
 
 
 # Gene - Dec 26, 2026: Translate SQLite lock and constraint exceptions into clean HTTP 503/409 JSON responses

@@ -74,6 +74,16 @@
           Workflows
         </RouterLink>
 
+        <!-- Gene - Dec 29, 2026: Developer/admin quick link to the categorized API Reference -->
+        <RouterLink
+          v-if="auth.hasMenu('api_catalog')"
+          to="/studio/api-catalog"
+          class="hidden md:inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-sm font-medium text-[#4B6359] hover:bg-[#ECF7F1] hover:text-[#0A8F5C] dark:text-[#98B3A7] dark:hover:bg-[#121F1A]"
+        >
+          <Code2 class="h-4 w-4 text-[#0A8F5C]" />
+          API Reference
+        </RouterLink>
+
         <button
           type="button"
           @click="ui.toggleDark()"
@@ -148,6 +158,16 @@
         <Workflow class="h-4 w-4 text-[#0A8F5C]" />
         Workflows &amp; Diagrams
       </RouterLink>
+      <!-- Gene - Dec 29, 2026: Mobile menu link to developer API Reference -->
+      <RouterLink
+        v-if="auth.hasMenu('api_catalog')"
+        to="/studio/api-catalog"
+        @click="mobileMenuOpen = false"
+        class="flex items-center gap-2 rounded-lg px-3 py-2 font-medium text-[#10221B] hover:bg-[#ECF7F1] hover:text-[#0A8F5C] dark:text-[#EDF5F0] dark:hover:bg-[#121F1A]"
+      >
+        <Code2 class="h-4 w-4 text-[#0A8F5C]" />
+        API Reference
+      </RouterLink>
       <RouterLink
         v-if="auth.isAuthenticated"
         to="/studio"
@@ -177,7 +197,8 @@
 // Gene - Dec, 25, 2026: add mobile menu toggle state and icons
 import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
-import { BookOpen, Home, LayoutDashboard, LogIn, Menu, Moon, Search, Sun, Workflow, X } from 'lucide-vue-next'
+// Gene - Dec 29, 2026: Import Code2 icon for developer API Reference top nav link
+import { BookOpen, Code2, Home, LayoutDashboard, LogIn, Menu, Moon, Search, Sun, Workflow, X } from 'lucide-vue-next'
 import { useAuthStore } from '@/stores/auth'
 import { useSearchStore } from '@/stores/search'
 import { useUiStore } from '@/stores/ui'
