@@ -2,6 +2,11 @@
 
 Internal developer and admin release history for myFLO Help Center.
 
+## v1.2.44 (2026-12-29) `eebe064`
+**fix: auto-collapse Studio sidebar only on Database Map**
+
+- [fix] fix: auto-collapse Studio sidebar only on Database Map
+
 ## v1.2.43 (2026-12-29) `0e7be21`
 **feat: add categorized developer API Reference with C# controller scanner and full params**
 

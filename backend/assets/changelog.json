@@ -2,6 +2,22 @@
   "schema_version": 1,
   "releases": [
     {
+      "version": "1.2.44",
+      "title": "fix: auto-collapse Studio sidebar only on Database Map",
+      "release_date": "2026-12-29",
+      "commit_sha": "eebe064",
+      "entry_type": "release",
+      "summary": "",
+      "deploy_notes": "",
+      "changes": [
+        {
+          "tag": "fix",
+          "text": "fix: auto-collapse Studio sidebar only on Database Map"
+        }
+      ],
+      "build_number": 57
+    },
+    {
       "version": "1.2.43",
       "title": "feat: add categorized developer API Reference with C# controller scanner and full params",
       "release_date": "2026-12-29",
