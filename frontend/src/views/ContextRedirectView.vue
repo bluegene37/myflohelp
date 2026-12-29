@@ -47,6 +47,7 @@ const rawQ = ref(String(route.query.q || ''))
 const fallbackQuery = computed(() => screen.value || legacyDocId.value || rawQ.value)
 
 onMounted(async () => {
+  let redirected = false
   try {
     const qs = new URLSearchParams()
     if (screen.value) qs.set('screen', screen.value)
@@ -55,14 +56,19 @@ onMounted(async () => {
 
     const res = await apiRequest(`/api/v1/context?${qs.toString()}`)
     if (res.primaryArticle?.slug) {
-      router.replace(`/docs/${res.primaryArticle.slug}`)
+      // Gene - Dec 30, 2026: Keep loading state active across async route transition so the "not mapped yet" fallback never flashes
+      redirected = true
+      await router.replace(`/docs/${res.primaryArticle.slug}`)
       return
     }
   } catch (err) {
     // Gene - Dec 26, 2026: Surface API/network errors cleanly instead of leaving an unhandled rejection
+    redirected = false
     errorMsg.value = err?.message || 'The Help Center could not resolve this screen right now.'
   } finally {
-    loading.value = false
+    if (!redirected) {
+      loading.value = false
+    }
   }
 })
 </script>
