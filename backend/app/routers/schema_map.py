@@ -3298,7 +3298,15 @@ def run_schema_scan(
 
         if report_fn:
             report_fn(80, "saving", "Saving schema snapshot to SQLite...")
-        result = ingest_scanner_payload(work_conn, payload, user_id=user["id"], sql_meta=sql_meta, replace_previous=True)
+        # Gene - Dec 30, 2026: Forward progress_callback so cleanup and digest phases update job progress cleanly
+        result = ingest_scanner_payload(
+            work_conn,
+            payload,
+            user_id=user["id"],
+            sql_meta=sql_meta,
+            replace_previous=True,
+            progress_callback=report_fn,
+        )
         _save_setting(work_conn, "schema_source_dir", str(validated_src))
         _save_setting(work_conn, "schema_sql_server", body.sql_server)
         _save_setting(work_conn, "schema_sql_database", body.sql_database)
@@ -3802,7 +3810,15 @@ def scan_saved_folder(
 
         if report_fn:
             report_fn(80, "saving", "Saving schema snapshot to SQLite...")
-        result = ingest_scanner_payload(work_conn, payload, user_id=user["id"], sql_meta=sql_meta, replace_previous=True)
+        # Gene - Dec 30, 2026: Forward progress_callback so cleanup and digest phases update job progress cleanly
+        result = ingest_scanner_payload(
+            work_conn,
+            payload,
+            user_id=user["id"],
+            sql_meta=sql_meta,
+            replace_previous=True,
+            progress_callback=report_fn,
+        )
         now = utc_now_iso()
         work_conn.execute(
             """

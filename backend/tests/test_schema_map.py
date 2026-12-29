@@ -1569,3 +1569,182 @@ def test_schema_map_matched_columns_optimizations_and_gzip(isolated_env):
     assert gz_resp.headers.get("content-encoding") == "gzip"
     assert gz_resp.headers.get("x-content-type-options") == "nosniff"
     assert len(gz_resp.json()["tables"]) == 2
+
+
+def test_schema_fk_indexes_counter_recompute_and_phased_cleanup(isolated_env):
+    # Gene - Dec 30, 2026: Verify schema_* child FK indexes prevent O(N^2) cascade scans and phased ingest cleans old scans cleanly
+    from app.database import db_session
+    from app.services.schema_scanner import ingest_scanner_payload
+    from app.services.schema_sql_sync import recompute_scan_counters
+
+    client, _ = isolated_env
+    _login_super_admin(client)
+
+    expected_fk_indexes = {
+        "idx_schema_cols_table_id",
+        "idx_schema_indexes_table_id",
+        "idx_schema_links_from_table_id",
+        "idx_schema_links_to_table_id",
+        "idx_schema_link_usages_link_id",
+        "idx_schema_table_usages_table_id",
+        "idx_schema_col_usages_table_id",
+        "idx_schema_col_usages_col_id",
+    }
+    with db_session() as conn:
+        existing_indexes = {
+            r["name"]
+            for r in conn.execute("SELECT name FROM sqlite_master WHERE type = 'index'").fetchall()
+        }
+        assert expected_fk_indexes.issubset(existing_indexes)
+
+        for stmt in (
+            "DELETE FROM schema_tables WHERE scan_id = 1",
+            "DELETE FROM schema_columns WHERE scan_id = 1",
+            "DELETE FROM schema_links WHERE scan_id = 1",
+        ):
+            plan_details = [r["detail"] for r in conn.execute(f"EXPLAIN QUERY PLAN {stmt}").fetchall()]
+            assert plan_details
+            assert all(not detail.startswith("SCAN ") for detail in plan_details), (
+                f"Expected indexed FK cascade plan for '{stmt}', got: {plan_details}"
+            )
+
+        snap1 = _sample_snapshot()
+        res1 = ingest_scanner_payload(conn, snap1, replace_previous=True)
+        scan1_id = int(res1["scan"]["id"])
+
+        # Add a third table with zero columns/links to verify GROUP BY counter zero-defaults
+        snap2 = _sample_snapshot()
+        snap2["tables"].append(
+            {
+                "xml_id": 99,
+                "name": "dEmptyLookup",
+                "physical_name": "dEmptyLookup",
+                "data_source": "MyFlo",
+                "folder_name": "Lookup",
+                "object_type": "T",
+                "comment": "",
+                "position_index": None,
+                "columns": [],
+                "indexes": [],
+            }
+        )
+        stages: list[str] = []
+        res2 = ingest_scanner_payload(
+            conn,
+            snap2,
+            replace_previous=True,
+            progress_callback=lambda pct, stage, msg: stages.append(stage),
+        )
+        scan2_id = int(res2["scan"]["id"])
+        assert scan2_id != scan1_id
+        assert "cleanup" in stages
+        assert "digest" in stages
+
+        # Superseded scan rows must be gone across every schema_* table
+        for tbl in (
+            "schema_scans",
+            "schema_tables",
+            "schema_columns",
+            "schema_indexes",
+            "schema_links",
+            "schema_link_usages",
+            "schema_table_usages",
+            "schema_column_usages",
+            "schema_programs",
+            "schema_program_calls",
+            "schema_program_tasks",
+        ):
+            id_col = "id" if tbl == "schema_scans" else "scan_id"
+            leftover = conn.execute(f"SELECT COUNT(*) FROM {tbl} WHERE {id_col} = ?", (scan1_id,)).fetchone()[0]
+            assert leftover == 0, f"Expected 0 leftover rows in {tbl} for scan {scan1_id}, found {leftover}"
+
+        # Verify GROUP BY recompute_scan_counters populates exact table counts including zero-count tables
+        recompute_scan_counters(conn, scan2_id, include_details=False)
+        recompute_scan_counters(conn, scan2_id, include_details=True)
+        rows_by_name = {
+            r["name"]: dict(r)
+            for r in conn.execute("SELECT * FROM schema_tables WHERE scan_id = ?", (scan2_id,)).fetchall()
+        }
+        assert rows_by_name["dJobs"]["column_count"] == 2
+        assert rows_by_name["dJobs"]["outgoing_link_count"] == 1
+        assert rows_by_name["dJobs"]["incoming_link_count"] == 0
+        assert rows_by_name["dJobs"]["program_usage_count"] == 1
+        assert rows_by_name["mCustomers"]["incoming_link_count"] == 1
+        assert rows_by_name["dEmptyLookup"]["column_count"] == 0
+        assert rows_by_name["dEmptyLookup"]["outgoing_link_count"] == 0
+        assert rows_by_name["dEmptyLookup"]["program_usage_count"] == 0
+
+
+def test_public_context_article_and_search_do_not_block_during_active_sqlite_writer(isolated_env):
+    # Gene - Dec 30, 2026: Ensure /api/v1/context, /articles/{slug}, and /search return promptly while a background scan holds the SQLite WAL write lock
+    import sqlite3
+    import time
+    from app.config import get_settings
+    from app.database import db_session
+
+    client, _ = isolated_env
+    _login_super_admin(client)
+
+    create_resp = client.post(
+        "/api/v1/articles",
+        json={
+            "title": "Job Scheduler v2 Concurrency Guide",
+            "summary": "Dispatch guide mapped to JOBSCHEDULER_V2",
+            "audience": "public",
+            "doc_type": "user_guide",
+            "status": "published",
+            "content_md": "## Job Scheduler v2\n\nDispatch instructions for scheduler operations.",
+            "screen_keys": [{"screen_key": "JOBSCHEDULER_V2", "legacy_doc_id": "", "is_primary": True}],
+        },
+    )
+    assert create_resp.status_code == 201
+    slug = create_resp.json()["slug"]
+    article_id = create_resp.json()["id"]
+    client.post("/api/v1/auth/logout")
+
+    # Acquire exclusive SQLite WAL writer lock on a second connection to simulate an active Database Map scan
+    db_path = get_settings().db_path
+    locker = sqlite3.connect(str(db_path), isolation_level=None, timeout=5.0)
+    try:
+        locker.execute("BEGIN IMMEDIATE")
+        locker.execute(
+            "INSERT INTO app_settings (key, value, updated_at) VALUES ('_lock_test', '1', '2026-12-30T00:00:00Z') "
+            "ON CONFLICT(key) DO UPDATE SET value = '1'"
+        )
+
+        t0 = time.perf_counter()
+        ctx_resp = client.get("/api/v1/context?screen=JOBSCHEDULER_V2")
+        ctx_elapsed = time.perf_counter() - t0
+        assert ctx_resp.status_code == 200
+        assert ctx_resp.json()["primaryArticle"]["slug"] == slug
+        assert ctx_elapsed < 3.0, f"/api/v1/context stalled for {ctx_elapsed:.2f}s while DB writer lock was held"
+
+        t1 = time.perf_counter()
+        art_resp = client.get(f"/api/v1/articles/{slug}")
+        art_elapsed = time.perf_counter() - t1
+        assert art_resp.status_code == 200
+        assert art_resp.json()["slug"] == slug
+        assert art_elapsed < 3.0, f"/api/v1/articles stalled for {art_elapsed:.2f}s while DB writer lock was held"
+
+        t2 = time.perf_counter()
+        srch_resp = client.get("/api/v1/search?q=Scheduler")
+        srch_elapsed = time.perf_counter() - t2
+        assert srch_resp.status_code == 200
+        assert any(item["slug"] == slug for item in srch_resp.json()["items"])
+        assert srch_elapsed < 3.0, f"/api/v1/search stalled for {srch_elapsed:.2f}s while DB writer lock was held"
+    finally:
+        locker.execute("ROLLBACK")
+        locker.close()
+
+    # After writer lock releases, analytics writes (view_count and search_logs) resume normally
+    assert client.get("/api/v1/context?screen=JOBSCHEDULER_V2").status_code == 200
+    assert client.get(f"/api/v1/articles/{slug}").status_code == 200
+    assert client.get("/api/v1/search?q=ConcurrencyGuideProbe").status_code == 200
+
+    with db_session() as conn:
+        vc = conn.execute("SELECT view_count FROM articles WHERE id = ?", (article_id,)).fetchone()[0]
+        assert vc >= 2
+        logged = conn.execute(
+            "SELECT COUNT(*) FROM search_logs WHERE query = 'ConcurrencyGuideProbe'"
+        ).fetchone()[0]
+        assert logged >= 1

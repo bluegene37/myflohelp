@@ -11,7 +11,8 @@ from fastapi import APIRouter, Depends, Query, Request, Response
 from ..auth import allowed_audiences_for_user, get_current_user_optional
 # from ..database import get_db, utc_now_iso
 # Gene - Dec, 25, 2026: auto-promote due scheduled articles before search queries and index generation
-from ..database import get_db, promote_due_scheduled_articles, utc_now_iso
+# Gene - Dec 30, 2026: Use best-effort write helper so search_logs inserts never stall GET /search during scans
+from ..database import get_db, promote_due_scheduled_articles, try_best_effort_write, utc_now_iso
 from ..http_cache import build_weak_etag, check_not_modified
 # Gene - Dec, 25, 2026: throttle public search_logs writes and prune stale entries periodically
 from ..rate_limit import search_log_limiter
@@ -328,14 +329,23 @@ def search_articles(
     # Gene - Dec 26, 2026: Skip logging when log=false (live autocomplete keystrokes)
     global _search_log_writes
     if log and q.strip() and page == 1 and search_log_limiter.allow(request):
-        conn.execute(
-            "INSERT INTO search_logs (query, result_count, audience_scope, created_at) VALUES (?, ?, ?, ?)",
-            (q.strip()[:200], total, ",".join(target_audiences), utc_now_iso()),
-        )
-        _search_log_writes += 1
-        if _search_log_writes % 200 == 0:
-            cutoff = (datetime.now(timezone.utc) - timedelta(days=180)).strftime("%Y-%m-%dT%H:%M:%SZ")
-            conn.execute("DELETE FROM search_logs WHERE created_at < ?", (cutoff,))
+        # Gene - Dec 30, 2026: Skip search_logs write cleanly if SQLite writer is busy so searches stay responsive
+        log_q = q.strip()[:200]
+        log_scope = ",".join(target_audiences)
+        log_ts = utc_now_iso()
+
+        def _log_search(c):
+            global _search_log_writes
+            c.execute(
+                "INSERT INTO search_logs (query, result_count, audience_scope, created_at) VALUES (?, ?, ?, ?)",
+                (log_q, total, log_scope, log_ts),
+            )
+            _search_log_writes += 1
+            if _search_log_writes % 200 == 0:
+                cutoff = (datetime.now(timezone.utc) - timedelta(days=180)).strftime("%Y-%m-%dT%H:%M:%SZ")
+                c.execute("DELETE FROM search_logs WHERE created_at < ?", (cutoff,))
+
+        try_best_effort_write(conn, _log_search)
 
     took_ms = round((time.perf_counter() - started) * 1000, 2)
     return {

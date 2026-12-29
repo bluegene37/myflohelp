@@ -3,7 +3,8 @@ import re
 from fastapi import APIRouter, Depends, Query
 from ..auth import allowed_audiences_for_user, get_current_user_optional
 # Gene - Dec 26, 2026: Promote due scheduled guides before resolving Chips screen context
-from ..database import get_db, promote_due_scheduled_articles
+# Gene - Dec 30, 2026: Use best-effort write helper so view_count updates never stall /api/v1/context during scans
+from ..database import get_db, promote_due_scheduled_articles, try_best_effort_write
 from .articles import serialize_article
 
 router = APIRouter(prefix="/api/v1/context", tags=["context"])
@@ -98,8 +99,13 @@ def lookup_screen_context(
                 ).fetchall()
 
     # Gene - Dec 26, 2026: Count Chips contextual help opens in article view_count analytics
+    # Gene - Dec 30, 2026: Skip view_count increment cleanly if SQLite writer is busy so contextual help never times out
     if rows and track_view:
-        conn.execute("UPDATE articles SET view_count = view_count + 1 WHERE id = ?", (rows[0]["id"],))
+        primary_id = rows[0]["id"]
+        try_best_effort_write(
+            conn,
+            lambda c: c.execute("UPDATE articles SET view_count = view_count + 1 WHERE id = ?", (primary_id,)),
+        )
     primary = serialize_article(conn, rows[0], user, include_content=True) if rows else None
     related = [serialize_article(conn, r, user, include_content=False) for r in rows[1:6]]
 

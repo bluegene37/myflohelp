@@ -585,22 +585,83 @@ def merge_sql_metadata_into_scan(
     }
 
 
-def recompute_scan_counters(conn: sqlite3.Connection, scan_id: int) -> None:
+def recompute_scan_counters(
+    conn: sqlite3.Connection,
+    scan_id: int,
+    *,
+    include_details: bool = True,
+) -> None:
     """Recompute cached per-table and scan-level counts after XML ingest or SQL sync."""
-    # Column counts
-    conn.execute(
-        """
-        UPDATE schema_tables
-        SET column_count = (SELECT COUNT(*) FROM schema_columns c WHERE c.table_id = schema_tables.id),
-            index_count = (SELECT COUNT(*) FROM schema_indexes i WHERE i.table_id = schema_tables.id),
-            sql_index_count = (SELECT COUNT(*) FROM schema_indexes i WHERE i.table_id = schema_tables.id AND i.source IN ('sql_only','both')),
-            outgoing_link_count = (SELECT COUNT(*) FROM schema_links l WHERE l.from_table_id = schema_tables.id),
-            incoming_link_count = (SELECT COUNT(*) FROM schema_links l WHERE l.to_table_id = schema_tables.id),
-            program_usage_count = (SELECT COUNT(DISTINCT u.program_id) FROM schema_table_usages u WHERE u.table_id = schema_tables.id)
-        WHERE scan_id = ?
-        """,
-        (scan_id,),
-    )
+    # Gene - Dec 30, 2026: Replace 6 unindexed correlated subqueries with scan-scoped GROUP BY maps (140x+ faster)
+    table_ids = [
+        int(r["id"])
+        for r in conn.execute("SELECT id FROM schema_tables WHERE scan_id = ?", (scan_id,)).fetchall()
+    ]
+    if table_ids:
+        col_counts = {
+            int(r["table_id"]): int(r["cnt"])
+            for r in conn.execute(
+                "SELECT table_id, COUNT(*) AS cnt FROM schema_columns WHERE scan_id = ? GROUP BY table_id",
+                (scan_id,),
+            ).fetchall()
+        }
+        idx_counts = {
+            int(r["table_id"]): int(r["cnt"])
+            for r in conn.execute(
+                "SELECT table_id, COUNT(*) AS cnt FROM schema_indexes WHERE scan_id = ? GROUP BY table_id",
+                (scan_id,),
+            ).fetchall()
+        }
+        sql_idx_counts = {
+            int(r["table_id"]): int(r["cnt"])
+            for r in conn.execute(
+                "SELECT table_id, COUNT(*) AS cnt FROM schema_indexes WHERE scan_id = ? AND source IN ('sql_only','both') GROUP BY table_id",
+                (scan_id,),
+            ).fetchall()
+        }
+        out_link_counts = {
+            int(r["from_table_id"]): int(r["cnt"])
+            for r in conn.execute(
+                "SELECT from_table_id, COUNT(*) AS cnt FROM schema_links WHERE scan_id = ? GROUP BY from_table_id",
+                (scan_id,),
+            ).fetchall()
+        }
+        in_link_counts = {
+            int(r["to_table_id"]): int(r["cnt"])
+            for r in conn.execute(
+                "SELECT to_table_id, COUNT(*) AS cnt FROM schema_links WHERE scan_id = ? GROUP BY to_table_id",
+                (scan_id,),
+            ).fetchall()
+        }
+        prog_usage_counts = {
+            int(r["table_id"]): int(r["cnt"])
+            for r in conn.execute(
+                "SELECT table_id, COUNT(DISTINCT program_id) AS cnt FROM schema_table_usages WHERE scan_id = ? GROUP BY table_id",
+                (scan_id,),
+            ).fetchall()
+        }
+        conn.executemany(
+            """
+            UPDATE schema_tables
+            SET column_count = ?, index_count = ?, sql_index_count = ?,
+                outgoing_link_count = ?, incoming_link_count = ?, program_usage_count = ?
+            WHERE id = ?
+            """,
+            [
+                (
+                    col_counts.get(tid, 0),
+                    idx_counts.get(tid, 0),
+                    sql_idx_counts.get(tid, 0),
+                    out_link_counts.get(tid, 0),
+                    in_link_counts.get(tid, 0),
+                    prog_usage_counts.get(tid, 0),
+                    tid,
+                )
+                for tid in table_ids
+            ],
+        )
+    if not include_details:
+        return
     # Build pk_columns_json per table (prefer SQL PK if present, else XML PK)
     pk_rows = conn.execute(
         """

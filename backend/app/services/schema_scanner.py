@@ -7,7 +7,7 @@ from pathlib import Path
 import sqlite3
 import subprocess
 import tempfile
-from typing import Any
+from typing import Any, Callable
 
 from ..config import get_settings
 from ..database import utc_now_iso
@@ -58,6 +58,13 @@ def run_rust_scanner(
         if int(settings.myflo_schema_scanner_jobs or 0) > 0:
             cmd.extend(["--jobs", str(int(settings.myflo_schema_scanner_jobs))])
 
+        # Gene - Dec 30, 2026: Run native scanner at below-normal priority on Windows so Rayon threads never starve live web requests
+        run_kwargs: dict[str, Any] = {}
+        if os.name == "nt":
+            below_normal = getattr(subprocess, "BELOW_NORMAL_PRIORITY_CLASS", 0)
+            if below_normal:
+                run_kwargs["creationflags"] = below_normal
+
         proc = subprocess.run(
             cmd,
             capture_output=True,
@@ -65,6 +72,7 @@ def run_rust_scanner(
             encoding="utf-8",
             errors="replace",
             timeout=timeout_sec,
+            **run_kwargs,
         )
         if proc.returncode != 0:
             err = (proc.stderr or proc.stdout or "").strip()
@@ -78,12 +86,51 @@ def run_rust_scanner(
             pass
 
 
+# Gene - Dec 30, 2026: Delete superseded scans bottom-up per table with short commits so SQLite WAL locks stay sub-second
+_SUPERSEDED_SCAN_DELETE_TABLES: tuple[str, ...] = (
+    "schema_column_usages",
+    "schema_link_usages",
+    "schema_table_usages",
+    "schema_program_tasks",
+    "schema_program_calls",
+    "schema_programs",
+    "schema_links",
+    "schema_indexes",
+    "schema_columns",
+    "schema_tables",
+)
+
+
+def _delete_superseded_scans(
+    conn: sqlite3.Connection,
+    keep_scan_id: int,
+    *,
+    commit_each: bool = True,
+) -> None:
+    """Remove all rows from older scans in leaf-to-parent order, committing between tables to keep write locks brief."""
+    old_ids = [
+        int(r["id"])
+        for r in conn.execute("SELECT id FROM schema_scans WHERE id != ?", (keep_scan_id,)).fetchall()
+    ]
+    if not old_ids:
+        return
+    ph = ",".join("?" for _ in old_ids)
+    for tbl in _SUPERSEDED_SCAN_DELETE_TABLES:
+        conn.execute(f"DELETE FROM {tbl} WHERE scan_id IN ({ph})", old_ids)
+        if commit_each and conn.in_transaction:
+            conn.commit()
+    conn.execute(f"DELETE FROM schema_scans WHERE id IN ({ph})", old_ids)
+    if commit_each and conn.in_transaction:
+        conn.commit()
+
+
 def ingest_scanner_payload(
     conn: sqlite3.Connection,
     payload: dict[str, Any],
     user_id: int | None = None,
     sql_meta: dict[str, Any] | None = None,
     replace_previous: bool = True,
+    progress_callback: Callable[[int, str, str], None] | None = None,
 ) -> dict[str, Any]:
     """Persist a scanner JSON payload (or exported snapshot) into normalized schema_* SQLite tables."""
     now = utc_now_iso()
@@ -542,7 +589,8 @@ def ingest_scanner_payload(
     sql_summary = None
     if sql_meta is not None:
         # Gene - Dec 26, 2026: Populate program_usage_count and column_count before SQL merge so canonical MyFlo table scoring is accurate
-        recompute_scan_counters(conn, scan_id)
+        # Gene - Dec 30, 2026: Compute table basics only before SQL merge since merge_sql_metadata_into_scan runs full recompute_scan_counters
+        recompute_scan_counters(conn, scan_id, include_details=False)
         sql_summary = merge_sql_metadata_into_scan(conn, scan_id, sql_meta)
     else:
         if payload.get("sql_server") or payload.get("sql_database"):
@@ -557,18 +605,30 @@ def ingest_scanner_payload(
             )
         recompute_scan_counters(conn, scan_id)
 
+    # Gene - Dec 30, 2026: Commit completed new scan before cleanup and digest so SQLite WAL write locks stay short
+    if conn.in_transaction:
+        conn.commit()
+
     if replace_previous:
-        # Gene - Dec 19, 2026: Cascade-remove superseded scans to keep portable SQLite DB compact
-        conn.execute("DELETE FROM schema_scans WHERE id != ?", (scan_id,))
+        if progress_callback:
+            progress_callback(90, "cleanup", "Removing superseded schema scan data...")
+        # Gene - Dec 30, 2026: Remove superseded scans bottom-up per table instead of one long cascade transaction
+        _delete_superseded_scans(conn, scan_id, commit_each=True)
         # Gene - Dec 26, 2026: Reclaim freed SQLite pages incrementally and refresh planner statistics
         try:
             conn.execute("PRAGMA incremental_vacuum(2000)")
             conn.execute("PRAGMA optimize")
+            if conn.in_transaction:
+                conn.commit()
         except sqlite3.OperationalError:
             pass
 
+    if progress_callback:
+        progress_callback(96, "digest", "Saving schema history digest...")
     # Gene - Dec, 25, 2026: capture compact zlib digest (retains last 10 scans) before returning
     save_scan_digest(conn, scan_id)
+    if conn.in_transaction:
+        conn.commit()
 
     row = conn.execute("SELECT * FROM schema_scans WHERE id = ?", (scan_id,)).fetchone()
     return {

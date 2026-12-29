@@ -6,7 +6,7 @@ import json
 from pathlib import Path
 import sqlite3
 import threading
-from typing import Iterator
+from typing import Any, Callable, Iterator
 from .config import get_settings
 from .markdown_utils import (
     extract_headings_text,
@@ -97,6 +97,56 @@ def get_db() -> Iterator[sqlite3.Connection]:
         raise
     finally:
         conn.close()
+
+
+# Gene - Dec 30, 2026: Run non-critical analytics/housekeeping writes with a short busy timeout so public GET endpoints never time out during scans
+def try_best_effort_write(
+    conn: sqlite3.Connection,
+    write_fn: Callable[[sqlite3.Connection], Any],
+    timeout_ms: int = 250,
+) -> bool:
+    """Attempt a non-critical SQLite write with a short busy timeout; return False if another writer holds the WAL lock."""
+    clamped_ms = max(10, int(timeout_ms))
+    try:
+        prev_row = conn.execute("PRAGMA busy_timeout").fetchone()
+        prev_timeout = int(prev_row[0]) if prev_row is not None else 15000
+    except sqlite3.OperationalError:
+        prev_timeout = 15000
+
+    already_in_tx = bool(conn.in_transaction)
+    savepoint_name = "_myflo_best_effort"
+    try:
+        conn.execute(f"PRAGMA busy_timeout={clamped_ms}")
+        if already_in_tx:
+            conn.execute(f"SAVEPOINT {savepoint_name}")
+            write_fn(conn)
+            conn.execute(f"RELEASE SAVEPOINT {savepoint_name}")
+        else:
+            write_fn(conn)
+            if conn.in_transaction:
+                conn.commit()
+        return True
+    except sqlite3.OperationalError as exc:
+        msg = str(exc).lower()
+        if "locked" in msg or "busy" in msg:
+            if already_in_tx:
+                try:
+                    conn.execute(f"ROLLBACK TO SAVEPOINT {savepoint_name}")
+                    conn.execute(f"RELEASE SAVEPOINT {savepoint_name}")
+                except sqlite3.OperationalError:
+                    pass
+            elif conn.in_transaction:
+                try:
+                    conn.rollback()
+                except sqlite3.OperationalError:
+                    pass
+            return False
+        raise
+    finally:
+        try:
+            conn.execute(f"PRAGMA busy_timeout={prev_timeout}")
+        except sqlite3.OperationalError:
+            pass
 
 
 SCHEMA_SQL = """
@@ -514,6 +564,8 @@ CREATE TABLE IF NOT EXISTS schema_columns (
 
 CREATE INDEX IF NOT EXISTS idx_schema_cols_table ON schema_columns(scan_id, table_id, ordinal);
 CREATE INDEX IF NOT EXISTS idx_schema_cols_name ON schema_columns(scan_id, name);
+-- Gene - Dec 30, 2026: Index child FK column so ON DELETE CASCADE never full-scans during scan cleanup
+CREATE INDEX IF NOT EXISTS idx_schema_cols_table_id ON schema_columns(table_id);
 
 CREATE TABLE IF NOT EXISTS schema_indexes (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -535,6 +587,7 @@ CREATE TABLE IF NOT EXISTS schema_indexes (
 );
 
 CREATE INDEX IF NOT EXISTS idx_schema_indexes_table ON schema_indexes(scan_id, table_id);
+CREATE INDEX IF NOT EXISTS idx_schema_indexes_table_id ON schema_indexes(table_id);
 
 CREATE TABLE IF NOT EXISTS schema_links (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -559,6 +612,8 @@ CREATE TABLE IF NOT EXISTS schema_links (
 
 CREATE INDEX IF NOT EXISTS idx_schema_links_from ON schema_links(scan_id, from_table_id);
 CREATE INDEX IF NOT EXISTS idx_schema_links_to ON schema_links(scan_id, to_table_id);
+CREATE INDEX IF NOT EXISTS idx_schema_links_from_table_id ON schema_links(from_table_id);
+CREATE INDEX IF NOT EXISTS idx_schema_links_to_table_id ON schema_links(to_table_id);
 CREATE INDEX IF NOT EXISTS idx_schema_links_conf ON schema_links(scan_id, confidence);
 CREATE INDEX IF NOT EXISTS idx_schema_links_origin ON schema_links(scan_id, link_origin);
 
@@ -580,6 +635,7 @@ CREATE TABLE IF NOT EXISTS schema_link_usages (
 );
 
 CREATE INDEX IF NOT EXISTS idx_schema_link_usages_link ON schema_link_usages(scan_id, link_id);
+CREATE INDEX IF NOT EXISTS idx_schema_link_usages_link_id ON schema_link_usages(link_id);
 CREATE INDEX IF NOT EXISTS idx_schema_link_usages_prog ON schema_link_usages(scan_id, program_id);
 
 CREATE TABLE IF NOT EXISTS schema_table_usages (
@@ -598,6 +654,7 @@ CREATE TABLE IF NOT EXISTS schema_table_usages (
 );
 
 CREATE INDEX IF NOT EXISTS idx_schema_table_usages_table ON schema_table_usages(scan_id, table_id, usage_kind);
+CREATE INDEX IF NOT EXISTS idx_schema_table_usages_table_id ON schema_table_usages(table_id);
 CREATE INDEX IF NOT EXISTS idx_schema_table_usages_prog ON schema_table_usages(scan_id, program_id);
 
 -- Gene - Dec 22, 2026: Per-program aggregated column usages for column impact mapping
@@ -617,6 +674,8 @@ CREATE TABLE IF NOT EXISTS schema_column_usages (
 );
 
 CREATE INDEX IF NOT EXISTS idx_schema_col_usages_col ON schema_column_usages(scan_id, table_id, column_id);
+CREATE INDEX IF NOT EXISTS idx_schema_col_usages_table_id ON schema_column_usages(table_id);
+CREATE INDEX IF NOT EXISTS idx_schema_col_usages_col_id ON schema_column_usages(column_id);
 CREATE INDEX IF NOT EXISTS idx_schema_col_usages_name ON schema_column_usages(scan_id, table_id, col_name);
 CREATE INDEX IF NOT EXISTS idx_schema_col_usages_prog ON schema_column_usages(scan_id, program_id);
 
@@ -1019,6 +1078,15 @@ def init_schema(conn: sqlite3.Connection) -> None:
     conn.execute("CREATE INDEX IF NOT EXISTS idx_revisions_created ON article_revisions(created_at DESC)")
     conn.execute("CREATE INDEX IF NOT EXISTS idx_users_access_level ON users(access_level_id)")
     conn.execute("CREATE INDEX IF NOT EXISTS idx_schema_table_usages_prog_mode ON schema_table_usages(scan_id, program_id, access_mode)")
+    # Gene - Dec 30, 2026: Ensure child FK indexes exist on upgraded DBs so schema_scans cleanup never triggers O(N^2) cascade scans
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_schema_cols_table_id ON schema_columns(table_id)")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_schema_indexes_table_id ON schema_indexes(table_id)")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_schema_links_from_table_id ON schema_links(from_table_id)")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_schema_links_to_table_id ON schema_links(to_table_id)")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_schema_link_usages_link_id ON schema_link_usages(link_id)")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_schema_table_usages_table_id ON schema_table_usages(table_id)")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_schema_col_usages_table_id ON schema_column_usages(table_id)")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_schema_col_usages_col_id ON schema_column_usages(column_id)")
     pb_count = conn.execute("SELECT COUNT(*) FROM dev_playbook_items").fetchone()[0]
     pb_fts_count = conn.execute("SELECT COUNT(*) FROM dev_playbook_fts").fetchone()[0]
     if pb_count > 0 and pb_fts_count == 0:
@@ -1254,20 +1322,24 @@ def promote_due_scheduled_articles(conn: sqlite3.Connection) -> int:
     ).fetchall()
     if not due_rows:
         return 0
-    for r in due_rows:
-        aid = int(r["id"])
-        # Gene - Dec 26, 2026: Also increment edit_version when scheduled auto-publish promotes a guide
-        conn.execute(
-            """
-            UPDATE articles
-            SET status = 'published',
-                published_at = COALESCE(published_at, ?),
-                scheduled_publish_at = NULL,
-                edit_version = COALESCE(edit_version, 1) + 1,
-                updated_at = ?
-            WHERE id = ?
-            """,
-            (now, now, aid),
-        )
-        sync_article_fts(conn, aid)
-    return len(due_rows)
+    # Gene - Dec 30, 2026: Use best-effort short write timeout so scheduled promotion never stalls public GET lookups during background scans
+    due_ids = [int(r["id"]) for r in due_rows]
+
+    def _promote_due(c: sqlite3.Connection) -> None:
+        for aid in due_ids:
+            # Gene - Dec 26, 2026: Also increment edit_version when scheduled auto-publish promotes a guide
+            c.execute(
+                """
+                UPDATE articles
+                SET status = 'published',
+                    published_at = COALESCE(published_at, ?),
+                    scheduled_publish_at = NULL,
+                    edit_version = COALESCE(edit_version, 1) + 1,
+                    updated_at = ?
+                WHERE id = ?
+                """,
+                (now, now, aid),
+            )
+            sync_article_fts(c, aid)
+
+    return len(due_ids) if try_best_effort_write(conn, _promote_due) else 0

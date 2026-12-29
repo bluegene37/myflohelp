@@ -24,7 +24,8 @@ from ..auth import (
 # from ..database import get_db, save_article_content_and_sync, sync_article_fts, utc_now_iso
 # Gene - Dec, 25, 2026: import config, scheduled-publish promoter, and health check schema
 from ..config import get_settings
-from ..database import get_db, promote_due_scheduled_articles, save_article_content_and_sync, sync_article_fts, utc_now_iso
+# Gene - Dec 30, 2026: Use try_best_effort_write so article view_count analytics never stall GET /articles during scans
+from ..database import get_db, promote_due_scheduled_articles, save_article_content_and_sync, sync_article_fts, try_best_effort_write, utc_now_iso
 from ..markdown_utils import slugify
 from ..models.schemas import (
     ArticleBulkActionRequest,
@@ -896,8 +897,13 @@ def get_article(
             detail="Authentication required to view this document",
         )
     if track_view and row["status"] == "published":
-        conn.execute("UPDATE articles SET view_count = view_count + 1 WHERE id = ?", (row["id"],))
-        row = get_article_row(conn, str(row["id"]))
+        # Gene - Dec 30, 2026: Never block article reads on view_count when another SQLite writer is active
+        article_id = row["id"]
+        if try_best_effort_write(
+            conn,
+            lambda c: c.execute("UPDATE articles SET view_count = view_count + 1 WHERE id = ?", (article_id,)),
+        ):
+            row = get_article_row(conn, str(article_id))
     payload = serialize_article(conn, row, user, include_content=True)
     if redirected_from:
         payload["redirected_from"] = redirected_from
