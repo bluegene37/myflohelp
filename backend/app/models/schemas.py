@@ -130,6 +130,11 @@ class ArticleHealthCheckRequest(BaseModel):
     review_due_at: str | None = None
 
 
+# Gene - Dec 30, 2026: Optional JSON body for POST /articles/{id}/mark-reviewed alongside query parameter
+class MarkArticleReviewedRequest(BaseModel):
+    next_review_days: int | None = Field(default=None, ge=0, le=1825)
+
+
 class ArticleStatusRequest(BaseModel):
     status: StatusType
     superseded_by_id: int | None = None
@@ -548,3 +553,12 @@ class ApiCatalogUsageScanRequest(BaseModel):
     unipaas_dir: str = Field(default="", max_length=500)
     offline_app_dir: str = Field(default="", max_length=500)
     overwrite_custom_usages: bool = False
+
+
+# Gene - Dec 30, 2026: Payload for origin-locked server-side API Reference Try-It requests
+class ApiCatalogTryItRequest(BaseModel):
+    path_params: dict[str, str] = Field(default_factory=dict)
+    query_params: dict[str, str] = Field(default_factory=dict)
+    headers: dict[str, str] = Field(default_factory=dict)
+    bearer_token: str = Field(default="", max_length=8000)
+    body_text: str = Field(default="", max_length=100000)

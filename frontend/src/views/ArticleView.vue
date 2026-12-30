@@ -280,6 +280,54 @@
             </span>
           </div>
 
+          <!-- Gene - Dec 30, 2026: Staff-only cross-stack engineering context linking Help screens to Database Map, APIs, and Live Broker -->
+          <div
+            v-if="hasEngineeringContext"
+            class="no-print mt-3 rounded-xl border border-indigo-200/80 bg-indigo-50/55 px-3.5 py-2.5 text-[11px] space-y-2 dark:border-indigo-900/60 dark:bg-indigo-950/30"
+          >
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <span class="font-bold uppercase tracking-wider text-[10px] text-indigo-800 dark:text-indigo-300">
+                Staff Engineering Context
+              </span>
+              <RouterLink
+                v-if="auth.hasMenu('broker_monitor') && article.screen_keys?.[0]?.screen_key"
+                :to="{ path: '/studio/broker-monitor', query: { q: article.screen_keys[0].screen_key } }"
+                class="font-semibold text-[#0A8F5C] hover:underline dark:text-[#72CA9B]"
+              >
+                Check Live Broker &rarr;
+              </RouterLink>
+            </div>
+            <div class="flex flex-wrap items-center gap-1.5">
+              <RouterLink
+                v-for="prog in engineeringContext.programs"
+                :key="`eng-p-${prog.program_id}`"
+                :to="{ path: '/studio/schema-map', query: { tab: 'programs', prog: String(prog.program_id) } }"
+                class="inline-flex items-center gap-1 rounded-full border border-purple-200 bg-white px-2.5 py-0.5 font-mono text-[10px] font-semibold text-purple-800 hover:bg-purple-50 dark:border-purple-900/60 dark:bg-[#121F1A] dark:text-purple-300"
+              >
+                <span>Prog #{{ prog.program_id }}</span>
+                <span class="font-sans">{{ prog.name }}</span>
+              </RouterLink>
+              <RouterLink
+                v-for="tbl in engineeringContext.tables.slice(0, 6)"
+                :key="`eng-t-${tbl.id}`"
+                :to="{ path: '/studio/schema-map', query: { tab: 'tables', table: String(tbl.id) } }"
+                class="inline-flex items-center gap-1 rounded-full border border-blue-200 bg-white px-2.5 py-0.5 font-mono text-[10px] font-semibold text-blue-800 hover:bg-blue-50 dark:border-blue-900/60 dark:bg-[#121F1A] dark:text-blue-300"
+              >
+                <span>{{ tbl.name }}</span>
+                <span v-if="tbl.has_write" class="text-amber-700 dark:text-amber-300">(W)</span>
+              </RouterLink>
+              <RouterLink
+                v-for="ep in engineeringContext.endpoints.slice(0, 5)"
+                :key="`eng-ep-${ep.id}`"
+                :to="{ path: '/studio/api-catalog', query: { endpoint: String(ep.id) } }"
+                class="inline-flex items-center gap-1 rounded-full border border-emerald-200 bg-white px-2.5 py-0.5 font-mono text-[10px] font-semibold text-emerald-800 hover:bg-emerald-50 dark:border-emerald-900/60 dark:bg-[#121F1A] dark:text-emerald-300"
+              >
+                <span class="font-bold">{{ ep.http_method }}</span>
+                <span>{{ ep.route }}</span>
+              </RouterLink>
+            </div>
+          </div>
+
           <div v-if="article.companion_article" class="no-print mt-4 rounded-xl border border-[#C8E9D7] bg-[#ECF7F1]/70 px-3.5 py-2 text-xs flex items-center justify-between dark:border-[#1E332B] dark:bg-[#173026]">
             <span>
               <strong>Companion Guide:</strong> {{ article.companion_article.title }}
@@ -383,7 +431,7 @@
 <script setup>
 // Gene - Dec 12, 2026: Article reader state and route param watcher
 // Gene - Dec, 16, 2026: Added header section jumper, sidebar collapse, and mobile guide drawer
-import { nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 // import { ChevronDown, Edit3, FileDown, FileText, List, Lock, Menu, PanelLeftClose, PanelLeftOpen, Printer, X } from 'lucide-vue-next'
 // Gene - Dec, 17, 2026: Import Mail icon and document email popup modal
@@ -418,6 +466,31 @@ const showEmailModal = ref(false)
 const articleRef = ref(null)
 const readProgress = ref(0)
 const activeSectionId = ref('')
+// Gene - Dec 30, 2026: Staff engineering cross-links resolved for article screen keys
+const engineeringContext = ref({ programs: [], tables: [], endpoints: [] })
+const hasEngineeringContext = computed(
+  () =>
+    (engineeringContext.value.programs?.length || 0) > 0 ||
+    (engineeringContext.value.tables?.length || 0) > 0 ||
+    (engineeringContext.value.endpoints?.length || 0) > 0
+)
+
+async function loadEngineeringContext(loadedArticle) {
+  engineeringContext.value = { programs: [], tables: [], endpoints: [] }
+  if (!auth.isAuthenticated || !(auth.hasMenu('schema_map') || auth.hasMenu('api_catalog'))) return
+  const keys = (loadedArticle?.screen_keys || []).map((s) => s.screen_key).filter(Boolean)
+  if (!keys.length) return
+  try {
+    const res = await apiRequest(`/api/v1/context/engineering?screens=${encodeURIComponent(keys.join(','))}`)
+    engineeringContext.value = {
+      programs: res?.programs || [],
+      tables: res?.tables || [],
+      endpoints: res?.endpoints || []
+    }
+  } catch {
+    engineeringContext.value = { programs: [], tables: [], endpoints: [] }
+  }
+}
 
 function updateScrollSpy() {
   if (!articleRef.value) return
@@ -505,6 +578,7 @@ async function loadArticle() {
     document.title = `${loaded.title} — myFLO Help Center`
     readProgress.value = 0
     activeSectionId.value = loaded.toc?.[0]?.id || ''
+    loadEngineeringContext(loaded)
     if (loaded.redirected_from && loaded.slug && loaded.slug !== route.params.slug) {
       router.replace({ path: `/docs/${loaded.slug}`, hash: route.hash || undefined })
       ui.notify('Redirected to the updated URL for this guide.', 'info')

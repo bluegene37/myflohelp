@@ -10,7 +10,9 @@ Standalone, **100% portable** User Manual, Help Screen, and Knowledge Base appli
 - **Ultra-Fast `Ctrl+K` Search:** Two-tier search combining client-side `MiniSearch` (0ms fuzzy autocomplete) and SQLite FTS5 BM25 highlighted snippets.
 - **Branded Exports:** Download any guide as branded **Word (`.docx`)** (using the official myFLO letterhead template) or **PDF**.
 - **Future `Chips` Integration Hooks:** Built-in `/help?screen=...`, `/help?legacyDocId=...`, chromeless `/embed?screen=...` (with `postMessage` resize), and `GET /api/v1/context`.
-- **Database Map & uniPaaS SQL Converter:** Scans uniPaaS XML (and optional SQL Server metadata) to map table connections (`locate`, `range`, `link_write_init`, SQL FKs), Where Used program usages, program call graphs, and converted T-SQL with inline child tasks.
+- **Database Map & uniPaaS SQL Converter:** Scans uniPaaS XML (and optional SQL Server metadata) to map table connections (`locate`, `range`, `link_write_init`, SQL FKs), Where Used program usages, program call graphs, converted T-SQL with inline child tasks, and SQL Index Advisor `CREATE NONCLUSTERED INDEX` scripts.
+- **API Reference, OpenAPI 3.1 & Live Try-It:** C# controller and cross-codebase Where Used catalog (`MyFloAPI`, `Chips`, `uniPaaS`, `Offline App`) with OpenAPI 3.1 export, contract drift audit, 6-language client request snippets, and an optional origin-locked Try-It test runner.
+- **Live Broker Monitor & Federated `Ctrl+K` Search:** Real-time WebBrokerMonitorV2 dashboard with 14-day SQLite telemetry rollups, traffic anomaly detection, durable incident acknowledgments, webhook/email alert hooks, and unified `Ctrl+K` search across guides, APIs, SQL tables, uniPaaS programs, and the Dev Playbook.
 
 ---
 

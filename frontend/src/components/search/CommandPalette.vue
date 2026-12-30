@@ -24,7 +24,7 @@
             aria-expanded="true"
             aria-controls="cmd-palette-listbox"
             :aria-activedescendant="activeOptionId"
-            placeholder="Type keywords, screen key (e.g. JOBSCHEDULER), or topic..."
+            placeholder="Type keywords, screen key (e.g. JOBSCHEDULER), API route, table, or #program..."
             class="w-full bg-transparent text-base text-[#10221B] placeholder-[#7B9288] focus:outline-none dark:text-[#EDF5F0]"
             @keydown.down.prevent="moveSelection(1)"
             @keydown.up.prevent="moveSelection(-1)"
@@ -51,9 +51,35 @@
           </button>
         </div>
 
+        <!-- Gene - Dec 30, 2026: Multi-entity scope filter tabs for staff with engineering tools -->
+        <div
+          v-if="auth.isAuthenticated && entityScopes.length > 1"
+          class="flex flex-wrap items-center gap-1.5 border-b border-[#E2EDE7] bg-[#F2F8F5] px-4 py-2 text-[11px] dark:border-[#1E332B] dark:bg-[#0C1713]"
+        >
+          <span class="font-semibold text-[#4B6359] dark:text-[#98B3A7] mr-1">Target:</span>
+          <button
+            v-for="sc in entityScopes"
+            :key="sc.id"
+            type="button"
+            @click="selectedEntityScope = sc.id"
+            class="inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 font-semibold transition"
+            :class="selectedEntityScope === sc.id
+              ? 'bg-[#10221B] text-white dark:bg-[#72CA9B] dark:text-[#0B1411]'
+              : 'bg-white text-[#4B6359] border border-[#DCEAE2] hover:border-[#0A8F5C] dark:bg-[#121F1A] dark:border-[#1E332B] dark:text-[#98B3A7]'"
+          >
+            <span>{{ sc.label }}</span>
+            <span
+              v-if="query.trim() && sc.id !== 'all' && federatedCounts[sc.id] !== undefined"
+              class="font-mono text-[10px] opacity-80"
+            >
+              {{ federatedCounts[sc.id] }}
+            </span>
+          </button>
+        </div>
+
         <!-- Staff Audience Filter Pills -->
         <div
-          v-if="auth.isAuthenticated && allowedAudiences.length > 1"
+          v-if="auth.isAuthenticated && allowedAudiences.length > 1 && (selectedEntityScope === 'all' || selectedEntityScope === 'articles')"
           class="flex flex-wrap items-center gap-1.5 border-b border-[#E2EDE7] bg-[#F6FAF8]/80 px-4 py-2 text-[11px] dark:border-[#1E332B] dark:bg-[#0F1B17]"
         >
           <span class="font-semibold text-[#4B6359] dark:text-[#98B3A7] mr-1">Scope:</span>
@@ -130,12 +156,12 @@
 
           <template v-else>
             <div v-if="combinedResults.length === 0 && !loadingDeep" class="p-6 text-center text-sm text-[#4B6359]">
-              No matching articles found for "{{ query }}".
+              No matching results found for "{{ query }}".
             </div>
 
             <button
               v-for="(item, idx) in combinedResults"
-              :key="item.slug"
+              :key="item.key || item.slug || idx"
               :id="`cmd-opt-${idx}`"
               role="option"
               :aria-selected="idx === activeIndex"
@@ -147,15 +173,30 @@
                 : 'hover:bg-[#F6FAF8] dark:hover:bg-[#182922]'"
             >
               <div class="flex items-center justify-between gap-2">
-                <span
-                  v-if="item.titleHtml"
-                  class="font-semibold text-sm text-[#10221B] dark:text-[#EDF5F0]"
-                  v-html="item.titleHtml"
-                ></span>
-                <span v-else class="font-semibold text-sm text-[#10221B] dark:text-[#EDF5F0]">{{ item.title }}</span>
+                <div class="flex items-center gap-2 min-w-0">
+                  <span
+                    v-if="item.kind && item.kind !== 'article'"
+                    :class="entityBadgeClass(item)"
+                  >
+                    {{ item.badge || item.kind.toUpperCase() }}
+                  </span>
+                  <span
+                    v-if="item.titleHtml"
+                    class="font-semibold text-sm text-[#10221B] truncate dark:text-[#EDF5F0]"
+                    :class="item.kind && item.kind !== 'article' ? 'font-mono text-xs' : ''"
+                    v-html="item.titleHtml"
+                  ></span>
+                  <span
+                    v-else
+                    class="font-semibold text-sm text-[#10221B] truncate dark:text-[#EDF5F0]"
+                    :class="item.kind && item.kind !== 'article' ? 'font-mono text-xs' : ''"
+                  >
+                    {{ item.title }}
+                  </span>
+                </div>
                 <div class="flex items-center gap-1.5 shrink-0">
                   <span
-                    v-if="item.audience !== 'public'"
+                    v-if="(!item.kind || item.kind === 'article') && item.audience && item.audience !== 'public'"
                     class="rounded px-1.5 py-0.5 text-[10px] font-bold uppercase bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-300"
                   >
                     {{ item.audience }}
@@ -211,8 +252,12 @@ const inputRef = ref(null)
 const listRef = ref(null)
 const query = ref('')
 const selectedAudience = ref('')
+// Gene - Dec 30, 2026: Track multi-entity search scope and federated engineering results
+const selectedEntityScope = ref('all')
 const ftsResults = ref([])
 const fuzzyResults = ref([])
+const federatedResults = ref([])
+const federatedCounts = ref({})
 const tookMs = ref(null)
 const loadingDeep = ref(false)
 const activeIndex = ref(0)
@@ -226,6 +271,39 @@ const allowedAudiences = computed(() => {
   const list = auth.user?.audiences
   return Array.isArray(list) && list.length ? list : ['public']
 })
+
+// Gene - Dec 30, 2026: Build permission-aware multi-entity scope tabs for staff
+const entityScopes = computed(() => {
+  if (!auth.isAuthenticated) return []
+  const scopes = [{ id: 'articles', label: 'Guides' }]
+  if (auth.hasMenu('api_catalog')) scopes.push({ id: 'apis', label: 'APIs' })
+  if (auth.hasMenu('schema_map')) {
+    scopes.push({ id: 'tables', label: 'Tables' })
+    scopes.push({ id: 'programs', label: 'Programs' })
+  }
+  if (auth.hasMenu('dev_playbook')) scopes.push({ id: 'playbook', label: 'Playbook' })
+  return scopes.length > 1 ? [{ id: 'all', label: 'All' }, ...scopes] : []
+})
+
+const hasEngineeringScopes = computed(() => entityScopes.value.length > 1)
+
+function entityBadgeClass(item) {
+  const kind = item?.kind || ''
+  if (kind === 'api') {
+    const m = String(item.badge || 'GET').toUpperCase()
+    if (m === 'POST') return 'shrink-0 rounded px-1.5 py-0.5 font-mono text-[10px] font-bold bg-emerald-100 text-emerald-800 dark:bg-emerald-950/70 dark:text-emerald-300'
+    if (m === 'DELETE') return 'shrink-0 rounded px-1.5 py-0.5 font-mono text-[10px] font-bold bg-rose-100 text-rose-800 dark:bg-rose-950/70 dark:text-rose-300'
+    if (m === 'PUT' || m === 'PATCH') return 'shrink-0 rounded px-1.5 py-0.5 font-mono text-[10px] font-bold bg-amber-100 text-amber-800 dark:bg-amber-950/70 dark:text-amber-300'
+    return 'shrink-0 rounded px-1.5 py-0.5 font-mono text-[10px] font-bold bg-sky-100 text-sky-800 dark:bg-sky-950/70 dark:text-sky-300'
+  }
+  if (kind === 'table' || kind === 'column') {
+    return 'shrink-0 rounded px-1.5 py-0.5 font-mono text-[10px] font-bold bg-blue-100 text-blue-800 dark:bg-blue-950/70 dark:text-blue-300'
+  }
+  if (kind === 'program') {
+    return 'shrink-0 rounded px-1.5 py-0.5 font-mono text-[10px] font-bold bg-purple-100 text-purple-800 dark:bg-purple-950/70 dark:text-purple-300'
+  }
+  return 'shrink-0 rounded px-1.5 py-0.5 font-mono text-[10px] font-bold bg-indigo-100 text-indigo-800 dark:bg-indigo-950/70 dark:text-indigo-300'
+}
 
 const quickActions = computed(() => {
   const actions = [
@@ -246,6 +324,8 @@ const quickActions = computed(() => {
       ['triage', 'studio-triage', 'Studio: Import Triage', '/studio/triage'],
       ['workflows', 'studio-workflows', 'Studio: Workflows', '/studio/workflows'],
       ['schema_map', 'studio-schema', 'Studio: Database Map', '/studio/schema-map'],
+      ['api_catalog', 'studio-api-catalog', 'Studio: API Reference', '/studio/api-catalog'],
+      ['broker_monitor', 'studio-broker-monitor', 'Studio: Broker Monitor', '/studio/broker-monitor'],
       ['dev_playbook', 'studio-playbook', 'Studio: Dev Playbook', '/studio/dev-playbook'],
       ['media', 'studio-media', 'Studio: Media Library', '/studio/media'],
       ['audit_logs', 'studio-audit', 'Studio: Audit & Email Logs', '/studio/audit-logs'],
@@ -265,18 +345,38 @@ const quickActions = computed(() => {
 })
 
 const combinedResults = computed(() => {
-  if (ftsResults.value.length > 0) {
-    return ftsResults.value.map((r) => ({
-      ...r,
-      titleHtml: r.title_highlight ? DOMPurify.sanitize(r.title_highlight, { ALLOWED_TAGS: ['mark'] }) : '',
-      snippetHtml: DOMPurify.sanitize(r.snippet || '', { ALLOWED_TAGS: ['mark'] })
-    }))
+  const articleRows = ftsResults.value.length > 0
+    ? ftsResults.value.map((r) => ({
+        ...r,
+        kind: 'article',
+        key: `article:${r.slug}`,
+        titleHtml: r.title_highlight ? DOMPurify.sanitize(r.title_highlight, { ALLOWED_TAGS: ['mark'] }) : '',
+        snippetHtml: DOMPurify.sanitize(r.snippet || '', { ALLOWED_TAGS: ['mark'] })
+      }))
+    : fuzzyResults.value.map((r) => ({
+        ...r,
+        kind: 'article',
+        key: `article:${r.slug}`,
+        titleHtml: '',
+        snippetHtml: ''
+      }))
+
+  if (!hasEngineeringScopes.value || selectedEntityScope.value === 'articles') {
+    return articleRows
   }
-  return fuzzyResults.value.map((r) => ({
-    ...r,
-    titleHtml: '',
-    snippetHtml: ''
-  }))
+
+  const nonArticleFed = federatedResults.value
+    .filter((item) => item.kind !== 'article')
+    .map((item) => ({
+      ...item,
+      titleHtml: item.title_highlight ? DOMPurify.sanitize(item.title_highlight, { ALLOWED_TAGS: ['mark'] }) : '',
+      snippetHtml: DOMPurify.sanitize(item.snippet || '', { ALLOWED_TAGS: ['mark'] })
+    }))
+
+  if (selectedEntityScope.value === 'all') {
+    return [...articleRows.slice(0, 6), ...nonArticleFed]
+  }
+  return nonArticleFed
 })
 
 const activeOptionId = computed(() => {
@@ -291,28 +391,53 @@ function runSearch(val) {
   if (!val.trim()) {
     fuzzyResults.value = []
     ftsResults.value = []
+    federatedResults.value = []
+    federatedCounts.value = {}
     tookMs.value = null
     loadingDeep.value = false
     return
   }
-  fuzzyResults.value = search.fuzzySuggest(val, 8, selectedAudience.value)
+  if (selectedEntityScope.value === 'all' || selectedEntityScope.value === 'articles' || !hasEngineeringScopes.value) {
+    fuzzyResults.value = search.fuzzySuggest(val, 8, selectedAudience.value)
+  } else {
+    fuzzyResults.value = []
+  }
   debounceTimer = setTimeout(async () => {
     if (isUnmounted || reqSeq !== searchSeq) return
     loadingDeep.value = true
     try {
-      // Gene - Dec 26, 2026: Suppress search_logs recording on live autocomplete keystrokes
-      const res = await search.deepSearch({
-        q: val,
-        audience: selectedAudience.value || undefined,
-        limit: 10,
-        log: false
-      })
+      const wantArticles = !hasEngineeringScopes.value || selectedEntityScope.value === 'all' || selectedEntityScope.value === 'articles'
+      const wantFederated = hasEngineeringScopes.value
+      const [docRes, fedRes] = await Promise.all([
+        wantArticles
+          ? search.deepSearch({
+              q: val,
+              audience: selectedAudience.value || undefined,
+              limit: 10,
+              log: false
+            })
+          : Promise.resolve({ items: [], took_ms: null }),
+        wantFederated && typeof search.federatedSearch === 'function'
+          ? search.federatedSearch({
+              q: val,
+              scope: selectedEntityScope.value,
+              audience: selectedAudience.value || undefined,
+              limit_per_group: selectedEntityScope.value === 'all' ? 5 : 12
+            }).catch(() => ({ items: [], counts: {}, took_ms: null }))
+          : Promise.resolve({ items: [], counts: {}, took_ms: null })
+      ])
       if (isUnmounted || reqSeq !== searchSeq) return
-      ftsResults.value = res?.items || []
-      tookMs.value = res?.took_ms ?? null
+      ftsResults.value = docRes?.items || []
+      federatedResults.value = fedRes?.items || []
+      federatedCounts.value = {
+        ...(fedRes?.counts || {}),
+        articles: (docRes?.items || []).length || fedRes?.counts?.articles || 0
+      }
+      tookMs.value = fedRes?.took_ms ?? docRes?.took_ms ?? null
     } catch {
       if (!isUnmounted && reqSeq === searchSeq) {
         ftsResults.value = []
+        federatedResults.value = []
         tookMs.value = null
       }
     } finally {
@@ -335,7 +460,7 @@ watch(() => search.paletteOpen, (open) => {
   }
 })
 
-watch([query, selectedAudience], ([val]) => {
+watch([query, selectedAudience, selectedEntityScope], ([val]) => {
   runSearch(val)
 })
 
@@ -359,6 +484,10 @@ function navigateToItem(item) {
     search.recordRecentSearch(query.value)
   }
   search.closePalette()
+  if (item.route && item.kind && item.kind !== 'article') {
+    router.push(item.route)
+    return
+  }
   const hash = item.matched_section?.id ? `#${item.matched_section.id}` : ''
   router.push(`/docs/${item.slug}${hash}`)
 }

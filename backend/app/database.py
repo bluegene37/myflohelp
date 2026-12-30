@@ -949,6 +949,55 @@ CREATE VIRTUAL TABLE IF NOT EXISTS api_catalog_fts USING fts5(
     usages_text,
     tokenize='porter unicode61'
 );
+
+-- Gene - Dec 30, 2026: Minute-bucketed persistent Broker Monitor telemetry rollups (auto-pruned to 14 days)
+CREATE TABLE IF NOT EXISTS broker_telemetry_points (
+    minute_utc TEXT PRIMARY KEY,
+    captured_at TEXT NOT NULL,
+    current_rpm INTEGER NOT NULL DEFAULT 0,
+    avg_rpm REAL NOT NULL DEFAULT 0.0,
+    peak_rpm INTEGER NOT NULL DEFAULT 0,
+    failed_count INTEGER NOT NULL DEFAULT 0,
+    in_use_count INTEGER NOT NULL DEFAULT 0,
+    in_progress_count INTEGER NOT NULL DEFAULT 0,
+    long_count INTEGER NOT NULL DEFAULT 0,
+    auto_batch_count INTEGER NOT NULL DEFAULT 0,
+    longest_elapsed_sec REAL NOT NULL DEFAULT 0.0,
+    server_count INTEGER NOT NULL DEFAULT 0,
+    health_state TEXT NOT NULL DEFAULT 'healthy',
+    anomaly_flags_json TEXT NOT NULL DEFAULT '[]',
+    servers_json TEXT NOT NULL DEFAULT '[]'
+);
+
+CREATE INDEX IF NOT EXISTS idx_broker_telemetry_captured ON broker_telemetry_points(captured_at DESC);
+
+-- Gene - Dec 30, 2026: Durable Broker Monitor alert and traffic anomaly incidents with acknowledgment tracking
+CREATE TABLE IF NOT EXISTS broker_alert_incidents (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    incident_key TEXT NOT NULL,
+    rule_id TEXT NOT NULL DEFAULT '',
+    rule_name TEXT NOT NULL,
+    severity TEXT NOT NULL DEFAULT 'warning' CHECK(severity IN ('critical','warning','info')),
+    app_name TEXT NOT NULL DEFAULT '',
+    primary_table TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL DEFAULT 'open' CHECK(status IN ('open','acknowledged','resolved')),
+    message TEXT NOT NULL DEFAULT '',
+    sample_programs_json TEXT NOT NULL DEFAULT '[]',
+    sample_servers_json TEXT NOT NULL DEFAULT '[]',
+    hit_count INTEGER NOT NULL DEFAULT 1,
+    peak_app_count INTEGER NOT NULL DEFAULT 1,
+    max_elapsed_sec REAL NOT NULL DEFAULT 0.0,
+    last_notified_at TEXT,
+    ack_by_name TEXT NOT NULL DEFAULT '',
+    ack_note TEXT NOT NULL DEFAULT '',
+    acked_at TEXT,
+    first_seen_at TEXT NOT NULL,
+    last_seen_at TEXT NOT NULL,
+    resolved_at TEXT
+);
+
+CREATE INDEX IF NOT EXISTS idx_broker_incidents_status ON broker_alert_incidents(status, last_seen_at DESC);
+CREATE INDEX IF NOT EXISTS idx_broker_incidents_key ON broker_alert_incidents(incident_key, status);
 """
 
 

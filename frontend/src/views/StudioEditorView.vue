@@ -1052,6 +1052,25 @@ async function initializeRouteState() {
         // Ignore invalid template ID
       }
     }
+    // Gene - Dec 30, 2026: Pre-populate draft fields from URL query shortcuts (Dashboard unanswered search or Database Map screen)
+    if (route.query.title && !form.title) {
+      form.title = String(route.query.title).trim().slice(0, 240)
+    }
+    if (route.query.audience && ['public', 'internal', 'developer'].includes(String(route.query.audience))) {
+      form.audience = String(route.query.audience)
+    }
+    if (route.query.doc_type && ['user_guide', 'release_note', 'how_to', 'dev_doc', 'internal_sop'].includes(String(route.query.doc_type))) {
+      form.doc_type = String(route.query.doc_type)
+    }
+    if (route.query.tags && !tagsText.value) {
+      tagsText.value = String(route.query.tags).trim()
+    }
+    if (route.query.screen) {
+      const sk = String(route.query.screen).trim().toUpperCase()
+      if (sk && !form.screen_keys.some((item) => item.screen_key === sk)) {
+        form.screen_keys.push({ screen_key: sk, legacy_doc_id: '', is_primary: form.screen_keys.length === 0 })
+      }
+    }
     markCleanSnapshot()
   }
   checkRecoverableDraft()

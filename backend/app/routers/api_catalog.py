@@ -10,7 +10,7 @@ from fastapi import APIRouter, Depends, File, HTTPException, Query, Request, Upl
 from fastapi.responses import JSONResponse
 from starlette.concurrency import run_in_threadpool
 
-from ..auth import has_permission, require_menu, require_permission
+from ..auth import allowed_audiences_for_user, has_menu, has_permission, require_menu, require_permission
 from ..config import get_settings
 from ..database import get_db, rebuild_api_catalog_fts, sync_api_catalog_fts, utc_now_iso
 from ..init_db import seed_default_api_catalog
@@ -18,8 +18,15 @@ from ..markdown_utils import slugify
 from ..models.schemas import (
     ApiCatalogCreateRequest,
     ApiCatalogScanRequest,
+    ApiCatalogTryItRequest,
     ApiCatalogUpdateRequest,
     ApiCatalogUsageScanRequest,
+)
+from ..services.api_catalog_intelligence import (
+    audit_api_catalog,
+    build_openapi_spec,
+    execute_try_it_request,
+    resolve_endpoint_cross_links,
 )
 from ..services.api_catalog_scanner import (
     API_CATEGORIES,
@@ -32,6 +39,7 @@ from ..services.api_usage_scanner import (
     enrich_endpoints_with_usages,
 )
 from ..services.audit_service import compute_field_changes, format_changes_summary, log_audit
+from ..services.runtime_config import resolve_api_try_it_config
 
 router = APIRouter(prefix="/api/v1/api-catalog", tags=["api-catalog"])
 
@@ -616,6 +624,8 @@ def list_api_endpoints(
         r"C:\Users\developer1\Documents\Documentation\offlineapp",
     )
 
+    try_enabled, try_base_url = resolve_api_try_it_config(conn, settings)
+
     return {
         "items": [_serialize_summary(r) for r in matched],
         "total": len(matched),
@@ -628,6 +638,8 @@ def list_api_endpoints(
         "controllers": sorted(controllers_set),
         "can_manage": has_permission(user, "api_catalog.manage"),
         "scan_enabled": _resolve_scan_allowed(settings),
+        "try_it_enabled": try_enabled,
+        "try_it_base_url": try_base_url,
         "default_source_dir": default_source_dir,
         "default_chips_dir": default_chips_dir,
         "default_unipaas_dir": default_unipaas_dir,
@@ -655,6 +667,126 @@ def export_api_catalog(
         content=payload,
         headers={"Content-Disposition": 'attachment; filename="myflo-api-catalog-snapshot.json"'},
     )
+
+
+# Gene - Dec 30, 2026: Dynamic OpenAPI 3.1.0 export across all or filtered API Reference endpoints
+@router.get("/openapi.json")
+def export_openapi_spec(
+    api_group: str = Query(default="all"),
+    category: str = Query(default="all"),
+    user=Depends(require_menu("api_catalog")),
+    conn=Depends(get_db),
+):
+    where: list[str] = []
+    params: list[Any] = []
+    if api_group.strip().lower() != "all":
+        where.append("LOWER(api_group) = ?")
+        params.append(api_group.strip().lower())
+    if category.strip().lower() != "all":
+        where.append("LOWER(category) = ?")
+        params.append(category.strip().lower())
+    where_sql = f"WHERE {' AND '.join(where)}" if where else ""
+    rows = conn.execute(
+        f"SELECT * FROM api_catalog_endpoints {where_sql} ORDER BY route ASC, http_method ASC",
+        params,
+    ).fetchall()
+    settings = get_settings()
+    _, try_base_url = resolve_api_try_it_config(conn, settings)
+    spec = build_openapi_spec(
+        [_serialize_detail(r) for r in rows],
+        server_url=try_base_url or "https://api.myflo.com.au",
+        version=str(settings.release_info.get("version") or "1.0.0"),
+    )
+    suffix = f"-{api_group.strip().lower()}" if api_group.strip().lower() != "all" else ""
+    return JSONResponse(
+        content=spec,
+        headers={"Content-Disposition": f'attachment; filename="myflo-openapi-3.1{suffix}.json"'},
+    )
+
+
+# Gene - Dec 30, 2026: Catalog completeness and contract drift audit endpoint
+@router.get("/audit")
+def get_api_catalog_audit(
+    user=Depends(require_menu("api_catalog")),
+    conn=Depends(get_db),
+):
+    rows = conn.execute(
+        "SELECT * FROM api_catalog_endpoints ORDER BY category ASC, api_group ASC, route ASC, http_method ASC"
+    ).fetchall()
+    return audit_api_catalog([_serialize_detail(r) for r in rows])
+
+
+@router.get("/{endpoint_id}/cross-links")
+def get_api_endpoint_cross_links(
+    endpoint_id: int,
+    user=Depends(require_menu("api_catalog")),
+    conn=Depends(get_db),
+):
+    row = conn.execute("SELECT * FROM api_catalog_endpoints WHERE id = ?", (endpoint_id,)).fetchone()
+    if not row:
+        raise HTTPException(status_code=404, detail="API endpoint not found")
+    detail = _serialize_detail(row)
+    return resolve_endpoint_cross_links(
+        conn,
+        detail,
+        allowed_audiences=allowed_audiences_for_user(user),
+        can_schema=has_menu(user, "schema_map"),
+        can_playbook=has_menu(user, "dev_playbook"),
+    )
+
+
+@router.post("/{endpoint_id}/try")
+async def try_api_endpoint(
+    endpoint_id: int,
+    body: ApiCatalogTryItRequest,
+    request: Request,
+    user=Depends(require_menu("api_catalog")),
+    _perm=Depends(require_permission("api_catalog.manage")),
+    conn=Depends(get_db),
+):
+    settings = get_settings()
+    enabled, base_url = resolve_api_try_it_config(conn, settings)
+    if not enabled or not base_url:
+        raise HTTPException(
+            status_code=403,
+            detail="API Try-It is disabled. Enable MYFLO_API_TRY_IT_ENABLED and set MYFLO_API_TRY_IT_BASE_URL in Studio Settings first.",
+        )
+    row = conn.execute("SELECT * FROM api_catalog_endpoints WHERE id = ?", (endpoint_id,)).fetchone()
+    if not row:
+        raise HTTPException(status_code=404, detail="API endpoint not found")
+    detail = _serialize_detail(row)
+    try:
+        result = await execute_try_it_request(
+            detail,
+            base_url=base_url,
+            path_params=body.path_params,
+            query_params=body.query_params,
+            headers=body.headers,
+            bearer_token=body.bearer_token,
+            body_text=body.body_text,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except RuntimeError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+    log_audit(
+        conn,
+        action="api_catalog.try_it",
+        entity_type="api_catalog",
+        entity_id=endpoint_id,
+        target_label=f"{detail['http_method']} {detail['route']}",
+        summary=f"Executed Try-It {detail['http_method']} {detail['route']} -> HTTP {result['status_code']} ({result['elapsed_ms']} ms)",
+        user=user,
+        request=request,
+        details={
+            "status_code": result["status_code"],
+            "elapsed_ms": result["elapsed_ms"],
+            "target_url": result["target_url"],
+            "has_bearer": bool(body.bearer_token.strip()),
+        },
+    )
+    return result
 
 
 @router.get("/{endpoint_id}")

@@ -31,6 +31,17 @@
       </div>
 
       <div class="flex flex-wrap items-center gap-2">
+        <!-- Gene - Dec 30, 2026: Open SQL Index & Schema Health Advisor modal -->
+        <button
+          v-if="scan"
+          type="button"
+          @click="openAdvisorModal"
+          class="myflo-btn-secondary !text-xs"
+          title="Analyze missing join/FK indexes, XML-only indexes, missing PKs, and write hotspots"
+        >
+          <Sparkles class="h-3.5 w-3.5 text-[#0A8F5C]" />
+          Index Advisor
+        </button>
         <!-- Gene - Dec, 25, 2026: open side-by-side schema scan diff modal -->
         <button
           v-if="scan"
@@ -1988,6 +1999,41 @@
                   {{ st.label }}
                 </button>
               </div>
+
+              <!-- Gene - Dec 30, 2026: Cross-stack APIs, Playbook notes, and missing index pills on Table Detail -->
+              <div
+                v-if="hasTableCrossLinks"
+                class="mt-2 flex flex-wrap items-center gap-1.5 rounded-xl border border-[#DCEAE2] bg-[#F8FCFA] px-3 py-2 text-[11px] dark:border-[#1E332B] dark:bg-[#0D1814]"
+              >
+                <button
+                  v-for="mi in (tableCrossLinks.missing_indexes || []).slice(0, 3)"
+                  :key="`tmi-${mi.db_column_name}`"
+                  type="button"
+                  @click="copyText(mi.ddl, 'CREATE INDEX SQL')"
+                  class="inline-flex items-center gap-1 rounded-full border border-amber-300 bg-amber-50 px-2.5 py-0.5 font-mono text-[10px] font-bold text-amber-800 hover:bg-amber-100 dark:border-amber-800 dark:bg-amber-950/50 dark:text-amber-300"
+                  :title="`Click to copy: ${mi.ddl}`"
+                >
+                  <AlertTriangle class="h-2.5 w-2.5" />
+                  <span>Missing Index: {{ mi.column_name }}</span>
+                </button>
+                <RouterLink
+                  v-for="ep in (tableCrossLinks.api_endpoints || []).slice(0, 4)"
+                  :key="`tep-${ep.id}`"
+                  :to="{ path: '/studio/api-catalog', query: { endpoint: String(ep.id) } }"
+                  class="inline-flex items-center gap-1 rounded-full border border-emerald-200 bg-white px-2.5 py-0.5 font-mono text-[10px] font-semibold text-emerald-800 hover:bg-emerald-50 dark:border-emerald-900/60 dark:bg-[#121F1A] dark:text-emerald-300"
+                >
+                  <span class="font-bold">{{ ep.http_method }}</span>
+                  <span>{{ ep.route }}</span>
+                </RouterLink>
+                <RouterLink
+                  v-for="pb in (tableCrossLinks.playbook || []).slice(0, 3)"
+                  :key="`tpb-${pb.id}`"
+                  :to="{ path: '/studio/dev-playbook', query: { q: pb.title } }"
+                  class="inline-flex items-center gap-1 rounded-full border border-teal-200 bg-white px-2.5 py-0.5 text-[10px] font-semibold text-teal-800 hover:bg-teal-50 dark:border-teal-900/60 dark:bg-[#121F1A] dark:text-teal-300"
+                >
+                  <span>Playbook: {{ pb.title }}</span>
+                </RouterLink>
+              </div>
             </div>
 
             <!-- Sub-tab Content -->
@@ -3070,6 +3116,46 @@
                     {{ pst.label }}
                   </button>
                 </div>
+
+                <!-- Gene - Dec 30, 2026: Bi-directional Program links to API Reference, Help Guides, Draft Screen Guide, and Live Broker -->
+                <div
+                  v-if="hasProgramCrossLinks"
+                  class="mt-2 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-indigo-200/80 bg-indigo-50/55 px-3 py-2 text-[11px] dark:border-indigo-900/60 dark:bg-indigo-950/30"
+                >
+                  <div class="flex flex-wrap items-center gap-1.5">
+                    <RouterLink
+                      v-for="ep in (programCrossLinks.api_endpoints || []).slice(0, 5)"
+                      :key="`pep-${ep.id}`"
+                      :to="{ path: '/studio/api-catalog', query: { endpoint: String(ep.id) } }"
+                      class="inline-flex items-center gap-1 rounded-full border border-emerald-200 bg-white px-2.5 py-0.5 font-mono text-[10px] font-semibold text-emerald-800 hover:bg-emerald-50 dark:border-emerald-900/60 dark:bg-[#121F1A] dark:text-emerald-300"
+                    >
+                      <span class="font-bold">{{ ep.http_method }}</span>
+                      <span>{{ ep.route }}</span>
+                    </RouterLink>
+                    <RouterLink
+                      v-for="g in (programCrossLinks.help_guides || [])"
+                      :key="`pg-${g.id}`"
+                      :to="g.status === 'published' ? `/docs/${g.slug}` : `/studio/editor/${g.id}`"
+                      class="inline-flex items-center gap-1 rounded-full border border-blue-200 bg-white px-2.5 py-0.5 text-[10px] font-semibold text-blue-800 hover:bg-blue-50 dark:border-blue-900/60 dark:bg-[#121F1A] dark:text-blue-300"
+                    >
+                      <span>Help: {{ g.title }}</span>
+                    </RouterLink>
+                    <RouterLink
+                      v-if="programCrossLinks.draft_guide_query"
+                      :to="{ path: '/studio/editor', query: programCrossLinks.draft_guide_query }"
+                      class="inline-flex items-center gap-1 rounded-full border border-[#0A8F5C]/40 bg-[#ECF7F1] px-2.5 py-0.5 text-[10px] font-bold text-[#077349] hover:bg-[#0A8F5C] hover:text-white dark:border-[#72CA9B]/40 dark:bg-[#173026] dark:text-[#72CA9B]"
+                    >
+                      <span>+ Draft Screen Help</span>
+                    </RouterLink>
+                  </div>
+                  <RouterLink
+                    v-if="programCrossLinks.broker_query"
+                    :to="{ path: '/studio/broker-monitor', query: { q: programCrossLinks.broker_query } }"
+                    class="shrink-0 font-semibold text-[#0A8F5C] hover:underline dark:text-[#72CA9B]"
+                  >
+                    Live Broker &rarr;
+                  </RouterLink>
+                </div>
               </div>
 
               <div class="p-4">
@@ -3887,6 +3973,16 @@
       :title="impactTarget?.title || ''"
       @close="impactTarget = null"
     />
+    <!-- Gene - Dec 30, 2026: SQL Index & Schema Health Advisor modal -->
+    <SchemaAdvisorModal
+      v-if="showAdvisorModal"
+      :open="showAdvisorModal"
+      :report="advisorReport"
+      :loading="loadingAdvisor"
+      @close="showAdvisorModal = false"
+      @select-table="jumpFromAdvisorTable"
+      @select-column="jumpFromAdvisorColumn"
+    />
   </div>
 </template>
 
@@ -3924,6 +4020,7 @@ import {
   Pencil,
   RefreshCw,
   ScanSearch,
+  Sparkles,
   // Gene - Dec, 22, 2026: SquarePen and tooltip button for saved folder actions
   SquarePen,
   Table2,
@@ -3943,6 +4040,7 @@ const ColumnGraphCanvas = defineAsyncComponent(() => import('@/components/studio
 // Gene - Dec, 25, 2026: Lazy-load SchemaDiffModal and SchemaImpactModal to keep Database Map lean
 const SchemaDiffModal = defineAsyncComponent(() => import('@/components/studio/SchemaDiffModal.vue'))
 const SchemaImpactModal = defineAsyncComponent(() => import('@/components/studio/SchemaImpactModal.vue'))
+const SchemaAdvisorModal = defineAsyncComponent(() => import('@/components/studio/SchemaAdvisorModal.vue'))
 import TableColumnTree from '@/components/studio/TableColumnTree.vue'
 // Gene - Dec 22, 2026: Reusable per-record audit history drawer
 import RecordHistoryDrawer from '@/components/shared/RecordHistoryDrawer.vue'
@@ -3970,6 +4068,27 @@ const copiedKey = ref('')
 // Gene - Dec, 25, 2026: modal state for Schema Diff and Blast-Radius Impact Report
 const showDiffModal = ref(false)
 const impactTarget = ref(null)
+// Gene - Dec 30, 2026: SQL Index Advisor and Table/Program cross-stack ecosystem state
+const showAdvisorModal = ref(false)
+const loadingAdvisor = ref(false)
+const advisorReport = ref(null)
+const tableCrossLinks = ref({ missing_indexes: [], api_endpoints: [], playbook: [] })
+const programCrossLinks = ref({ api_endpoints: [], help_guides: [], draft_guide_query: null, broker_query: '' })
+const hasTableCrossLinks = computed(() =>
+  Boolean(
+    tableCrossLinks.value.missing_indexes?.length ||
+    tableCrossLinks.value.api_endpoints?.length ||
+    tableCrossLinks.value.playbook?.length
+  )
+)
+const hasProgramCrossLinks = computed(() =>
+  Boolean(
+    programCrossLinks.value.api_endpoints?.length ||
+    programCrossLinks.value.help_guides?.length ||
+    programCrossLinks.value.draft_guide_query ||
+    programCrossLinks.value.broker_query
+  )
+)
 let copiedTimer = null
 let hydratingFromUrl = false
 let tablesHavePreviews = false
@@ -4609,6 +4728,7 @@ async function selectTable(id, opts = {}) {
   }
   // Gene - Dec 22, 2026: Skip graph fetch when Table inspector is not viewing the Map tab
   const tasks = [loadTableDetail(id)]
+  loadTableCrossLinks(id)
   if (detailTab.value === 'map' || tableViewMode.value === 'map') {
     tasks.push(loadTableGraph(id))
   }
@@ -5031,6 +5151,7 @@ async function selectProgram(programId, opts = {}) {
   // Gene - Dec 21, 2026: skip graph fetch while browsing in dedicated SQL Converter tab for snappier switching
   // Gene - Dec 22, 2026: also skip graph fetch when Program inspector is viewing non-Map sub-tabs
   const tasks = [loadProgramDetail(programId)]
+  loadProgramCrossLinks(programId)
   if (mainTab.value !== 'sql' && (programDetailTab.value === 'map' || programViewMode.value === 'map')) {
     tasks.push(loadProgramGraph(programId))
   }
@@ -5735,6 +5856,7 @@ function copyShareLink(key = '') {
 function handleSchemaKeydown(e) {
   if (e.defaultPrevented) return
   if (e.key === 'Escape') {
+    if (showAdvisorModal.value) { showAdvisorModal.value = false; return }
     if (impactTarget.value) { impactTarget.value = null; return }
     if (showDiffModal.value) { showDiffModal.value = false; return }
     if (usagesModalLink.value) { usagesModalLink.value = null; return }
@@ -5824,6 +5946,57 @@ async function hydrateFromRouteQuery() {
     }
   } finally {
     hydratingFromUrl = false
+  }
+}
+
+async function openAdvisorModal() {
+  showAdvisorModal.value = true
+  loadingAdvisor.value = true
+  try {
+    advisorReport.value = await apiRequest('/api/v1/schema-map/advisor')
+  } catch (err) {
+    ui.notify(err.message || 'Unable to run SQL Index Advisor', 'error')
+  } finally {
+    loadingAdvisor.value = false
+  }
+}
+
+function jumpFromAdvisorTable(tableId) {
+  showAdvisorModal.value = false
+  jumpToTable(tableId)
+}
+
+function jumpFromAdvisorColumn(payload) {
+  showAdvisorModal.value = false
+  if (payload?.tableId && payload?.columnId) {
+    mainTab.value = 'tables'
+    selectColumn(payload.tableId, payload.columnId, { openDrawer: tableViewMode.value === 'grid' })
+  } else if (payload?.tableId) {
+    jumpToTable(payload.tableId)
+  }
+}
+
+async function loadTableCrossLinks(tableId) {
+  tableCrossLinks.value = { missing_indexes: [], api_endpoints: [], playbook: [] }
+  try {
+    const res = await apiRequest(`/api/v1/schema-map/tables/${tableId}/cross-links`)
+    if (selectedTableId.value === tableId && res) {
+      tableCrossLinks.value = res
+    }
+  } catch {
+    // Gene - Dec 30, 2026: Ignore optional cross-link lookup failures
+  }
+}
+
+async function loadProgramCrossLinks(programId) {
+  programCrossLinks.value = { api_endpoints: [], help_guides: [], draft_guide_query: null, broker_query: '' }
+  try {
+    const res = await apiRequest(`/api/v1/schema-map/programs/${programId}/cross-links`)
+    if (selectedProgramId.value === programId && res) {
+      programCrossLinks.value = res
+    }
+  } catch {
+    // Gene - Dec 30, 2026: Ignore optional cross-link lookup failures
   }
 }
 

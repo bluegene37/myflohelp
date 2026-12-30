@@ -33,6 +33,7 @@ from ..models.schemas import (
     ArticleHealthCheckRequest,
     ArticleStatusRequest,
     ArticleUpdateRequest,
+    MarkArticleReviewedRequest,
     ScreenKeyItem,
 )
 from ..services.audit_service import compute_field_changes, format_changes_summary, log_audit
@@ -759,6 +760,7 @@ def check_article_health(
 
 @router.get("/studio/content-health")
 def studio_content_health(
+    limit: int = Query(default=100, ge=1, le=250),
     user=Depends(require_staff),
     conn=Depends(get_db),
 ):
@@ -850,6 +852,8 @@ def studio_content_health(
             flagged.append(
                 {
                     "id": r["id"],
+                    # Gene - Dec 30, 2026: Include article_id alias so StudioDashboardView links and actions resolve cleanly
+                    "article_id": r["id"],
                     "slug": r["slug"],
                     "title": r["title"],
                     "status": r["status"],
@@ -861,6 +865,9 @@ def studio_content_health(
                 }
             )
 
+    link_or_media_issues = sum(
+        1 for item in flagged if item["broken_doc_links"] or item["missing_media"] or item["broken_anchors"]
+    )
     return {
         "summary": {
             "total_scanned": len(rows),
@@ -872,7 +879,12 @@ def studio_content_health(
             "orphan_media_count": orphan_media_count,
             "orphan_media_bytes": orphan_media_bytes,
         },
-        "items": flagged[:100],
+        # Gene - Dec 30, 2026: Top-level dashboard convenience counters matching StudioDashboardView bindings
+        "overdue_review_count": overdue_review_articles,
+        "articles_with_issues": link_or_media_issues,
+        "orphan_media_count": orphan_media_count,
+        "orphan_media_bytes": orphan_media_bytes,
+        "items": flagged[:limit],
     }
 
 
@@ -1714,6 +1726,7 @@ def delete_article_redirect(
 def mark_article_reviewed(
     article_id: int,
     request: Request,
+    body: MarkArticleReviewedRequest | None = None,
     next_review_days: int = Query(default=180, ge=0, le=1825),
     user=Depends(require_permission("articles.create_edit")),
     conn=Depends(get_db),
@@ -1721,14 +1734,20 @@ def mark_article_reviewed(
     """Mark an article as reviewed today and roll review_due_at forward (or clear when next_review_days=0)."""
     from datetime import datetime, timedelta, timezone
 
+    # Gene - Dec 30, 2026: Respect JSON body next_review_days when sent by StudioDashboardView or StudioEditorView
+    effective_days = (
+        int(body.next_review_days)
+        if (body is not None and body.next_review_days is not None)
+        else int(next_review_days)
+    )
     existing = conn.execute("SELECT * FROM articles WHERE id = ?", (article_id,)).fetchone()
     if not existing:
         raise HTTPException(status_code=404, detail="Article not found")
     ensure_can_access_audience(user, existing["audience"])
     now = utc_now_iso()
     next_due = (
-        (datetime.now(timezone.utc).date() + timedelta(days=next_review_days)).isoformat()
-        if next_review_days > 0
+        (datetime.now(timezone.utc).date() + timedelta(days=effective_days)).isoformat()
+        if effective_days > 0
         else None
     )
     conn.execute(

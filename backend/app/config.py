@@ -113,6 +113,9 @@ class Settings(BaseSettings):
     # Gene - Dec 30, 2026: Optional default Chips web and Offline Mobile App source directories for API Where Used scans
     myflo_chips_source_dir: str = ""
     myflo_offline_app_source_dir: str = ""
+    # Gene - Dec 30, 2026: Optional origin-locked API Reference Try-It runner settings
+    myflo_api_try_it_enabled: bool = False
+    myflo_api_try_it_base_url: str = ""
 
     _jwt_secret_is_ephemeral: bool = PrivateAttr(default=False)
 

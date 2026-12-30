@@ -90,6 +90,15 @@ export const useSearchStore = defineStore('search', () => {
     return apiRequest(`/api/v1/search?${qs.toString()}`)
   }
 
+  // Gene - Dec 30, 2026: Federated search across Help Guides, API Reference, Database Map, Programs, and Dev Playbook
+  async function federatedSearch(params) {
+    const qs = new URLSearchParams()
+    Object.entries(params).forEach(([k, v]) => {
+      if (v !== undefined && v !== null && v !== '') qs.set(k, String(v))
+    })
+    return apiRequest(`/api/v1/search/federated?${qs.toString()}`)
+  }
+
   function openPalette() {
     paletteOpen.value = true
     loadSearchIndex()
@@ -106,6 +115,7 @@ export const useSearchStore = defineStore('search', () => {
     loadSearchIndex,
     fuzzySuggest,
     deepSearch,
+    federatedSearch,
     recordRecentSearch,
     clearRecentSearches,
     openPalette,

@@ -138,6 +138,23 @@ ENV_CONFIG_SPECS: tuple[EnvConfigSpec, ...] = (
         description="Base URL for the internal WebBrokerMonitorV2 service proxied by Broker Monitor (e.g. http://192.168.100.70:58801).",
         value_type="url",
     ),
+    # Gene - Dec 30, 2026: Optional Super Admin toggle and target base URL for API Reference Try-It console
+    EnvConfigSpec(
+        env_key="MYFLO_API_TRY_IT_ENABLED",
+        db_key="api_try_it_enabled",
+        category="Banner & App Runtime",
+        label="API Reference Try-It Enabled",
+        description="Enable the origin-locked live Try-It test runner inside Studio API Reference.",
+        value_type="bool",
+    ),
+    EnvConfigSpec(
+        env_key="MYFLO_API_TRY_IT_BASE_URL",
+        db_key="api_try_it_base_url",
+        category="Banner & App Runtime",
+        label="API Reference Try-It Base URL",
+        description="Allowlisted MyFloAPI target origin for Studio API Reference Try-It calls (e.g. http://localhost:5000).",
+        value_type="url",
+    ),
     EnvConfigSpec(
         env_key="MYFLO_RESET_TOKEN_EXPIRE_HOURS",
         db_key="reset_token_expire_hours",
@@ -500,6 +517,18 @@ def resolve_broker_monitor_url(conn: sqlite3.Connection | None, settings: Settin
     override = get_db_setting(conn, "broker_monitor_url")
     raw = override if override is not None else settings.myflo_broker_monitor_url
     return (raw or "").strip().rstrip("/")
+
+
+# Gene - Dec 30, 2026: Resolve effective API Reference Try-It enablement and allowlisted base URL
+def resolve_api_try_it_config(conn: sqlite3.Connection | None, settings: Settings) -> tuple[bool, str]:
+    enabled_raw = get_db_setting(conn, "api_try_it_enabled")
+    if enabled_raw is not None:
+        flag = enabled_raw.lower() in ("1", "true", "yes", "on")
+    else:
+        flag = bool(settings.myflo_api_try_it_enabled)
+    url_override = get_db_setting(conn, "api_try_it_base_url")
+    base_url = (url_override if url_override is not None else settings.myflo_api_try_it_base_url or "").strip().rstrip("/")
+    return bool(flag and base_url), base_url
 
 
 def _check_path_exists(spec: EnvConfigSpec, effective_value: str, settings: Settings) -> bool | None:

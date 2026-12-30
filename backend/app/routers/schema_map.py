@@ -14,7 +14,7 @@ from pydantic import BaseModel, Field
 # Gene - Dec, 25, 2026: run large snapshot JSON parsing and SQLite ingest in threadpool
 from starlette.concurrency import run_in_threadpool
 
-from ..auth import require_menu, require_permission
+from ..auth import allowed_audiences_for_user, has_menu, has_permission, require_menu, require_permission
 from ..config import get_settings
 from ..database import get_db, utc_now_iso
 from ..services.audit_service import compute_field_changes, format_changes_summary, log_audit
@@ -38,6 +38,12 @@ from ..services.schema_diff import (
     save_scan_digest,
 )
 from ..services.schema_impact import compute_column_impact, compute_table_impact
+# Gene - Dec 30, 2026: Import SQL Index & Schema Health Advisor and cross-stack link resolvers
+from ..services.schema_advisor import (
+    compute_schema_advisor,
+    resolve_program_cross_links,
+    resolve_table_cross_links,
+)
 from ..services.schema_sql_sync import (
     fetch_sql_server_metadata,
     find_sqlcmd_executable,
@@ -4132,5 +4138,61 @@ def get_column_impact(
         raise HTTPException(status_code=404, detail="No schema scan available")
     try:
         return compute_column_impact(conn, int(scan["id"]), table_id, column_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+
+
+# Gene - Dec 30, 2026: SQL Index & Schema Health Advisor plus Table/Program cross-stack links
+@router.get("/advisor")
+def get_schema_advisor(
+    user=Depends(require_menu("schema_map")),
+    conn=Depends(get_db),
+):
+    scan = _get_latest_scan(conn)
+    if not scan:
+        raise HTTPException(status_code=404, detail="No schema scan available")
+    return compute_schema_advisor(conn, int(scan["id"]))
+
+
+@router.get("/tables/{table_id}/cross-links")
+def get_table_cross_links(
+    table_id: int,
+    user=Depends(require_menu("schema_map")),
+    conn=Depends(get_db),
+):
+    scan = _get_latest_scan(conn)
+    if not scan:
+        raise HTTPException(status_code=404, detail="No schema scan available")
+    try:
+        return resolve_table_cross_links(
+            conn,
+            int(scan["id"]),
+            table_id,
+            can_apis=has_menu(user, "api_catalog"),
+            can_playbook=has_menu(user, "dev_playbook"),
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+
+
+@router.get("/programs/{program_id}/cross-links")
+def get_program_cross_links(
+    program_id: int,
+    user=Depends(require_menu("schema_map")),
+    conn=Depends(get_db),
+):
+    scan = _get_latest_scan(conn)
+    if not scan:
+        raise HTTPException(status_code=404, detail="No schema scan available")
+    try:
+        return resolve_program_cross_links(
+            conn,
+            int(scan["id"]),
+            program_id,
+            allowed_audiences=allowed_audiences_for_user(user),
+            can_apis=has_menu(user, "api_catalog"),
+            can_broker=has_menu(user, "broker_monitor"),
+            can_edit_articles=has_permission(user, "articles.create_edit"),
+        )
     except ValueError as exc:
         raise HTTPException(status_code=404, detail=str(exc))

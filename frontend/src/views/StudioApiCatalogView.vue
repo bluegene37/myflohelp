@@ -52,6 +52,24 @@
           Import JSON
         </button>
         <a
+          :href="openApiExportHref"
+          download
+          class="myflo-btn-secondary !text-xs"
+          title="Download OpenAPI 3.1.0 specification JSON (filtered by active API group/category)"
+        >
+          <Braces class="h-3.5 w-3.5 text-[#0A8F5C]" />
+          OpenAPI 3.1
+        </a>
+        <button
+          type="button"
+          @click="openAuditModal"
+          class="myflo-btn-secondary !text-xs"
+          title="Run API contract drift and deprecation health audit"
+        >
+          <ShieldCheck class="h-3.5 w-3.5 text-[#0A8F5C]" />
+          Contract Audit
+        </button>
+        <a
           href="/api/v1/api-catalog/export"
           download="myflo-api-catalog-snapshot.json"
           class="myflo-btn-secondary !text-xs"
@@ -522,6 +540,52 @@
               </div>
               <p class="leading-relaxed whitespace-pre-wrap">{{ selectedDetail.usage_notes }}</p>
             </div>
+
+            <!-- Gene - Dec 30, 2026: Cross-stack links into Database Map programs/tables, Help Guides, and Dev Playbook -->
+            <div
+              v-if="hasCrossLinks"
+              class="rounded-xl border border-indigo-200/80 bg-indigo-50/55 px-3.5 py-2.5 text-[11px] space-y-2 dark:border-indigo-900/60 dark:bg-indigo-950/30"
+            >
+              <div class="font-bold uppercase tracking-wider text-[10px] text-indigo-800 dark:text-indigo-300">
+                Connected Database Map &amp; Docs
+              </div>
+              <div class="flex flex-wrap items-center gap-1.5">
+                <RouterLink
+                  v-for="prog in crossLinks.programs"
+                  :key="`cl-p-${prog.program_id}`"
+                  :to="{ path: '/studio/schema-map', query: { tab: 'programs', prog: String(prog.program_id) } }"
+                  class="inline-flex items-center gap-1 rounded-full border border-purple-200 bg-white px-2.5 py-0.5 font-mono text-[10px] font-semibold text-purple-800 hover:bg-purple-50 dark:border-purple-900/60 dark:bg-[#121F1A] dark:text-purple-300"
+                >
+                  <span>Prog #{{ prog.program_id }}</span>
+                  <span class="font-sans">{{ prog.name }}</span>
+                </RouterLink>
+                <RouterLink
+                  v-for="tbl in crossLinks.tables"
+                  :key="`cl-t-${tbl.id}`"
+                  :to="{ path: '/studio/schema-map', query: { tab: 'tables', table: String(tbl.id) } }"
+                  class="inline-flex items-center gap-1 rounded-full border border-blue-200 bg-white px-2.5 py-0.5 font-mono text-[10px] font-semibold text-blue-800 hover:bg-blue-50 dark:border-blue-900/60 dark:bg-[#121F1A] dark:text-blue-300"
+                >
+                  <span>{{ tbl.name }}</span>
+                  <span v-if="tbl.has_write" class="text-amber-700 dark:text-amber-300">(W)</span>
+                </RouterLink>
+                <RouterLink
+                  v-for="g in crossLinks.guides"
+                  :key="`cl-g-${g.id}`"
+                  :to="`/docs/${g.slug}`"
+                  class="inline-flex items-center gap-1 rounded-full border border-emerald-200 bg-white px-2.5 py-0.5 text-[10px] font-semibold text-emerald-800 hover:bg-emerald-50 dark:border-emerald-900/60 dark:bg-[#121F1A] dark:text-emerald-300"
+                >
+                  <span>Guide: {{ g.title }}</span>
+                </RouterLink>
+                <RouterLink
+                  v-for="pb in crossLinks.playbook"
+                  :key="`cl-pb-${pb.id}`"
+                  :to="{ path: '/studio/dev-playbook', query: { q: pb.title } }"
+                  class="inline-flex items-center gap-1 rounded-full border border-teal-200 bg-white px-2.5 py-0.5 text-[10px] font-semibold text-teal-800 hover:bg-teal-50 dark:border-teal-900/60 dark:bg-[#121F1A] dark:text-teal-300"
+                >
+                  <span>Playbook: {{ pb.title }}</span>
+                </RouterLink>
+              </div>
+            </div>
           </div>
 
           <!-- Parameters Section (Grouped by Header / Route / Query / Form / Hub) -->
@@ -750,24 +814,185 @@
             </p>
           </div>
 
-          <!-- Copy-ready cURL Example -->
-          <div v-if="selectedDetail.curl_example" class="p-5 space-y-2 text-xs">
-            <div class="flex items-center justify-between">
+          <!-- Gene - Dec 30, 2026: Multi-language client request snippet generator (cURL, JS fetch, C#, Flutter Dart, Python, PowerShell) -->
+          <div class="p-5 space-y-2.5 text-xs">
+            <div class="flex flex-wrap items-center justify-between gap-2">
               <h3 class="text-xs font-extrabold uppercase tracking-wider text-[#10221B] dark:text-[#EDF5F0]">
-                Example Request (cURL)
+                Client Request Snippets
               </h3>
               <button
                 type="button"
-                @click="copyText(selectedDetail.curl_example, 'curl', 'cURL copied')"
+                @click="copyText(activeSnippetCode, 'snippet', `${activeCodegenLabel} snippet copied`)"
                 class="inline-flex items-center gap-1 rounded-lg border border-[#DCEAE2] bg-[#F6FAF8] px-2.5 py-1 text-[11px] font-semibold text-[#4B6359] hover:border-[#0A8F5C] hover:text-[#0A8F5C] dark:border-[#1E332B] dark:bg-[#0B1411] dark:text-[#98B3A7]"
               >
-                <Check v-if="copiedKey === 'curl'" class="h-3 w-3 text-[#0A8F5C]" />
+                <Check v-if="copiedKey === 'snippet'" class="h-3 w-3 text-[#0A8F5C]" />
                 <Copy v-else class="h-3 w-3" />
-                {{ copiedKey === 'curl' ? 'Copied' : 'Copy cURL' }}
+                {{ copiedKey === 'snippet' ? 'Copied' : `Copy ${activeCodegenLabel}` }}
+              </button>
+            </div>
+            <div class="flex flex-wrap gap-1">
+              <button
+                v-for="tgt in CODEGEN_TARGETS"
+                :key="tgt.id"
+                type="button"
+                @click="codegenTarget = tgt.id"
+                class="rounded-lg border px-2.5 py-1 text-[11px] font-semibold transition"
+                :class="codegenTarget === tgt.id
+                  ? 'border-[#0A8F5C] bg-[#0A8F5C] text-white'
+                  : 'border-[#DCEAE2] bg-[#F6FAF8] text-[#4B6359] hover:border-[#0A8F5C] dark:border-[#1E332B] dark:bg-[#0B1411] dark:text-[#98B3A7]'"
+              >
+                {{ tgt.label }}
               </button>
             </div>
             <div class="overflow-hidden rounded-xl border border-[#1E332B] bg-[#0B1411]">
-              <pre class="max-h-64 overflow-auto p-3.5 font-mono text-[11px] leading-relaxed text-[#D8EFE2] whitespace-pre-wrap">{{ selectedDetail.curl_example }}</pre>
+              <pre class="max-h-64 overflow-auto p-3.5 font-mono text-[11px] leading-relaxed text-[#D8EFE2] whitespace-pre-wrap">{{ activeSnippetCode }}</pre>
+            </div>
+          </div>
+
+          <!-- Gene - Dec 30, 2026: Origin-locked live Try-It test runner (enabled via MYFLO_API_TRY_IT_ENABLED + MYFLO_API_TRY_IT_BASE_URL) -->
+          <div v-if="canManage && selectedDetail.http_method !== 'SIGNALR'" class="p-5 space-y-3 text-xs">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <div class="flex items-center gap-2">
+                <h3 class="text-xs font-extrabold uppercase tracking-wider text-[#10221B] dark:text-[#EDF5F0]">
+                  Interactive Try-It Runner
+                </h3>
+                <span
+                  v-if="tryItEnabled"
+                  class="rounded-full bg-[#ECF7F1] px-2 py-0.5 font-mono text-[10px] font-bold text-[#077349] dark:bg-[#173026] dark:text-[#72CA9B]"
+                >
+                  {{ tryItBaseUrl }}
+                </span>
+                <span
+                  v-else
+                  class="rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-semibold text-slate-600 dark:bg-slate-800 dark:text-slate-300"
+                >
+                  Disabled in Settings
+                </span>
+              </div>
+              <button
+                v-if="tryItEnabled"
+                type="button"
+                @click="tryItOpen = !tryItOpen"
+                class="myflo-btn-secondary !px-2.5 !py-1 !text-[11px]"
+              >
+                <Play class="h-3 w-3 text-[#0A8F5C]" />
+                {{ tryItOpen ? 'Hide Console' : 'Open Console' }}
+              </button>
+            </div>
+
+            <p v-if="!tryItEnabled" class="text-[11px] text-[#5D7A6E] dark:text-[#84A396]">
+              To send live test calls against a local or staging MyFloAPI server, enable <code class="font-mono">MYFLO_API_TRY_IT_ENABLED</code> and set <code class="font-mono">MYFLO_API_TRY_IT_BASE_URL</code> in Studio Settings.
+            </p>
+
+            <div v-else-if="tryItOpen" class="space-y-3 rounded-xl border border-[#DCEAE2] bg-[#F8FCFA] p-3.5 dark:border-[#1E332B] dark:bg-[#0D1814]">
+              <div v-if="tryRoutePlaceholders.length" class="space-y-1.5">
+                <div class="text-[10px] font-bold uppercase tracking-wider text-[#4B6359] dark:text-[#98B3A7]">Path Parameters</div>
+                <div class="grid gap-2 sm:grid-cols-2">
+                  <div v-for="rp in tryRoutePlaceholders" :key="`trp-${rp.name}`" class="flex items-center gap-1.5">
+                    <span class="w-28 shrink-0 truncate font-mono text-[11px] font-bold">{{ rp.name }}</span>
+                    <input
+                      v-model="tryForm.pathParams[rp.name]"
+                      type="text"
+                      :placeholder="rp.type"
+                      class="w-full rounded-lg border border-[#DCEAE2] bg-white px-2.5 py-1 font-mono text-[11px] dark:border-[#1E332B] dark:bg-[#121F1A]"
+                    />
+                  </div>
+                </div>
+              </div>
+
+              <div v-if="tryQueryParamDefs.length" class="space-y-1.5">
+                <div class="text-[10px] font-bold uppercase tracking-wider text-[#4B6359] dark:text-[#98B3A7]">Query Parameters</div>
+                <div class="grid gap-2 sm:grid-cols-2">
+                  <div v-for="qp in tryQueryParamDefs" :key="`tqp-${qp.name}`" class="flex items-center gap-1.5">
+                    <span class="w-28 shrink-0 truncate font-mono text-[11px]">{{ qp.name }}</span>
+                    <input
+                      v-model="tryForm.queryParams[qp.name]"
+                      type="text"
+                      :placeholder="qp.default || qp.type || 'optional'"
+                      class="w-full rounded-lg border border-[#DCEAE2] bg-white px-2.5 py-1 font-mono text-[11px] dark:border-[#1E332B] dark:bg-[#121F1A]"
+                    />
+                  </div>
+                </div>
+              </div>
+
+              <div class="grid gap-2 sm:grid-cols-2">
+                <div v-if="selectedDetail.auth_mode !== 'anonymous'" class="space-y-1">
+                  <label class="text-[10px] font-bold uppercase tracking-wider text-[#4B6359] dark:text-[#98B3A7]">
+                    JWT Bearer Token (session only)
+                  </label>
+                  <input
+                    v-model="tryForm.bearerToken"
+                    type="password"
+                    autocomplete="off"
+                    placeholder="eyJhbGciOi..."
+                    class="w-full rounded-lg border border-[#DCEAE2] bg-white px-2.5 py-1.5 font-mono text-[11px] dark:border-[#1E332B] dark:bg-[#121F1A]"
+                  />
+                </div>
+                <div v-for="hp in tryHeaderDefs" :key="`thp-${hp.name}`" class="space-y-1">
+                  <label class="text-[10px] font-bold uppercase tracking-wider text-[#4B6359] dark:text-[#98B3A7]">
+                    Header: {{ hp.name }}
+                  </label>
+                  <input
+                    v-model="tryForm.headers[hp.name]"
+                    type="text"
+                    :placeholder="hp.default || hp.name"
+                    class="w-full rounded-lg border border-[#DCEAE2] bg-white px-2.5 py-1.5 font-mono text-[11px] dark:border-[#1E332B] dark:bg-[#121F1A]"
+                  />
+                </div>
+              </div>
+
+              <div v-if="['POST', 'PUT', 'PATCH', 'DELETE'].includes(selectedDetail.http_method)" class="space-y-1">
+                <label class="text-[10px] font-bold uppercase tracking-wider text-[#4B6359] dark:text-[#98B3A7]">
+                  JSON Request Body
+                </label>
+                <textarea
+                  v-model="tryForm.bodyText"
+                  rows="5"
+                  class="w-full rounded-lg border border-[#DCEAE2] bg-white p-2.5 font-mono text-[11px] dark:border-[#1E332B] dark:bg-[#121F1A]"
+                ></textarea>
+              </div>
+
+              <div class="flex items-center justify-between gap-2">
+                <button
+                  type="button"
+                  :disabled="tryRunning"
+                  @click="executeTryIt"
+                  class="myflo-btn-primary !px-3.5 !py-1.5 !text-xs disabled:opacity-60"
+                >
+                  <Play class="h-3.5 w-3.5" />
+                  {{ tryRunning ? 'Sending...' : `Send ${selectedDetail.http_method} Request` }}
+                </button>
+                <span v-if="tryResult" class="font-mono text-[11px] text-[#4B6359] dark:text-[#98B3A7]">
+                  {{ tryResult.elapsed_ms }} ms
+                </span>
+              </div>
+
+              <div v-if="tryError" class="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-[11px] text-rose-700 dark:border-rose-900/60 dark:bg-rose-950/40 dark:text-rose-300">
+                {{ tryError }}
+              </div>
+
+              <div v-if="tryResult" class="space-y-2">
+                <div class="flex flex-wrap items-center justify-between gap-2">
+                  <div class="flex items-center gap-2">
+                    <span :class="statusBadgeClass(tryResult.status_code)">
+                      HTTP {{ tryResult.status_code }} {{ tryResult.reason_phrase }}
+                    </span>
+                    <code class="truncate max-w-md font-mono text-[10px] text-[#4B6359] dark:text-[#98B3A7]">
+                      {{ tryResult.target_url }}
+                    </code>
+                  </div>
+                  <button
+                    type="button"
+                    @click="copyText(tryResult.body_text, 'try-resp', 'Response copied')"
+                    class="text-[11px] font-semibold text-[#0A8F5C] hover:underline"
+                  >
+                    Copy Response
+                  </button>
+                </div>
+                <div class="overflow-hidden rounded-xl border border-[#1E332B] bg-[#0B1411]">
+                  <pre class="max-h-64 overflow-auto p-3 font-mono text-[11px] leading-relaxed text-[#D8EFE2] whitespace-pre-wrap">{{ tryResult.body_text || '(empty body)' }}</pre>
+                </div>
+              </div>
             </div>
           </div>
 
@@ -1225,6 +1450,16 @@
       @close="whereUsedOpen = false"
       @edit="handleEditFromWhereUsed"
     />
+
+    <!-- Gene - Dec 30, 2026: API Contract & Catalog Health Audit Modal -->
+    <ApiContractAuditModal
+      :open="auditModalOpen"
+      :audit="auditReport"
+      :loading="auditLoading"
+      @close="auditModalOpen = false"
+      @refresh="loadAuditReport"
+      @select-endpoint="jumpToAuditedEndpoint"
+    />
   </div>
 </template>
 
@@ -1251,12 +1486,14 @@ import {
   Layers,
   LayoutDashboard,
   Lock,
+  Play,
   Plug,
   Plus,
   Radio,
   RefreshCw,
   RotateCcw,
   Search,
+  ShieldCheck,
   SquarePen,
   Trash2,
   Unlock,
@@ -1269,8 +1506,10 @@ import ActionIconButton from '@/components/shared/ActionIconButton.vue'
 import ConfirmDialog from '@/components/shared/ConfirmDialog.vue'
 import RecordHistoryDrawer from '@/components/shared/RecordHistoryDrawer.vue'
 import ApiWhereUsedDrawer from '@/components/studio/ApiWhereUsedDrawer.vue'
+import ApiContractAuditModal from '@/components/studio/ApiContractAuditModal.vue'
 import { apiRequest } from '@/services/api'
 import { useUiStore } from '@/stores/ui'
+import { CODEGEN_TARGETS, extractRoutePlaceholders, generateApiSnippet } from '@/utils/apiCodegen'
 
 const ui = useUiStore()
 
@@ -1292,6 +1531,8 @@ const usageSurfaceCounts = ref({})
 const controllers = ref([])
 const canManage = ref(false)
 const scanEnabled = ref(false)
+const tryItEnabled = ref(false)
+const tryItBaseUrl = ref('')
 const defaultSourceDir = ref('C:\\myFloAPI')
 const defaultChipsDir = ref('C:\\Data\\Websites\\Chips')
 const defaultUnipaasDir = ref('C:\\Data\\MV101Apps\\MyFlo\\source')
@@ -1301,6 +1542,24 @@ const selectedId = ref(null)
 const selectedDetail = ref(null)
 const whereUsedOpen = ref(false)
 const bodyViewMode = ref('table')
+// Gene - Dec 30, 2026: Codegen target, cross-stack links, contract audit state, and Try-It runner state
+const codegenTarget = ref('curl')
+const crossLinks = ref({ programs: [], tables: [], guides: [], playbook: [] })
+const auditModalOpen = ref(false)
+const auditLoading = ref(false)
+const auditReport = ref(null)
+const tryItOpen = ref(false)
+const tryRunning = ref(false)
+const tryResult = ref(null)
+const tryError = ref('')
+const tryForm = reactive({
+  pathParams: {},
+  queryParams: {},
+  headers: {},
+  bearerToken: '',
+  bodyText: ''
+})
+let initialEndpointParam = null
 const copiedKey = ref('')
 let copyTimer = null
 let searchTimer = null
@@ -1453,6 +1712,40 @@ const nonBodyParams = computed(() => {
   return raw.filter((p) => p.in !== 'body')
 })
 
+// Gene - Dec 30, 2026: Dynamic OpenAPI 3.1 download URL, multi-language snippet, and Try-It parameter bindings
+const openApiExportHref = computed(() => {
+  const qs = new URLSearchParams()
+  if (filters.api_group !== 'all') qs.set('api_group', filters.api_group)
+  if (filters.category !== 'all') qs.set('category', filters.category)
+  const s = qs.toString()
+  return `/api/v1/api-catalog/openapi.json${s ? `?${s}` : ''}`
+})
+
+const activeCodegenLabel = computed(() => {
+  return CODEGEN_TARGETS.find((t) => t.id === codegenTarget.value)?.label || 'cURL'
+})
+
+const activeSnippetCode = computed(() => {
+  return generateApiSnippet(selectedDetail.value, codegenTarget.value, tryItBaseUrl.value)
+})
+
+const hasCrossLinks = computed(() => {
+  const cl = crossLinks.value
+  return Boolean(
+    cl.programs?.length || cl.tables?.length || cl.guides?.length || cl.playbook?.length
+  )
+})
+
+const tryRoutePlaceholders = computed(() => extractRoutePlaceholders(selectedDetail.value?.route || ''))
+const tryQueryParamDefs = computed(() =>
+  (selectedDetail.value?.params || []).filter((p) => (p.in || 'query') === 'query' && p.name)
+)
+const tryHeaderDefs = computed(() =>
+  (selectedDetail.value?.params || []).filter(
+    (p) => p.in === 'header' && p.name && p.name.toLowerCase() !== 'authorization'
+  )
+)
+
 const paramGroups = computed(() => {
   const order = [
     { inKey: 'header', label: 'Headers' },
@@ -1588,6 +1881,8 @@ async function loadCatalog() {
     controllers.value = res.controllers || []
     canManage.value = Boolean(res.can_manage)
     scanEnabled.value = Boolean(res.scan_enabled)
+    tryItEnabled.value = Boolean(res.try_it_enabled)
+    tryItBaseUrl.value = res.try_it_base_url || ''
     if (res.default_source_dir) {
       defaultSourceDir.value = res.default_source_dir
     }
@@ -1602,9 +1897,15 @@ async function loadCatalog() {
     }
 
     if (items.value.length > 0) {
-      const stillVisible = items.value.some((ep) => ep.id === selectedId.value)
-      if (!stillVisible) {
-        await selectEndpoint(items.value[0].id)
+      if (initialEndpointParam && items.value.some((ep) => ep.id === initialEndpointParam)) {
+        const targetId = initialEndpointParam
+        initialEndpointParam = null
+        await selectEndpoint(targetId)
+      } else {
+        const stillVisible = items.value.some((ep) => ep.id === selectedId.value)
+        if (!stillVisible) {
+          await selectEndpoint(items.value[0].id)
+        }
       }
     } else {
       selectedId.value = null
@@ -1621,12 +1922,109 @@ async function selectEndpoint(id) {
   selectedId.value = id
   detailLoading.value = true
   bodyViewMode.value = 'table'
+  tryResult.value = null
+  tryError.value = ''
+  crossLinks.value = { programs: [], tables: [], guides: [], playbook: [] }
   try {
-    selectedDetail.value = await apiRequest(`/api/v1/api-catalog/${id}`)
+    const detail = await apiRequest(`/api/v1/api-catalog/${id}`)
+    selectedDetail.value = detail
+    resetTryItInputs(detail)
+    loadCrossLinks(id)
   } catch (err) {
     ui.notify(err.message || 'Failed to load endpoint details.', 'error')
   } finally {
     detailLoading.value = false
+  }
+}
+
+function resetTryItInputs(detail) {
+  tryForm.pathParams = {}
+  tryForm.queryParams = {}
+  tryForm.headers = {}
+  for (const rp of extractRoutePlaceholders(detail?.route || '')) {
+    tryForm.pathParams[rp.name] = ''
+  }
+  for (const p of detail?.params || []) {
+    if (p.in === 'query' && p.name) {
+      tryForm.queryParams[p.name] = p.default || ''
+    } else if (p.in === 'header' && p.name && p.name.toLowerCase() !== 'authorization') {
+      tryForm.headers[p.name] = p.default || ''
+    }
+  }
+  tryForm.bodyText = detail?.sample_request || ''
+}
+
+async function loadCrossLinks(id) {
+  try {
+    const res = await apiRequest(`/api/v1/api-catalog/${id}/cross-links`)
+    if (selectedId.value !== id) return
+    crossLinks.value = {
+      programs: Array.isArray(res?.programs) ? res.programs : [],
+      tables: Array.isArray(res?.tables) ? res.tables : [],
+      guides: Array.isArray(res?.guides) ? res.guides : [],
+      playbook: Array.isArray(res?.playbook) ? res.playbook : []
+    }
+  } catch {
+    crossLinks.value = { programs: [], tables: [], guides: [], playbook: [] }
+  }
+}
+
+async function openAuditModal() {
+  auditModalOpen.value = true
+  if (!auditReport.value) {
+    await loadAuditReport()
+  }
+}
+
+async function loadAuditReport() {
+  auditLoading.value = true
+  try {
+    auditReport.value = await apiRequest('/api/v1/api-catalog/audit')
+  } catch (err) {
+    ui.notify(err.message || 'Unable to run API catalog audit.', 'error')
+  } finally {
+    auditLoading.value = false
+  }
+}
+
+async function jumpToAuditedEndpoint(endpointId) {
+  auditModalOpen.value = false
+  if (!items.value.some((ep) => ep.id === endpointId)) {
+    filters.q = ''
+    filters.category = 'all'
+    filters.api_group = 'all'
+    filters.method = 'all'
+    filters.auth_mode = 'all'
+    filters.controller = 'all'
+    filters.used_in = 'all'
+    initialEndpointParam = endpointId
+    await loadCatalog()
+  } else {
+    await selectEndpoint(endpointId)
+  }
+}
+
+async function executeTryIt() {
+  if (!selectedDetail.value) return
+  tryRunning.value = true
+  tryError.value = ''
+  tryResult.value = null
+  try {
+    tryResult.value = await apiRequest(`/api/v1/api-catalog/${selectedDetail.value.id}/try`, {
+      method: 'POST',
+      body: {
+        path_params: tryForm.pathParams,
+        query_params: tryForm.queryParams,
+        headers: tryForm.headers,
+        bearer_token: tryForm.bearerToken,
+        body_text: tryForm.bodyText
+      },
+      timeoutMs: 20000
+    })
+  } catch (err) {
+    tryError.value = err.message || 'Try-It request failed.'
+  } finally {
+    tryRunning.value = false
   }
 }
 
@@ -2006,6 +2404,21 @@ async function restoreDefaults() {
 }
 
 onMounted(() => {
+  try {
+    if (typeof window !== 'undefined' && window.location?.search) {
+      const qs = new URLSearchParams(window.location.search)
+      const epRaw = Number(qs.get('endpoint') || 0)
+      if (Number.isInteger(epRaw) && epRaw > 0) {
+        initialEndpointParam = epRaw
+      }
+      const qRaw = (qs.get('q') || '').trim()
+      if (qRaw) {
+        filters.q = qRaw
+      }
+    }
+  } catch {
+    // Gene - Dec 30, 2026: Ignore URL parse errors in test environments
+  }
   loadCatalog()
 })
 

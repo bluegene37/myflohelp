@@ -890,7 +890,7 @@
         <div class="divide-y divide-[#E2EDE7] dark:divide-[#1E332B]">
           <div v-for="z in data.zero_result_searches || []" :key="z.query" class="py-2.5 text-xs">
             <div class="flex items-center justify-between gap-2">
-              <span class="font-mono font-semibold text-[#10221B] dark:text-[#EDF5F0]">"{{ z.query }}"</span>
+              <span class="font-mono font-semibold text-[#10221B] truncate dark:text-[#EDF5F0]">"{{ z.query }}"</span>
               <span class="shrink-0 rounded-full bg-amber-100 px-2 py-0.5 font-semibold text-amber-800 dark:bg-amber-950/60 dark:text-amber-300">
                 {{ z.hits }} searches
               </span>
@@ -1022,10 +1022,22 @@
         <div class="divide-y divide-[#E2EDE7] dark:divide-[#1E332B]">
           <div v-for="z in data.zero_result_searches || []" :key="z.query" class="py-2.5 text-xs">
             <div class="flex items-center justify-between gap-2">
-              <span class="font-mono font-semibold text-[#10221B] dark:text-[#EDF5F0]">"{{ z.query }}"</span>
-              <span class="shrink-0 rounded-full bg-amber-100 px-2 py-0.5 font-semibold text-amber-800 dark:bg-amber-950/60 dark:text-amber-300">
-                {{ z.hits }} searches
-              </span>
+              <span class="font-mono font-semibold text-[#10221B] truncate dark:text-[#EDF5F0]">"{{ z.query }}"</span>
+              <div class="flex items-center gap-1.5 shrink-0">
+                <span class="rounded-full bg-amber-100 px-2 py-0.5 font-semibold text-amber-800 dark:bg-amber-950/60 dark:text-amber-300">
+                  {{ z.hits }} searches
+                </span>
+                <!-- Gene - Dec 30, 2026: 1-click draft creation from unanswered search queries -->
+                <button
+                  v-if="auth.hasPermission('articles.create_edit')"
+                  type="button"
+                  @click="draftFromZeroSearch(z.query)"
+                  class="rounded-full border border-[#0A8F5C]/40 bg-[#ECF7F1] px-2 py-0.5 text-[10px] font-bold text-[#077349] transition hover:bg-[#0A8F5C] hover:text-white dark:border-[#72CA9B]/40 dark:bg-[#173026] dark:text-[#72CA9B]"
+                  :title="`Start a draft guide for '${z.query}'`"
+                >
+                  + Draft
+                </button>
+              </div>
             </div>
             <div class="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-[#F6FAF8] dark:bg-[#0B1411]">
               <div
@@ -2244,8 +2256,10 @@ async function loadContentHealth() {
 }
 
 async function markHealthItemReviewed(item) {
+  const targetId = item.article_id ?? item.id
+  if (!targetId) return
   try {
-    await apiRequest(`/api/v1/articles/${item.article_id}/mark-reviewed`, {
+    await apiRequest(`/api/v1/articles/${targetId}/mark-reviewed`, {
       method: 'POST',
       body: { next_review_days: 90 }
     })
@@ -2254,6 +2268,24 @@ async function markHealthItemReviewed(item) {
   } catch (err) {
     ui.notify(err?.message || 'Unable to mark reviewed', 'error')
   }
+}
+
+// Gene - Dec 30, 2026: Open Studio Editor pre-populated from an unanswered search term
+function draftFromZeroSearch(rawTerm) {
+  const cleaned = String(rawTerm || '').trim()
+  if (!cleaned) {
+    router.push('/studio/editor')
+    return
+  }
+  const isScreenCode = /^[A-Z0-9_]{3,40}$/.test(cleaned)
+  const humanTitle = isScreenCode
+    ? `${cleaned} User Guide`
+    : cleaned.replace(/\b\w/g, (ch) => ch.toUpperCase())
+  const query = { title: humanTitle, tags: cleaned.toLowerCase() }
+  if (isScreenCode) {
+    query.screen = cleaned
+  }
+  router.push({ path: '/studio/editor', query })
 }
 
 async function triageFeedback(fb, status) {

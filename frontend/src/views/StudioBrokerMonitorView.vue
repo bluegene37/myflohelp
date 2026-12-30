@@ -203,6 +203,23 @@
           </span>
         </button>
 
+        <!-- Gene - Dec 30, 2026: Persistent SQLite Telemetry History, Incidents, and Webhook/Email Hooks -->
+        <button
+          type="button"
+          @click="historyModalOpen = true"
+          title="View SQLite telemetry history, incident timeline, and webhook/email alert hooks"
+          class="myflo-btn-secondary !px-3 !py-1.5 !text-xs"
+        >
+          <Clock class="h-3.5 w-3.5 text-[#0A8F5C]" />
+          <span>History &amp; Hooks</span>
+          <span
+            v-if="Number(snapshot?.open_incidents_count || 0) > 0"
+            class="rounded-full bg-rose-600 px-1.5 py-0.2 text-[10px] font-extrabold tabular-nums text-white"
+          >
+            {{ snapshot.open_incidents_count }}
+          </span>
+        </button>
+
         <!-- Quick Link to Broker Triage Playbook -->
         <RouterLink
           v-if="auth.hasMenu('dev_playbook')"
@@ -232,6 +249,29 @@
       </div>
       <button type="button" @click="loadSnapshot(true)" class="myflo-btn-secondary !px-3 !py-1 !text-xs shrink-0">
         Retry Now
+      </button>
+    </div>
+
+    <!-- Gene - Dec 30, 2026: Live Traffic Spike / Drop / Failure Burst Anomaly Banner -->
+    <div
+      v-if="snapshot?.anomalies?.length"
+      class="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-rose-300 bg-rose-50/90 px-4 py-3 text-xs text-rose-950 dark:border-rose-800 dark:bg-rose-950/40 dark:text-rose-200"
+    >
+      <div class="flex items-start gap-2.5 min-w-0">
+        <Zap class="mt-0.5 h-4 w-4 shrink-0 text-rose-600 dark:text-rose-400" />
+        <div class="min-w-0 space-y-0.5">
+          <div class="font-extrabold">
+            {{ snapshot.anomalies[0].title }}
+          </div>
+          <div class="opacity-90">{{ snapshot.anomalies[0].message }}</div>
+        </div>
+      </div>
+      <button
+        type="button"
+        @click="historyModalOpen = true"
+        class="myflo-btn-secondary !px-3 !py-1 !text-xs shrink-0"
+      >
+        Inspect Incidents
       </button>
     </div>
 
@@ -1248,6 +1288,63 @@
               </div>
             </div>
 
+            <!-- Gene - Dec 30, 2026: 1-click jump from running/failed Broker program to Database Map, Converted T-SQL, and APIs -->
+            <div
+              v-if="inspectorProgramMatch?.found && inspectorProgramMatch.program"
+              class="rounded-2xl border border-purple-200 bg-purple-50/55 p-4 text-xs space-y-2.5 dark:border-purple-900/60 dark:bg-purple-950/30"
+            >
+              <div class="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <div class="text-[10px] font-bold uppercase tracking-wider text-purple-800 dark:text-purple-300">
+                    Matched uniPaaS Program in Database Map
+                  </div>
+                  <div class="mt-0.5 font-bold text-[#10221B] dark:text-[#EDF5F0]">
+                    #{{ inspectorProgramMatch.program.program_id }} {{ inspectorProgramMatch.program.name }}
+                    <span v-if="inspectorProgramMatch.program.folder_name" class="font-normal text-[#4B6359] dark:text-[#98B3A7]">
+                      &middot; {{ inspectorProgramMatch.program.folder_name }}
+                    </span>
+                  </div>
+                </div>
+                <div class="flex flex-wrap items-center gap-1.5">
+                  <RouterLink
+                    :to="{ path: '/studio/schema-map', query: { tab: 'programs', prog: String(inspectorProgramMatch.program.program_id) } }"
+                    @click="closeInspector"
+                    class="myflo-btn-secondary !px-2.5 !py-1 !text-[11px]"
+                  >
+                    Program Map &rarr;
+                  </RouterLink>
+                  <RouterLink
+                    v-if="inspectorProgramMatch.program.sql_task_count > 0"
+                    :to="{ path: '/studio/schema-map', query: { tab: 'sql', prog: String(inspectorProgramMatch.program.program_id) } }"
+                    @click="closeInspector"
+                    class="myflo-btn-primary !px-2.5 !py-1 !text-[11px]"
+                  >
+                    Converted T-SQL ({{ inspectorProgramMatch.program.sql_task_count }})
+                  </RouterLink>
+                </div>
+              </div>
+              <div v-if="inspectorProgramMatch.tables?.length || inspectorProgramMatch.api_endpoints?.length" class="flex flex-wrap gap-1.5">
+                <RouterLink
+                  v-for="tbl in inspectorProgramMatch.tables"
+                  :key="`ipm-t-${tbl.id}`"
+                  :to="{ path: '/studio/schema-map', query: { tab: 'tables', table: String(tbl.id) } }"
+                  @click="closeInspector"
+                  class="rounded-full border border-blue-200 bg-white px-2 py-0.5 font-mono text-[10px] font-semibold text-blue-800 hover:bg-blue-50 dark:border-blue-900/60 dark:bg-[#121F1A] dark:text-blue-300"
+                >
+                  {{ tbl.name }}<span v-if="tbl.has_write" class="ml-0.5 text-amber-700 dark:text-amber-300">(W)</span>
+                </RouterLink>
+                <RouterLink
+                  v-for="ep in inspectorProgramMatch.api_endpoints"
+                  :key="`ipm-ep-${ep.id}`"
+                  :to="{ path: '/studio/api-catalog', query: { endpoint: String(ep.id) } }"
+                  @click="closeInspector"
+                  class="rounded-full border border-emerald-200 bg-white px-2 py-0.5 font-mono text-[10px] font-semibold text-emerald-800 hover:bg-emerald-50 dark:border-emerald-900/60 dark:bg-[#121F1A] dark:text-emerald-300"
+                >
+                  {{ ep.http_method }} {{ ep.route }}
+                </RouterLink>
+              </div>
+            </div>
+
             <!-- Live Engine Details (GetBrokerDetails) -->
             <div class="rounded-2xl border border-[#E2EDE7] bg-white p-4 dark:border-[#1E332B] dark:bg-[#121F1A]">
               <div class="flex items-center justify-between gap-2">
@@ -1453,6 +1550,13 @@
       @save="saveAlertRules"
       @reset="resetAlertRules"
     />
+
+    <!-- Gene - Dec 30, 2026: Persistent SQLite Telemetry History, Incidents, and Webhook/Email Hooks Modal -->
+    <BrokerHistoryIncidentsModal
+      :open="historyModalOpen"
+      @close="historyModalOpen = false"
+      @incidents-changed="loadSnapshot(false)"
+    />
   </div>
 </template>
 
@@ -1495,6 +1599,7 @@ import BrokerChartPanel from '@/components/studio/BrokerChartPanel.vue'
 // Gene - Dec 27, 2026: Configurable Broker Monitor alert & warning rules engine, cause drawer, and editor modal
 import BrokerAlertDrawer from '@/components/studio/BrokerAlertDrawer.vue'
 import BrokerAlertRulesModal from '@/components/studio/BrokerAlertRulesModal.vue'
+import BrokerHistoryIncidentsModal from '@/components/studio/BrokerHistoryIncidentsModal.vue'
 import { brokerRowSignature, evaluateBrokerRules } from '@/utils/brokerAlertRules'
 import { apiRequest } from '@/services/api'
 import { useAuthStore } from '@/stores/auth'
@@ -1508,6 +1613,9 @@ const ui = useUiStore()
 const snapshot = ref(null)
 const loading = ref(false)
 const loadError = ref('')
+// Gene - Dec 30, 2026: Telemetry history/incidents modal state and Database Map program match for Inspector
+const historyModalOpen = ref(false)
+const inspectorProgramMatch = ref(null)
 
 // Polling state
 const pollIntervalSec = ref(30)
@@ -2449,12 +2557,29 @@ async function loadEngineDetails(row) {
 function openInspector(row) {
   inspectorRow.value = row
   engineDetails.value = null
+  inspectorProgramMatch.value = null
   loadEngineDetails(row)
+  loadInspectorProgramMatch(row)
+}
+
+async function loadInspectorProgramMatch(row) {
+  if (!row?.prog_name || !auth.hasMenu('schema_map')) return
+  try {
+    const res = await apiRequest(`/api/v1/broker-monitor/resolve-program?prog_name=${encodeURIComponent(row.prog_name)}`, {
+      timeoutMs: 6000
+    })
+    if (inspectorRow.value === row && res?.found) {
+      inspectorProgramMatch.value = res
+    }
+  } catch {
+    // Gene - Dec 30, 2026: Ignore optional schema resolution errors
+  }
 }
 
 function closeInspector() {
   inspectorRow.value = null
   engineDetails.value = null
+  inspectorProgramMatch.value = null
 }
 
 function focusFromInspector() {
@@ -2624,7 +2749,9 @@ function handleVisibilityChange() {
 
 function handleKeydown(e) {
   if (e.key === 'Escape') {
-    if (brokerAlerts.drawerOpen) {
+    if (historyModalOpen.value) {
+      historyModalOpen.value = false
+    } else if (brokerAlerts.drawerOpen) {
       brokerAlerts.closeDrawer()
     } else if (inspectorRow.value) {
       closeInspector()
@@ -2661,6 +2788,17 @@ async function resetAlertRules() {
 }
 
 onMounted(() => {
+  try {
+    if (typeof window !== 'undefined' && window.location?.search) {
+      const qs = new URLSearchParams(window.location.search)
+      const qParam = (qs.get('q') || '').trim()
+      if (qParam) {
+        searchQuery.value = qParam
+      }
+    }
+  } catch {
+    // Gene - Dec 30, 2026: Ignore URL query parse issues
+  }
   brokerAlerts.stopBackgroundPolling()
   brokerAlerts.loadRules()
   loadSnapshot(false)
