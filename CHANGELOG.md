@@ -2,6 +2,11 @@
 
 Internal developer and admin release history for myFLO Help Center.
 
+## v1.2.48 (2026-12-30) `9a78fc5`
+**feat: add federated search, API OpenAPI/audit/Try-It, SQL index advisor, and broker telemetry**
+
+- [feature] feat: add federated search, API OpenAPI/audit/Try-It, SQL index advisor, and broker telemetry
+
 ## v1.2.47 (2026-12-30) `55422bf`
 **feat(api-catalog): add Where Used tracing across uniPaaS, Chips HTML/JS, and Mobile/Offline App**
 
