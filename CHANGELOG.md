@@ -2,6 +2,11 @@
 
 Internal developer and admin release history for myFLO Help Center.
 
+## v1.2.47 (2026-12-30) `55422bf`
+**feat(api-catalog): add Where Used tracing across uniPaaS, Chips HTML/JS, and Mobile/Offline App**
+
+- [infra] feat(api-catalog): add Where Used tracing across uniPaaS, Chips HTML/JS, and Mobile/Offline App
+
 ## v1.2.46 (2026-12-29) `f7438ae`
 **fix: prevent fallback card flash during /help screen redirects**
 

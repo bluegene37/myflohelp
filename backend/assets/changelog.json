@@ -2,6 +2,22 @@
   "schema_version": 1,
   "releases": [
     {
+      "version": "1.2.47",
+      "title": "feat(api-catalog): add Where Used tracing across uniPaaS, Chips HTML/JS, and Mobile/Offline App",
+      "release_date": "2026-12-30",
+      "commit_sha": "55422bf",
+      "entry_type": "release",
+      "summary": "",
+      "deploy_notes": "",
+      "changes": [
+        {
+          "tag": "infra",
+          "text": "feat(api-catalog): add Where Used tracing across uniPaaS, Chips HTML/JS, and Mobile/Offline App"
+        }
+      ],
+      "build_number": 60
+    },
+    {
       "version": "1.2.46",
       "title": "fix: prevent fallback card flash during /help screen redirects",
       "release_date": "2026-12-29",
