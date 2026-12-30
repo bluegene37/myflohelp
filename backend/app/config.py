@@ -110,6 +110,9 @@ class Settings(BaseSettings):
     myflo_broker_monitor_cache_ttl_sec: int = 5
     # Gene - Dec 29, 2026: Optional default C# MyfloAPI source directory for live API Reference scans
     myflo_api_source_dir: str = ""
+    # Gene - Dec 30, 2026: Optional default Chips web and Offline Mobile App source directories for API Where Used scans
+    myflo_chips_source_dir: str = ""
+    myflo_offline_app_source_dir: str = ""
 
     _jwt_secret_is_ephemeral: bool = PrivateAttr(default=False)
 

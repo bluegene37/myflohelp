@@ -47,12 +47,23 @@ def test_api_catalog_seed_structure_and_zero_secrets():
     raw = SEED_PATH.read_text(encoding="utf-8")
     data = json.loads(raw)
 
-    assert data["version"] >= 1
+    assert data["version"] >= 2
     items = data["items"]
     assert len(items) >= 350
 
     slugs = [i["slug"] for i in items]
     assert len(slugs) == len(set(slugs))
+
+    # Gene - Dec 30, 2026: Verify Where Used cross-references across uniPaaS, Chips HTML/JS, and Offline/Mobile App
+    assert all(isinstance(i.get("usages"), list) and len(i["usages"]) >= 1 for i in items)
+    assert all(isinstance(i.get("usage_areas"), list) and len(i["usage_areas"]) >= 1 for i in items)
+    verified_surfaces = {
+        u["source_type"]
+        for i in items
+        for u in i.get("usages", [])
+        if not u.get("inferred")
+    }
+    assert {"unipaas", "chips_html", "chips_js", "offline_app", "mobile_app"} <= verified_surfaces
 
     categories_present = {i["category"] for i in items}
     assert {
@@ -74,7 +85,7 @@ def test_api_catalog_seed_structure_and_zero_secrets():
     groups_present = {i["api_group"] for i in items}
     assert {"v1", "v2", "v2-offline", "v2-scheduler", "signalr"} <= groups_present
 
-    # Verify offline job reschedule endpoint has route param, auth headers, and expanded DTO body fields
+    # Verify offline job reschedule endpoint has route param, auth headers, expanded DTO body fields, and Offline App usage
     resched = next(
         i for i in items if i["route"] == "/api/v2/offline/jobs/{jobId:int}/reschedule" and i["http_method"] == "POST"
     )
@@ -84,6 +95,12 @@ def test_api_catalog_seed_structure_and_zero_secrets():
     assert ("route", "jobId") in param_names
     body_field_names = {f["name"] for f in resched["body_fields"]}
     assert {"rescheduleGuid", "customerId", "returnDate"} <= body_field_names
+    assert any(u["source_type"] == "offline_app" and not u["inferred"] for u in resched["usages"])
+
+    # Verify a Chips + uniPaaS web endpoint carries HTML template and uniPaaS program_id links
+    jobs_off = next(i for i in items if i["route"].lower() == "/api/jobs/offline")
+    assert any(u["source_type"] == "chips_html" and u["target"] == "viewjobdetailsLight.html" for u in jobs_off["usages"])
+    assert any(u["source_type"] == "unipaas" and u.get("program_id") for u in jobs_off["usages"])
 
     # Zero secrets, internal IPs, customer names, or em/en dashes
     banned_patterns = [
@@ -156,6 +173,21 @@ def test_api_catalog_rbac_and_search(isolated_env):
     assert len(detail["params"]) >= 3
     assert len(detail["body_fields"]) >= 5
     assert "curl -X POST" in detail["curl_example"]
+    assert len(detail["usages"]) >= 1
+    assert len(detail["usage_areas"]) >= 1
+
+    # Gene - Dec 30, 2026: Filter by Where Used surface and search by Chips HTML / uniPaaS program via FTS5
+    assert payload["usage_surface_counts"]["unipaas"] >= 30
+    assert payload["usage_surface_counts"]["web"] >= 40
+    assert payload["usage_surface_counts"]["offline_app"] >= 30
+
+    up_only = client.get("/api/v1/api-catalog", params={"used_in": "unipaas"}).json()
+    assert up_only["total"] >= 30
+    assert all("unipaas" in i["usage_surfaces"] for i in up_only["items"])
+
+    html_search = client.get("/api/v1/api-catalog", params={"q": "viewjobdetailsLight"}).json()
+    assert html_search["total"] >= 1
+    assert any(i["route"].lower() == "/api/jobs/offline" for i in html_search["items"])
 
 
 def test_api_catalog_crud_optimistic_lock_audit_and_reseed(isolated_env):
@@ -343,3 +375,192 @@ def test_csharp_scanner_live_scan_and_snapshot_import_export(isolated_env, tmp_p
     )
     assert imp.status_code == 200, imp.text
     assert imp.json()["imported_total"] == 5
+
+
+# Gene - Dec 30, 2026: End-to-end Where Used cross-reference scan across Chips HTML/JS, uniPaaS XML, and Flutter Dart
+def test_where_used_cross_codebase_scan_and_manual_edit(isolated_env, tmp_path: Path):
+    client, _ = isolated_env
+    _login_super_admin(client)
+
+    # 1. Synthetic C# API with one web endpoint and one offline mobile endpoint
+    api_dir = tmp_path / "MiniApi"
+    (api_dir / "V2Controller" / "Offline").mkdir(parents=True)
+    (api_dir / "V2Controller" / "V2ControllerBase.cs").write_text(
+        """
+        using Microsoft.AspNetCore.Mvc;
+        namespace MiniApi.V2Controller {
+            [Route("api/v2/[controller]")]
+            [ApiController]
+            public class V2ControllerBase : ControllerBase {}
+        }
+        """,
+        encoding="utf-8",
+    )
+    (api_dir / "V2Controller" / "OrderTrackerController.cs").write_text(
+        """
+        using Microsoft.AspNetCore.Authorization;
+        using Microsoft.AspNetCore.Mvc;
+        namespace MiniApi.V2Controller {
+            [Authorize]
+            public class OrderTrackerController : V2ControllerBase {
+                [HttpGet("{orderId:int}/summary")]
+                public IActionResult GetSummary(int orderId) { return Ok(); }
+            }
+        }
+        """,
+        encoding="utf-8",
+    )
+    (api_dir / "V2Controller" / "Offline" / "OfflineWidgetController.cs").write_text(
+        """
+        using Microsoft.AspNetCore.Authorization;
+        using Microsoft.AspNetCore.Mvc;
+        namespace MiniApi.V2Controller.Offline {
+            [Route("api/v2/offline/widgets")]
+            [Authorize]
+            public class OfflineWidgetController : V2ControllerBase {
+                [HttpPost("sync")]
+                public IActionResult SyncWidgets() { return Ok(); }
+            }
+        }
+        """,
+        encoding="utf-8",
+    )
+
+    # 2. Synthetic Chips HTML + JS calling /v2/OrderTracker/{id}/summary
+    chips_dir = tmp_path / "MiniChips"
+    (chips_dir / "scripts" / "orders").mkdir(parents=True)
+    (chips_dir / "scripts" / "orders" / "order-tracker.js").write_text(
+        """
+        async function loadOrderSummary(apiUrl, orderId) {
+            return fetch(`${apiUrl}/v2/OrderTracker/${orderId}/summary`, { method: 'GET' });
+        }
+        """,
+        encoding="utf-8",
+    )
+    (chips_dir / "WebOrderTracker.html").write_text(
+        """
+        <html><head><script src="scripts/orders/order-tracker.js"></script></head><body></body></html>
+        """,
+        encoding="utf-8",
+    )
+
+    # 3. Synthetic uniPaaS source rendering %CHIPSHTML%WebOrderTracker.html
+    unipaas_dir = tmp_path / "MiniUniPaaS" / "source"
+    unipaas_dir.mkdir(parents=True)
+    (unipaas_dir / "Progs.xml").write_text(
+        """
+        <Application>
+          <ProgramsRepositoryOutLine>
+            <Programs>
+              <Program id="501"/>
+            </Programs>
+            <Folders>
+              <Folder>
+                <Name val="Orders"/>
+                <StartsAt val="1"/>
+                <NumberOfEntries val="1"/>
+              </Folder>
+            </Folders>
+          </ProgramsRepositoryOutLine>
+        </Application>
+        """,
+        encoding="utf-8",
+    )
+    (unipaas_dir / "ProgramHeaders.xml").write_text(
+        """
+        <Application>
+          <Program>
+            <Header Description="WebOrderTrackerScreen" ISN_2="1" LastIsn="1" id="501"/>
+            <Public val="WEBORDERTRACKER"/>
+          </Program>
+        </Application>
+        """,
+        encoding="utf-8",
+    )
+    (unipaas_dir / "Prg_501.xml").write_text(
+        """
+        <Application>
+          <Task><FileName id="4" val="%CHIPSHTML%WebOrderTracker.html"/></Task>
+        </Application>
+        """,
+        encoding="utf-8",
+    )
+
+    # 4. Synthetic Flutter Offline app calling resolveEndpoint(..., 'widgets/sync')
+    offline_dir = tmp_path / "MiniOffline"
+    (offline_dir / "lib" / "core" / "sync").mkdir(parents=True)
+    (offline_dir / "lib" / "core" / "sync" / "offline_sync_client.dart").write_text(
+        """
+        class OfflineSyncClient {
+          Future<void> syncWidgets() async {
+            final url = resolveEndpoint(baseUrl, 'widgets/sync');
+            await dio.post(url);
+          }
+        }
+        """,
+        encoding="utf-8",
+    )
+
+    scan_res = client.post(
+        "/api/v1/api-catalog/scan",
+        json={
+            "source_dir": str(api_dir),
+            "chips_dir": str(chips_dir),
+            "unipaas_dir": str(unipaas_dir),
+            "offline_app_dir": str(offline_dir),
+        },
+    )
+    assert scan_res.status_code == 200, scan_res.text
+    sdata = scan_res.json()
+    assert sdata["usage_scan"]["endpoints_in_chips"] == 1
+    assert sdata["usage_scan"]["endpoints_in_unipaas"] == 1
+    assert sdata["usage_scan"]["endpoints_in_mobile_app"] == 1
+
+    # Verify full chain JS -> HTML -> uniPaaS program on OrderTracker endpoint
+    tracker_list = client.get("/api/v1/api-catalog", params={"q": "WebOrderTrackerScreen"}).json()
+    assert tracker_list["total"] == 1
+    tracker = client.get(f"/api/v1/api-catalog/{tracker_list['items'][0]['id']}").json()
+    src_types = {u["source_type"] for u in tracker["usages"]}
+    assert {"chips_js", "chips_html", "unipaas"} <= src_types
+    up_ref = next(u for u in tracker["usages"] if u["source_type"] == "unipaas")
+    assert up_ref["target"] == "WebOrderTrackerScreen"
+    assert up_ref["program_id"] == 501
+    assert up_ref["program_public"] == "WEBORDERTRACKER"
+    assert up_ref["program_folder"] == "Orders"
+
+    # Verify Flutter Offline app match on /api/v2/offline/widgets/sync
+    widget_list = client.get("/api/v1/api-catalog", params={"q": "offline_sync_client"}).json()
+    assert any(i["route"] == "/api/v2/offline/widgets/sync" for i in widget_list["items"])
+
+    # Manual edit of Where Used locations persists and updates FTS
+    patch_res = client.patch(
+        f"/api/v1/api-catalog/{tracker['id']}",
+        json={
+            "usages": [
+                {
+                    "source_type": "external",
+                    "area": "Partner Portal: Orders",
+                    "target": "PartnerOrderSyncWorker",
+                    "relation": "Polls order summary every 5 minutes",
+                }
+            ]
+        },
+    )
+    assert patch_res.status_code == 200, patch_res.text
+    assert patch_res.json()["usages"][0]["target"] == "PartnerOrderSyncWorker"
+    assert client.get("/api/v1/api-catalog", params={"q": "PartnerOrderSyncWorker"}).json()["total"] == 1
+
+    # Dedicated scan-usages endpoint preserves custom-edited usages unless overwrite_custom_usages=True
+    u_scan = client.post(
+        "/api/v1/api-catalog/scan-usages",
+        json={
+            "chips_dir": str(chips_dir),
+            "unipaas_dir": str(unipaas_dir),
+            "offline_app_dir": str(offline_dir),
+            "overwrite_custom_usages": False,
+        },
+    )
+    assert u_scan.status_code == 200, u_scan.text
+    assert u_scan.json()["preserved"] >= 1
+    still_custom = client.get(f"/api/v1/api-catalog/{tracker['id']}").json()
+    assert still_custom["usages"][0]["target"] == "PartnerOrderSyncWorker"

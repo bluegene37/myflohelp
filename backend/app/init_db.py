@@ -1144,7 +1144,7 @@ def seed_default_api_catalog(
             continue
 
         found = conn.execute(
-            "SELECT id, is_builtin, is_custom_edited FROM api_catalog_endpoints WHERE slug = ?",
+            "SELECT id, is_builtin, is_custom_edited, usages_json FROM api_catalog_endpoints WHERE slug = ?",
             (slug,),
         ).fetchone()
 
@@ -1152,6 +1152,9 @@ def seed_default_api_catalog(
         body_fields_json = json.dumps(item.get("body_fields") if isinstance(item.get("body_fields"), list) else [])
         status_codes_json = json.dumps(item.get("status_codes") if isinstance(item.get("status_codes"), list) else [200])
         tags_json = json.dumps(item.get("tags") if isinstance(item.get("tags"), list) else [])
+        # Gene - Dec 30, 2026: Seed Where Used areas and references alongside API catalog endpoints
+        usage_areas_json = json.dumps(item.get("usage_areas") if isinstance(item.get("usage_areas"), list) else [])
+        usages_json = json.dumps(item.get("usages") if isinstance(item.get("usages"), list) else [])
 
         if found:
             if not only_missing and bool(found["is_builtin"]) and not bool(found["is_custom_edited"]):
@@ -1163,6 +1166,7 @@ def seed_default_api_catalog(
                         summary = ?, usage_notes = ?, params_json = ?, body_schema_name = ?,
                         body_fields_json = ?, sample_request = ?, response_shape = ?,
                         status_codes_json = ?, curl_example = ?, tags_json = ?,
+                        usage_areas_json = ?, usages_json = ?,
                         is_deprecated = ?, updated_at = ?
                     WHERE id = ?
                     """,
@@ -1186,10 +1190,23 @@ def seed_default_api_catalog(
                         status_codes_json,
                         str(item.get("curl_example") or ""),
                         tags_json,
+                        usage_areas_json,
+                        usages_json,
                         1 if item.get("is_deprecated") else 0,
                         now,
                         int(found["id"]),
                     ),
+                )
+                updated += 1
+            elif not only_missing and (found["usages_json"] or "[]").strip() in ("", "[]") and usages_json != "[]":
+                # Gene - Dec 30, 2026: Backfill Where Used references onto custom-edited built-in rows without overwriting custom prose
+                conn.execute(
+                    """
+                    UPDATE api_catalog_endpoints
+                    SET usage_areas_json = ?, usages_json = ?, updated_at = ?
+                    WHERE id = ?
+                    """,
+                    (usage_areas_json, usages_json, now, int(found["id"])),
                 )
                 updated += 1
             else:
@@ -1204,10 +1221,11 @@ def seed_default_api_catalog(
                 summary, usage_notes, params_json, body_schema_name,
                 body_fields_json, sample_request, response_shape,
                 status_codes_json, curl_example, tags_json,
+                usage_areas_json, usages_json,
                 is_deprecated, is_builtin, is_custom_edited,
                 created_by, created_by_name, updated_by, updated_by_name,
                 created_at, updated_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 0, ?, ?, ?, ?, ?, ?)
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 0, ?, ?, ?, ?, ?, ?)
             """,
             (
                 slug,
@@ -1230,6 +1248,8 @@ def seed_default_api_catalog(
                 status_codes_json,
                 str(item.get("curl_example") or ""),
                 tags_json,
+                usage_areas_json,
+                usages_json,
                 1 if item.get("is_deprecated") else 0,
                 admin_id,
                 "Built-in Seed",

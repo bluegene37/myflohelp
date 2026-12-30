@@ -914,6 +914,8 @@ CREATE TABLE IF NOT EXISTS api_catalog_endpoints (
     status_codes_json TEXT NOT NULL DEFAULT '[200]',
     curl_example TEXT NOT NULL DEFAULT '',
     tags_json TEXT NOT NULL DEFAULT '[]',
+    usage_areas_json TEXT NOT NULL DEFAULT '[]',
+    usages_json TEXT NOT NULL DEFAULT '[]',
     is_deprecated INTEGER NOT NULL DEFAULT 0,
     is_builtin INTEGER NOT NULL DEFAULT 0,
     is_custom_edited INTEGER NOT NULL DEFAULT 0,
@@ -944,6 +946,7 @@ CREATE VIRTUAL TABLE IF NOT EXISTS api_catalog_fts USING fts5(
     params_text,
     body_fields_text,
     tags,
+    usages_text,
     tokenize='porter unicode61'
 );
 """
@@ -1092,10 +1095,41 @@ def init_schema(conn: sqlite3.Connection) -> None:
     if pb_count > 0 and pb_fts_count == 0:
         rebuild_dev_playbook_fts(conn)
     # Gene - Dec 29, 2026: Backfill api_catalog_fts if endpoints exist without FTS rows
-    api_count = conn.execute("SELECT COUNT(*) FROM api_catalog_endpoints").fetchone()[0]
-    api_fts_count = conn.execute("SELECT COUNT(*) FROM api_catalog_fts").fetchone()[0]
-    if api_count > 0 and api_fts_count == 0:
+    # Gene - Dec 30, 2026: Add Where Used columns and upgrade api_catalog_fts with usages_text on existing DBs
+    api_cols = {r["name"] for r in conn.execute("PRAGMA table_info(api_catalog_endpoints)").fetchall()}
+    if "usage_areas_json" not in api_cols:
+        conn.execute("ALTER TABLE api_catalog_endpoints ADD COLUMN usage_areas_json TEXT NOT NULL DEFAULT '[]'")
+    if "usages_json" not in api_cols:
+        conn.execute("ALTER TABLE api_catalog_endpoints ADD COLUMN usages_json TEXT NOT NULL DEFAULT '[]'")
+    api_fts_cols = {r["name"] for r in conn.execute("PRAGMA table_info(api_catalog_fts)").fetchall()}
+    if "usages_text" not in api_fts_cols:
+        conn.execute("DROP TABLE IF EXISTS api_catalog_fts")
+        conn.execute(
+            """
+            CREATE VIRTUAL TABLE api_catalog_fts USING fts5(
+                endpoint_id UNINDEXED,
+                title,
+                http_method,
+                route,
+                category,
+                api_group,
+                controller_name,
+                summary,
+                usage_notes,
+                params_text,
+                body_fields_text,
+                tags,
+                usages_text,
+                tokenize='porter unicode61'
+            )
+            """
+        )
         rebuild_api_catalog_fts(conn)
+    else:
+        api_count = conn.execute("SELECT COUNT(*) FROM api_catalog_endpoints").fetchone()[0]
+        api_fts_count = conn.execute("SELECT COUNT(*) FROM api_catalog_fts").fetchone()[0]
+        if api_count > 0 and api_fts_count == 0:
+            rebuild_api_catalog_fts(conn)
 
 
 def _flatten_api_fields_text(fields: list) -> str:
@@ -1113,6 +1147,19 @@ def _flatten_api_fields_text(fields: list) -> str:
     return " ".join(p for p in parts if p)
 
 
+def _flatten_api_usages_text(areas: list, usages: list) -> str:
+    """Flatten Where Used areas, uniPaaS programs, Chips files, and app modules into FTS text."""
+    parts: list[str] = [str(a) for a in areas if a]
+    for u in usages:
+        if not isinstance(u, dict):
+            continue
+        for k in ("source_type", "area", "target", "file", "symbol", "program_public", "program_folder", "via", "relation"):
+            v = u.get(k)
+            if v:
+                parts.append(str(v))
+    return " ".join(parts)
+
+
 def sync_api_catalog_fts(conn: sqlite3.Connection, endpoint_id: int) -> None:
     """Refresh FTS5 search entry for a single API Reference endpoint."""
     conn.execute("DELETE FROM api_catalog_fts WHERE endpoint_id = ?", (str(endpoint_id),))
@@ -1120,7 +1167,7 @@ def sync_api_catalog_fts(conn: sqlite3.Connection, endpoint_id: int) -> None:
         """
         SELECT id, title, http_method, route, category, api_group, controller_name,
                action_name, summary, usage_notes, params_json, body_schema_name,
-               body_fields_json, tags_json
+               body_fields_json, tags_json, usage_areas_json, usages_json
         FROM api_catalog_endpoints WHERE id = ?
         """,
         (endpoint_id,),
@@ -1139,6 +1186,14 @@ def sync_api_catalog_fts(conn: sqlite3.Connection, endpoint_id: int) -> None:
         tags = json.loads(row["tags_json"] or "[]")
     except json.JSONDecodeError:
         tags = []
+    try:
+        usage_areas = json.loads(row["usage_areas_json"] or "[]")
+    except json.JSONDecodeError:
+        usage_areas = []
+    try:
+        usages = json.loads(row["usages_json"] or "[]")
+    except json.JSONDecodeError:
+        usages = []
 
     params_text = " ".join(
         f"{p.get('name', '')} {p.get('in', '')} {p.get('type', '')} {p.get('description', '')}"
@@ -1147,13 +1202,17 @@ def sync_api_catalog_fts(conn: sqlite3.Connection, endpoint_id: int) -> None:
     )
     body_text = f"{row['body_schema_name'] or ''} {_flatten_api_fields_text(body_fields if isinstance(body_fields, list) else [])}".strip()
     controller_text = f"{row['controller_name'] or ''} {row['action_name'] or ''}".strip()
+    usages_text = _flatten_api_usages_text(
+        usage_areas if isinstance(usage_areas, list) else [],
+        usages if isinstance(usages, list) else [],
+    )
 
     conn.execute(
         """
         INSERT INTO api_catalog_fts (
             endpoint_id, title, http_method, route, category, api_group,
-            controller_name, summary, usage_notes, params_text, body_fields_text, tags
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            controller_name, summary, usage_notes, params_text, body_fields_text, tags, usages_text
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         """,
         (
             str(endpoint_id),
@@ -1168,6 +1227,7 @@ def sync_api_catalog_fts(conn: sqlite3.Connection, endpoint_id: int) -> None:
             params_text,
             body_text,
             " ".join(str(t) for t in tags),
+            usages_text,
         ),
     )
 

@@ -19,12 +19,17 @@ from ..models.schemas import (
     ApiCatalogCreateRequest,
     ApiCatalogScanRequest,
     ApiCatalogUpdateRequest,
+    ApiCatalogUsageScanRequest,
 )
 from ..services.api_catalog_scanner import (
     API_CATEGORIES,
     API_GROUP_LABELS,
     CATEGORY_BY_SLUG,
     scan_csharp_api_project,
+)
+from ..services.api_usage_scanner import (
+    USAGE_SOURCE_LABELS,
+    enrich_endpoints_with_usages,
 )
 from ..services.audit_service import compute_field_changes, format_changes_summary, log_audit
 
@@ -55,6 +60,70 @@ def _clean_tags(raw: list[str] | str | None) -> list[str]:
     return out
 
 
+# Gene - Dec 30, 2026: Normalize Where Used areas, entries, and surface badges for API Reference responses
+def _clean_usage_areas(raw: list[str] | str | None, usages: list[dict[str, Any]] | None = None) -> list[str]:
+    items = raw if isinstance(raw, list) else _safe_json_list(raw)
+    out: list[str] = []
+    seen: set[str] = set()
+    for val in items:
+        s = str(val or "").strip()
+        if s and s.lower() not in seen:
+            seen.add(s.lower())
+            out.append(s)
+    if not out and usages:
+        for u in usages:
+            if not isinstance(u, dict):
+                continue
+            s = str(u.get("area") or "").strip()
+            if s and s.lower() not in seen:
+                seen.add(s.lower())
+                out.append(s)
+    return out[:12]
+
+
+def _clean_usages(raw: list[Any] | str | None) -> list[dict[str, Any]]:
+    items = raw if isinstance(raw, list) else _safe_json_list(raw)
+    out: list[dict[str, Any]] = []
+    valid_types = set(USAGE_SOURCE_LABELS.keys())
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        src = str(item.get("source_type") or "external").strip().lower()
+        if src not in valid_types:
+            src = "external"
+        target = str(item.get("target") or "").strip()
+        if not target:
+            continue
+        raw_line = item.get("line")
+        line_val = int(raw_line) if isinstance(raw_line, int) and raw_line > 0 else None
+        raw_pid = item.get("program_id")
+        pid_val = int(raw_pid) if isinstance(raw_pid, int) and raw_pid > 0 else None
+        out.append(
+            {
+                "source_type": src,
+                "area": str(item.get("area") or "").strip(),
+                "target": target,
+                "file": str(item.get("file") or "").strip(),
+                "symbol": str(item.get("symbol") or "").strip(),
+                "line": line_val,
+                "program_id": pid_val,
+                "program_public": str(item.get("program_public") or "").strip(),
+                "program_folder": str(item.get("program_folder") or "").strip(),
+                "relation": str(item.get("relation") or "").strip(),
+                "via": str(item.get("via") or "").strip(),
+                "snippet": str(item.get("snippet") or "").strip(),
+                "inferred": bool(item.get("inferred", False)),
+            }
+        )
+    return out[:60]
+
+
+def _extract_usage_surfaces(usages: list[dict[str, Any]]) -> list[str]:
+    order = ("unipaas", "chips_html", "chips_js", "offline_app", "mobile_app", "external")
+    present = {str(u.get("source_type") or "") for u in usages if isinstance(u, dict)}
+    return [s for s in order if s in present]
+
+
 def _unique_slug(conn, requested: str, exclude_id: int | None = None) -> str:
     base = slugify(requested or "api-endpoint")[:115]
     candidate = base
@@ -76,6 +145,13 @@ def _unique_slug(conn, requested: str, exclude_id: int | None = None) -> str:
 def _serialize_summary(row: Any) -> dict[str, Any]:
     params = _safe_json_list(row["params_json"])
     body_fields = _safe_json_list(row["body_fields_json"])
+    usages = _clean_usages(row["usages_json"] if "usages_json" in row.keys() else "[]")
+    usage_areas = _clean_usage_areas(
+        row["usage_areas_json"] if "usage_areas_json" in row.keys() else "[]",
+        usages,
+    )
+    usage_surfaces = _extract_usage_surfaces(usages)
+    verified_usage_count = sum(1 for u in usages if not u.get("inferred"))
     cat_slug = str(row["category"] or "system-diagnostics")
     cat_meta = CATEGORY_BY_SLUG.get(cat_slug)
     return {
@@ -98,6 +174,10 @@ def _serialize_summary(row: Any) -> dict[str, Any]:
         "body_field_count": len(body_fields),
         "status_codes": _safe_json_list(row["status_codes_json"]),
         "tags": _clean_tags(row["tags_json"]),
+        "usage_areas": usage_areas,
+        "usage_surfaces": usage_surfaces,
+        "usage_count": len(usages),
+        "verified_usage_count": verified_usage_count,
         "is_deprecated": bool(row["is_deprecated"]),
         "is_builtin": bool(row["is_builtin"]),
         "is_custom_edited": bool(row["is_custom_edited"]),
@@ -108,6 +188,7 @@ def _serialize_summary(row: Any) -> dict[str, Any]:
 
 def _serialize_detail(row: Any) -> dict[str, Any]:
     base = _serialize_summary(row)
+    usages = _clean_usages(row["usages_json"] if "usages_json" in row.keys() else "[]")
     base.update(
         {
             "usage_notes": str(row["usage_notes"] or ""),
@@ -116,6 +197,7 @@ def _serialize_detail(row: Any) -> dict[str, Any]:
             "sample_request": str(row["sample_request"] or ""),
             "response_shape": str(row["response_shape"] or ""),
             "curl_example": str(row["curl_example"] or ""),
+            "usages": usages,
             "created_by_name": str(row["created_by_name"] or ""),
             "updated_by_name": str(row["updated_by_name"] or ""),
             "created_at": str(row["created_at"] or ""),
@@ -182,22 +264,29 @@ def _upsert_scanned_items(
         body_fields_json = json.dumps(item.get("body_fields") if isinstance(item.get("body_fields"), list) else [])
         status_codes_json = json.dumps(item.get("status_codes") if isinstance(item.get("status_codes"), list) else [200])
         tags_json = json.dumps(_clean_tags(item.get("tags")))
+        cleaned_usages = _clean_usages(item.get("usages"))
+        cleaned_areas = _clean_usage_areas(item.get("usage_areas"), cleaned_usages)
+        usage_areas_json = json.dumps(cleaned_areas)
+        usages_json = json.dumps(cleaned_usages)
+        has_incoming_usages = bool(cleaned_usages or cleaned_areas)
 
         found = conn.execute(
-            "SELECT id, is_custom_edited FROM api_catalog_endpoints WHERE slug = ?",
+            "SELECT id, is_custom_edited, usage_areas_json, usages_json FROM api_catalog_endpoints WHERE slug = ?",
             (slug,),
         ).fetchone()
 
         if found:
             if bool(found["is_custom_edited"]) and not overwrite_custom_edits:
                 # Refresh structural params/DTO fields while keeping human-edited summary and usage notes intact
+                next_areas_json = usage_areas_json if has_incoming_usages else str(found["usage_areas_json"] or "[]")
+                next_usages_json = usages_json if has_incoming_usages else str(found["usages_json"] or "[]")
                 conn.execute(
                     """
                     UPDATE api_catalog_endpoints
                     SET http_method = ?, route = ?, controller_name = ?, action_name = ?,
                         source_file = ?, auth_mode = ?, params_json = ?, body_schema_name = ?,
                         body_fields_json = ?, sample_request = ?, status_codes_json = ?,
-                        curl_example = ?, updated_at = ?
+                        curl_example = ?, usage_areas_json = ?, usages_json = ?, updated_at = ?
                     WHERE id = ?
                     """,
                     (
@@ -213,6 +302,8 @@ def _upsert_scanned_items(
                         str(item.get("sample_request") or ""),
                         status_codes_json,
                         str(item.get("curl_example") or ""),
+                        next_areas_json,
+                        next_usages_json,
                         now,
                         int(found["id"]),
                     ),
@@ -220,6 +311,8 @@ def _upsert_scanned_items(
                 skipped_custom += 1
                 continue
 
+            next_areas_json = usage_areas_json if has_incoming_usages else str(found["usage_areas_json"] or "[]")
+            next_usages_json = usages_json if has_incoming_usages else str(found["usages_json"] or "[]")
             conn.execute(
                 """
                 UPDATE api_catalog_endpoints
@@ -228,6 +321,7 @@ def _upsert_scanned_items(
                     summary = ?, usage_notes = ?, params_json = ?, body_schema_name = ?,
                     body_fields_json = ?, sample_request = ?, response_shape = ?,
                     status_codes_json = ?, curl_example = ?, tags_json = ?,
+                    usage_areas_json = ?, usages_json = ?,
                     is_deprecated = ?, is_custom_edited = 0,
                     updated_by = ?, updated_by_name = ?, updated_at = ?,
                     edit_version = COALESCE(edit_version, 1) + 1
@@ -253,6 +347,8 @@ def _upsert_scanned_items(
                     status_codes_json,
                     str(item.get("curl_example") or ""),
                     tags_json,
+                    next_areas_json,
+                    next_usages_json,
                     1 if item.get("is_deprecated") else 0,
                     actor_id,
                     actor_name,
@@ -270,10 +366,11 @@ def _upsert_scanned_items(
                     summary, usage_notes, params_json, body_schema_name,
                     body_fields_json, sample_request, response_shape,
                     status_codes_json, curl_example, tags_json,
+                    usage_areas_json, usages_json,
                     is_deprecated, is_builtin, is_custom_edited,
                     created_by, created_by_name, updated_by, updated_by_name,
                     created_at, updated_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 0, ?, ?, ?, ?, ?, ?)
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 0, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     slug,
@@ -296,6 +393,8 @@ def _upsert_scanned_items(
                     status_codes_json,
                     str(item.get("curl_example") or ""),
                     tags_json,
+                    usage_areas_json,
+                    usages_json,
                     1 if item.get("is_deprecated") else 0,
                     actor_id,
                     actor_name,
@@ -319,6 +418,7 @@ def list_api_endpoints(
     method: str = Query(default="all"),
     auth_mode: str = Query(default="all"),
     controller: str = Query(default="all"),
+    used_in: str = Query(default="all"),
     deprecated_only: bool = Query(default=False),
     user=Depends(require_menu("api_catalog")),
     conn=Depends(get_db),
@@ -336,8 +436,23 @@ def list_api_endpoints(
     method_counts: dict[str, int] = {}
     auth_counts: dict[str, int] = {}
     controllers_set: set[str] = set()
+    # Gene - Dec 30, 2026: Track Where Used surface facets across all catalog endpoints
+    usage_surface_counts: dict[str, int] = {
+        "unipaas": 0,
+        "web": 0,
+        "chips_html": 0,
+        "chips_js": 0,
+        "offline_app": 0,
+        "mobile_app": 0,
+        "app": 0,
+        "external": 0,
+        "verified": 0,
+        "inferred": 0,
+    }
+    row_surfaces_cache: dict[int, tuple[set[str], int]] = {}
 
     for r in rows:
+        rid = int(r["id"])
         c = str(r["category"] or "system-diagnostics")
         cat_counts[c] = cat_counts.get(c, 0) + 1
         g = str(r["api_group"] or "v2")
@@ -350,12 +465,30 @@ def list_api_endpoints(
         if ctrl:
             controllers_set.add(ctrl)
 
+        usages = _clean_usages(r["usages_json"] if "usages_json" in r.keys() else "[]")
+        surfaces = set(_extract_usage_surfaces(usages))
+        verified_cnt = sum(1 for u in usages if not u.get("inferred"))
+        row_surfaces_cache[rid] = (surfaces, verified_cnt)
+
+        for s_key in ("unipaas", "chips_html", "chips_js", "offline_app", "mobile_app", "external"):
+            if s_key in surfaces:
+                usage_surface_counts[s_key] += 1
+        if "chips_html" in surfaces or "chips_js" in surfaces:
+            usage_surface_counts["web"] += 1
+        if "offline_app" in surfaces or "mobile_app" in surfaces:
+            usage_surface_counts["app"] += 1
+        if verified_cnt > 0:
+            usage_surface_counts["verified"] += 1
+        else:
+            usage_surface_counts["inferred"] += 1
+
     term = q.strip().lower()
     cat_filter = category.strip().lower()
     group_filter = api_group.strip().lower()
     method_filter = method.strip().upper()
     auth_filter = auth_mode.strip().lower()
     ctrl_filter = controller.strip().lower()
+    used_in_filter = used_in.strip().lower()
 
     fts_rank_map: dict[int, float] = {}
     if term:
@@ -366,7 +499,7 @@ def list_api_endpoints(
                 fts_rows = conn.execute(
                     """
                     SELECT CAST(endpoint_id AS INTEGER) AS eid,
-                           bm25(api_catalog_fts, 0.0, 6.0, 2.0, 10.0, 3.0, 3.0, 5.0, 5.0, 2.0, 6.0, 6.0, 4.0) AS score
+                           bm25(api_catalog_fts, 0.0, 6.0, 2.0, 10.0, 3.0, 3.0, 5.0, 5.0, 2.0, 6.0, 6.0, 4.0, 7.0) AS score
                     FROM api_catalog_fts
                     WHERE api_catalog_fts MATCH ?
                     ORDER BY score ASC
@@ -378,7 +511,7 @@ def list_api_endpoints(
                     fts_rows = conn.execute(
                         """
                         SELECT CAST(endpoint_id AS INTEGER) AS eid,
-                               bm25(api_catalog_fts, 0.0, 6.0, 2.0, 10.0, 3.0, 3.0, 5.0, 5.0, 2.0, 6.0, 6.0, 4.0) AS score
+                               bm25(api_catalog_fts, 0.0, 6.0, 2.0, 10.0, 3.0, 3.0, 5.0, 5.0, 2.0, 6.0, 6.0, 4.0, 7.0) AS score
                         FROM api_catalog_fts
                         WHERE api_catalog_fts MATCH ?
                         ORDER BY score ASC
@@ -403,6 +536,18 @@ def list_api_endpoints(
             continue
         if ctrl_filter != "all" and str(r["controller_name"] or "").lower() != ctrl_filter:
             continue
+        if used_in_filter != "all":
+            surfaces, verified_cnt = row_surfaces_cache.get(rid, (set(), 0))
+            if used_in_filter == "web" and not ("chips_html" in surfaces or "chips_js" in surfaces):
+                continue
+            elif used_in_filter == "app" and not ("offline_app" in surfaces or "mobile_app" in surfaces):
+                continue
+            elif used_in_filter == "verified" and verified_cnt == 0:
+                continue
+            elif used_in_filter == "inferred" and verified_cnt > 0:
+                continue
+            elif used_in_filter in ("unipaas", "chips_html", "chips_js", "offline_app", "mobile_app", "external") and used_in_filter not in surfaces:
+                continue
         if deprecated_only and not bool(r["is_deprecated"]):
             continue
         if term and rid not in fts_rank_map:
@@ -419,6 +564,8 @@ def list_api_endpoints(
                     str(r["params_json"] or ""),
                     str(r["body_fields_json"] or ""),
                     str(r["tags_json"] or ""),
+                    str(r["usage_areas_json"] if "usage_areas_json" in r.keys() else ""),
+                    str(r["usages_json"] if "usages_json" in r.keys() else ""),
                 ]
             ).lower()
             if term not in hay:
@@ -449,13 +596,24 @@ def list_api_endpoints(
         for c in API_CATEGORIES
     ]
     settings = get_settings()
-    last_scan_row = conn.execute(
-        "SELECT value FROM app_settings WHERE key = 'api_catalog_last_source_dir'"
-    ).fetchone()
-    default_source_dir = (
-        (last_scan_row["value"] if last_scan_row else "").strip()
-        or (settings.myflo_api_source_dir or "").strip()
-        or r"C:\myFloAPI"
+
+    def _setting_or_default(setting_key: str, env_val: str, fallback: str) -> str:
+        row_s = conn.execute("SELECT value FROM app_settings WHERE key = ?", (setting_key,)).fetchone()
+        return (row_s["value"] if row_s else "").strip() or (env_val or "").strip() or fallback
+
+    default_source_dir = _setting_or_default(
+        "api_catalog_last_source_dir", settings.myflo_api_source_dir, r"C:\myFloAPI"
+    )
+    default_chips_dir = _setting_or_default(
+        "api_catalog_last_chips_dir", settings.myflo_chips_source_dir, r"C:\Data\Websites\Chips"
+    )
+    default_unipaas_dir = _setting_or_default(
+        "api_catalog_last_unipaas_dir", settings.myflo_unipaas_source_dir, r"C:\Data\MV101Apps\MyFlo\source"
+    )
+    default_offline_app_dir = _setting_or_default(
+        "api_catalog_last_offline_app_dir",
+        settings.myflo_offline_app_source_dir,
+        r"C:\Users\developer1\Documents\Documentation\offlineapp",
     )
 
     return {
@@ -466,10 +624,14 @@ def list_api_endpoints(
         "group_counts": group_counts,
         "method_counts": method_counts,
         "auth_counts": auth_counts,
+        "usage_surface_counts": usage_surface_counts,
         "controllers": sorted(controllers_set),
         "can_manage": has_permission(user, "api_catalog.manage"),
         "scan_enabled": _resolve_scan_allowed(settings),
         "default_source_dir": default_source_dir,
+        "default_chips_dir": default_chips_dir,
+        "default_unipaas_dir": default_unipaas_dir,
+        "default_offline_app_dir": default_offline_app_dir,
     }
 
 
@@ -483,7 +645,7 @@ def export_api_catalog(
     ).fetchall()
     items = [_serialize_detail(r) for r in rows]
     payload = {
-        "version": 1,
+        "version": 2,
         "exported_at": utc_now_iso(),
         "endpoints_count": len(items),
         "categories": API_CATEGORIES,
@@ -531,6 +693,8 @@ def create_api_endpoint(
     params_list = [p.model_dump(by_alias=True) for p in body.params]
     body_fields_list = [bf.model_dump() for bf in body.body_fields]
     tags = _clean_tags(body.tags)
+    usages_list = _clean_usages([u.model_dump() for u in body.usages])
+    usage_areas = _clean_usage_areas(body.usage_areas, usages_list)
     status_codes = [int(c) for c in (body.status_codes or [200]) if 100 <= int(c) <= 599] or [200]
     actor_name = str(user.get("full_name") or user.get("email") or "").strip()
     now = utc_now_iso()
@@ -543,10 +707,11 @@ def create_api_endpoint(
             summary, usage_notes, params_json, body_schema_name,
             body_fields_json, sample_request, response_shape,
             status_codes_json, curl_example, tags_json,
+            usage_areas_json, usages_json,
             is_deprecated, is_builtin, is_custom_edited,
             created_by, created_by_name, updated_by, updated_by_name,
             created_at, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 1, ?, ?, ?, ?, ?, ?)
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 1, ?, ?, ?, ?, ?, ?)
         """,
         (
             slug,
@@ -569,6 +734,8 @@ def create_api_endpoint(
             json.dumps(status_codes),
             body.curl_example,
             json.dumps(tags),
+            json.dumps(usage_areas),
+            json.dumps(usages_list),
             1 if body.is_deprecated else 0,
             user.get("id"),
             actor_name,
@@ -694,6 +861,17 @@ def update_api_endpoint(
         if body.tags is not None
         else str(existing["tags_json"])
     )
+    if body.usages is not None:
+        cleaned_u = _clean_usages([u.model_dump() for u in body.usages])
+        usages_json = json.dumps(cleaned_u)
+        usage_areas_json = json.dumps(_clean_usage_areas(body.usage_areas, cleaned_u))
+    elif body.usage_areas is not None:
+        existing_u = _clean_usages(existing["usages_json"] if "usages_json" in existing.keys() else "[]")
+        usages_json = json.dumps(existing_u)
+        usage_areas_json = json.dumps(_clean_usage_areas(body.usage_areas, existing_u))
+    else:
+        usages_json = str(existing["usages_json"] if "usages_json" in existing.keys() else "[]")
+        usage_areas_json = str(existing["usage_areas_json"] if "usage_areas_json" in existing.keys() else "[]")
     is_deprecated = (
         (1 if body.is_deprecated else 0)
         if body.is_deprecated is not None
@@ -710,6 +888,7 @@ def update_api_endpoint(
             summary = ?, usage_notes = ?, params_json = ?, body_schema_name = ?,
             body_fields_json = ?, sample_request = ?, response_shape = ?,
             status_codes_json = ?, curl_example = ?, tags_json = ?,
+            usage_areas_json = ?, usages_json = ?,
             is_deprecated = ?, is_custom_edited = 1,
             updated_by = ?, updated_by_name = ?, updated_at = ?, edit_version = ?
         WHERE id = ?
@@ -735,6 +914,8 @@ def update_api_endpoint(
             status_codes_json,
             curl_example,
             tags_json,
+            usage_areas_json,
+            usages_json,
             is_deprecated,
             user.get("id"),
             actor_name,
@@ -816,6 +997,27 @@ def delete_api_endpoint(
     return {"deleted": True, "id": endpoint_id}
 
 
+def _validate_optional_usage_dir(raw_path: str, allowed_env_root: str, label: str, settings) -> Path | None:
+    cleaned = (raw_path or "").strip()
+    if not cleaned:
+        return None
+    resolved = Path(cleaned).expanduser().resolve()
+    if settings.is_production:
+        allowed_raw = (allowed_env_root or "").strip()
+        if not allowed_raw:
+            raise HTTPException(
+                status_code=403,
+                detail=f"{label} scan is disabled in production until its source directory env setting is configured.",
+            )
+        allowed_root = Path(allowed_raw).expanduser().resolve()
+        if resolved != allowed_root and allowed_root not in resolved.parents:
+            raise HTTPException(
+                status_code=403,
+                detail=f"{label} directory is outside the configured allowed root.",
+            )
+    return resolved
+
+
 @router.post("/scan")
 async def scan_api_project(
     body: ApiCatalogScanRequest,
@@ -826,24 +1028,50 @@ async def scan_api_project(
 ):
     settings = get_settings()
     resolved = _validate_api_source_path(body.source_dir, settings)
+    chips_path = _validate_optional_usage_dir(body.chips_dir, settings.myflo_chips_source_dir, "Chips web", settings)
+    unipaas_path = _validate_optional_usage_dir(
+        body.unipaas_dir, settings.myflo_unipaas_source_dir, "uniPaaS source", settings
+    )
+    offline_path = _validate_optional_usage_dir(
+        body.offline_app_dir, settings.myflo_offline_app_source_dir, "Offline Mobile App", settings
+    )
     try:
         scanned = await run_in_threadpool(scan_csharp_api_project, resolved)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
+    # Gene - Dec 30, 2026: Always enrich scanned endpoints with Where Used references (or inferred areas)
+    items = scanned.get("items") or []
+    usage_stats = await run_in_threadpool(
+        lambda: enrich_endpoints_with_usages(
+            items,
+            chips_dir=chips_path,
+            unipaas_dir=unipaas_path,
+            offline_app_dir=offline_path,
+        )
+    )
+
     stats = _upsert_scanned_items(
         conn,
-        scanned.get("items") or [],
+        items,
         user,
         overwrite_custom_edits=bool(body.overwrite_custom_edits),
     )
-    conn.execute(
-        """
-        INSERT INTO app_settings (key, value, updated_at) VALUES ('api_catalog_last_source_dir', ?, ?)
-        ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at
-        """,
-        (str(resolved), utc_now_iso()),
-    )
+    now_ts = utc_now_iso()
+    for setting_k, val_path in (
+        ("api_catalog_last_source_dir", resolved),
+        ("api_catalog_last_chips_dir", chips_path),
+        ("api_catalog_last_unipaas_dir", unipaas_path),
+        ("api_catalog_last_offline_app_dir", offline_path),
+    ):
+        if val_path is not None:
+            conn.execute(
+                """
+                INSERT INTO app_settings (key, value, updated_at) VALUES (?, ?, ?)
+                ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at
+                """,
+                (setting_k, str(val_path), now_ts),
+            )
     log_audit(
         conn,
         action="api_catalog.scan",
@@ -852,18 +1080,130 @@ async def scan_api_project(
         target_label=scanned.get("source_name") or "MyfloAPI",
         summary=(
             f"Scanned C# API controllers ({scanned.get('controllers_scanned', 0)} controllers, "
-            f"{scanned.get('endpoints_count', 0)} endpoints)"
+            f"{scanned.get('endpoints_count', 0)} endpoints, "
+            f"{usage_stats.get('endpoints_with_verified_usages', 0)} with Where Used matches)"
         ),
         user=user,
         request=request,
-        details={**stats, "controllers_scanned": scanned.get("controllers_scanned", 0)},
+        details={**stats, "controllers_scanned": scanned.get("controllers_scanned", 0), "usage_scan": usage_stats},
     )
     return {
         "controllers_scanned": scanned.get("controllers_scanned", 0),
         "models_indexed": scanned.get("models_indexed", 0),
         "endpoints_discovered": scanned.get("endpoints_count", 0),
         **stats,
+        "usage_scan": usage_stats,
     }
+
+
+# Gene - Dec 30, 2026: Dedicated cross-codebase Where Used refresh for existing catalog endpoints
+@router.post("/scan-usages")
+async def scan_api_usages(
+    body: ApiCatalogUsageScanRequest,
+    request: Request,
+    user=Depends(require_menu("api_catalog")),
+    _perm=Depends(require_permission("api_catalog.manage")),
+    conn=Depends(get_db),
+):
+    settings = get_settings()
+    if settings.is_production and not (
+        settings.myflo_chips_source_dir
+        or settings.myflo_unipaas_source_dir
+        or settings.myflo_offline_app_source_dir
+    ):
+        raise HTTPException(
+            status_code=403,
+            detail="Where Used folder scan is disabled in production until source paths are configured. Use Import JSON instead.",
+        )
+
+    chips_path = _validate_optional_usage_dir(body.chips_dir, settings.myflo_chips_source_dir, "Chips web", settings)
+    unipaas_path = _validate_optional_usage_dir(
+        body.unipaas_dir, settings.myflo_unipaas_source_dir, "uniPaaS source", settings
+    )
+    offline_path = _validate_optional_usage_dir(
+        body.offline_app_dir, settings.myflo_offline_app_source_dir, "Offline Mobile App", settings
+    )
+
+    rows = conn.execute(
+        "SELECT id, slug, http_method, route, category, api_group, controller_name, action_name, is_custom_edited, usages_json FROM api_catalog_endpoints"
+    ).fetchall()
+    work_items = [
+        {
+            "id": int(r["id"]),
+            "slug": str(r["slug"]),
+            "http_method": str(r["http_method"]),
+            "route": str(r["route"]),
+            "category": str(r["category"]),
+            "api_group": str(r["api_group"]),
+            "controller_name": str(r["controller_name"]),
+            "action_name": str(r["action_name"]),
+            "is_custom_edited": bool(r["is_custom_edited"]),
+            "existing_usages_json": str(r["usages_json"] or "[]"),
+        }
+        for r in rows
+    ]
+
+    usage_stats = await run_in_threadpool(
+        lambda: enrich_endpoints_with_usages(
+            work_items,
+            chips_dir=chips_path,
+            unipaas_dir=unipaas_path,
+            offline_app_dir=offline_path,
+        )
+    )
+
+    now_ts = utc_now_iso()
+    updated = 0
+    preserved = 0
+    for item in work_items:
+        if (
+            item["is_custom_edited"]
+            and not body.overwrite_custom_usages
+            and item["existing_usages_json"].strip() not in ("", "[]")
+        ):
+            preserved += 1
+            continue
+        conn.execute(
+            "UPDATE api_catalog_endpoints SET usage_areas_json = ?, usages_json = ?, updated_at = ? WHERE id = ?",
+            (
+                json.dumps(item.get("usage_areas") or []),
+                json.dumps(item.get("usages") or []),
+                now_ts,
+                item["id"],
+            ),
+        )
+        updated += 1
+
+    rebuild_api_catalog_fts(conn)
+    for setting_k, val_path in (
+        ("api_catalog_last_chips_dir", chips_path),
+        ("api_catalog_last_unipaas_dir", unipaas_path),
+        ("api_catalog_last_offline_app_dir", offline_path),
+    ):
+        if val_path is not None:
+            conn.execute(
+                """
+                INSERT INTO app_settings (key, value, updated_at) VALUES (?, ?, ?)
+                ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at
+                """,
+                (setting_k, str(val_path), now_ts),
+            )
+
+    log_audit(
+        conn,
+        action="api_catalog.scan_usages",
+        entity_type="api_catalog",
+        entity_id="scan-usages",
+        target_label="Where Used Cross-Reference",
+        summary=(
+            f"Updated Where Used references for {updated} endpoints "
+            f"({usage_stats.get('endpoints_with_verified_usages', 0)} verified across {', '.join(usage_stats.get('sources_scanned') or ['inferred'])})"
+        ),
+        user=user,
+        request=request,
+        details={"updated": updated, "preserved": preserved, **usage_stats},
+    )
+    return {"updated": updated, "preserved": preserved, **usage_stats}
 
 
 @router.post("/import")

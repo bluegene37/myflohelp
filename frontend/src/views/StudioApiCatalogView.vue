@@ -151,7 +151,7 @@
             v-model="filters.q"
             @input="debouncedLoad"
             type="text"
-            placeholder="Search route, param, DTO field, controller, or use..."
+            placeholder="Search route, param, DTO, HTML, uniPaaS, or app area..."
             class="w-full rounded-lg border border-[#DCEAE2] bg-[#F6FAF8] pl-8 pr-7 py-2 text-xs focus:border-[#0A8F5C] focus:outline-none dark:border-[#1E332B] dark:bg-[#0B1411]"
           />
           <button
@@ -197,6 +197,23 @@
         >
           <option value="all">All Controllers ({{ controllers.length }})</option>
           <option v-for="ctrl in controllers" :key="ctrl" :value="ctrl">{{ ctrl }}</option>
+        </select>
+
+        <!-- Gene - Dec 30, 2026: Filter API endpoints by Where Used surface (uniPaaS, Chips HTML/JS, Offline/Mobile App, External) -->
+        <select
+          v-model="filters.used_in"
+          @change="loadCatalog"
+          aria-label="Filter by where used"
+          class="rounded-lg border border-[#DCEAE2] bg-[#F6FAF8] px-2.5 py-2 text-[11px] font-semibold dark:border-[#1E332B] dark:bg-[#0B1411]"
+        >
+          <option value="all">All Used In</option>
+          <option value="unipaas">uniPaaS Programs ({{ usageSurfaceCounts.unipaas || 0 }})</option>
+          <option value="web">Web HTML / JS ({{ usageSurfaceCounts.web || 0 }})</option>
+          <option value="offline_app">Offline Mobile App ({{ usageSurfaceCounts.offline_app || 0 }})</option>
+          <option value="mobile_app">Mobile App ({{ usageSurfaceCounts.mobile_app || 0 }})</option>
+          <option value="external">External / Utility ({{ usageSurfaceCounts.external || 0 }})</option>
+          <option value="verified">Verified in Code ({{ usageSurfaceCounts.verified || 0 }})</option>
+          <option value="inferred">Area Match Only ({{ usageSurfaceCounts.inferred || 0 }})</option>
         </select>
 
         <button
@@ -315,6 +332,17 @@
                   Edited
                 </span>
               </div>
+
+              <!-- Gene - Dec 30, 2026: Compact Where Used surface indicators on endpoint cards -->
+              <div v-if="ep.usage_surfaces?.length" class="mt-1.5 flex flex-wrap items-center gap-1">
+                <span
+                  v-for="surf in ep.usage_surfaces"
+                  :key="`${ep.id}-surf-${surf}`"
+                  :class="usageSurfaceChipClass(surf)"
+                >
+                  {{ usageSurfaceShortLabel(surf) }}
+                </span>
+              </div>
             </button>
           </div>
         </div>
@@ -366,7 +394,21 @@
                 </span>
               </div>
 
-              <div class="flex items-center gap-1 shrink-0">
+              <div class="flex items-center gap-1.5 shrink-0">
+                <!-- Gene - Dec 30, 2026: Prominent Where Used button opening cross-codebase usage drawer -->
+                <button
+                  type="button"
+                  data-testid="where-used-btn"
+                  @click="whereUsedOpen = true"
+                  class="inline-flex items-center gap-1.5 rounded-lg border border-[#0A8F5C]/35 bg-[#ECF7F1] px-2.5 py-1.5 text-[11px] font-bold text-[#077349] transition hover:bg-[#0A8F5C] hover:text-white dark:border-[#72CA9B]/35 dark:bg-[#173026] dark:text-[#72CA9B] dark:hover:bg-[#0A8F5C] dark:hover:text-white"
+                  title="Show where this API endpoint is used in uniPaaS, Chips HTML/JS, or the Mobile/Offline App"
+                >
+                  <Compass class="h-3.5 w-3.5" />
+                  <span>Where Used</span>
+                  <span class="rounded-full bg-white/85 px-1.5 py-0.2 font-mono text-[10px] font-extrabold text-[#077349] dark:bg-[#0B1411] dark:text-[#72CA9B]">
+                    {{ selectedDetail.verified_usage_count > 0 ? selectedDetail.verified_usage_count : (selectedDetail.usage_count || 0) }}
+                  </span>
+                </button>
                 <ActionIconButton tooltip="View audit history" variant="neutral" @click="historyEndpoint = selectedDetail">
                   <History class="h-3.5 w-3.5" />
                 </ActionIconButton>
@@ -429,6 +471,45 @@
                   {{ selectedDetail.source_file }}
                 </code>
               </span>
+            </div>
+
+            <!-- Gene - Dec 30, 2026: Clickable Where Used summary strip showing product areas & consumer surfaces -->
+            <div
+              v-if="selectedDetail.usage_areas?.length || selectedDetail.usages?.length"
+              class="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#DCEAE2] bg-[#F8FCFA] px-3.5 py-2.5 text-[11px] dark:border-[#1E332B] dark:bg-[#0D1814]"
+            >
+              <div class="flex flex-wrap items-center gap-1.5 min-w-0">
+                <span class="font-bold uppercase tracking-wider text-[10px] text-[#4B6359] dark:text-[#98B3A7]">
+                  Used In:
+                </span>
+                <span
+                  v-for="surf in (selectedDetail.usage_surfaces || [])"
+                  :key="`det-surf-${surf}`"
+                  :class="usageSurfaceChipClass(surf)"
+                >
+                  {{ usageSurfaceShortLabel(surf) }}
+                </span>
+                <span
+                  v-for="area in (selectedDetail.usage_areas || []).slice(0, 3)"
+                  :key="`det-area-${area}`"
+                  class="rounded-full border border-[#DCEAE2] bg-white px-2 py-0.5 text-[10px] font-semibold text-[#233E33] dark:border-[#1E332B] dark:bg-[#121F1A] dark:text-[#CDE3D7]"
+                >
+                  {{ area }}
+                </span>
+                <span
+                  v-if="(selectedDetail.usage_areas || []).length > 3"
+                  class="text-[10px] font-semibold text-[#5D7A6E] dark:text-[#84A396]"
+                >
+                  +{{ selectedDetail.usage_areas.length - 3 }} more
+                </span>
+              </div>
+              <button
+                type="button"
+                @click="whereUsedOpen = true"
+                class="shrink-0 inline-flex items-center gap-1 font-bold text-[#0A8F5C] hover:underline dark:text-[#72CA9B]"
+              >
+                Inspect Where Used ({{ selectedDetail.usage_count || 0 }}) &rarr;
+              </button>
             </div>
 
             <!-- Usage Notes Callout -->
@@ -945,6 +1026,36 @@
               Mark endpoint as Deprecated
             </label>
 
+            <!-- Gene - Dec 30, 2026: Manual Where Used editor inside Create/Edit modal -->
+            <div class="space-y-2 rounded-xl border border-[#E2EDE7] bg-[#F6FAF8] p-3.5 dark:border-[#1E332B] dark:bg-[#0F1B17]">
+              <div class="flex items-center justify-between">
+                <span class="font-bold text-[#10221B] dark:text-[#EDF5F0]">Where Used (uniPaaS / HTML / Mobile App / External)</span>
+                <button type="button" @click="addUsageRow" class="myflo-btn-secondary !py-1 !px-2.5 !text-[11px]">
+                  <Plus class="h-3 w-3" />
+                  Add Usage Location
+                </button>
+              </div>
+              <div v-if="!form.usages.length" class="text-[11px] text-[#5D7A6E] dark:text-[#84A396]">
+                No usage entries yet. Add where this endpoint is called or run a local Where Used scan.
+              </div>
+              <div v-for="(u, idx) in form.usages" :key="`fu-${idx}`" class="grid gap-1.5 sm:grid-cols-12 items-center">
+                <select v-model="u.source_type" class="sm:col-span-2 rounded border border-[#DCEAE2] bg-white px-1.5 py-1.5 dark:border-[#1E332B] dark:bg-[#121F1A]">
+                  <option value="unipaas">uniPaaS</option>
+                  <option value="chips_html">HTML</option>
+                  <option value="chips_js">JS</option>
+                  <option value="offline_app">Offline App</option>
+                  <option value="mobile_app">Mobile App</option>
+                  <option value="external">External</option>
+                </select>
+                <input v-model="u.area" placeholder="Area (e.g. Web Portal: Jobs)" class="sm:col-span-3 rounded border border-[#DCEAE2] bg-white px-2 py-1.5 dark:border-[#1E332B] dark:bg-[#121F1A]" />
+                <input v-model="u.target" placeholder="Program / File / App Screen *" class="sm:col-span-3 rounded border border-[#DCEAE2] bg-white px-2 py-1.5 font-mono dark:border-[#1E332B] dark:bg-[#121F1A]" />
+                <input v-model="u.relation" placeholder="How it is used" class="sm:col-span-3 rounded border border-[#DCEAE2] bg-white px-2 py-1.5 dark:border-[#1E332B] dark:bg-[#121F1A]" />
+                <button type="button" @click="form.usages.splice(idx, 1)" class="sm:col-span-1 text-rose-600 hover:underline text-right">
+                  Remove
+                </button>
+              </div>
+            </div>
+
             <div class="flex justify-end gap-2 border-t border-[#E2EDE7] pt-3 dark:border-[#1E332B]">
               <button type="button" @click="editModalOpen = false" class="myflo-btn-secondary !text-xs">Cancel</button>
               <button type="submit" :disabled="saving" class="myflo-btn-primary !text-xs disabled:opacity-60">
@@ -982,15 +1093,60 @@
               class="w-full rounded-lg border border-[#DCEAE2] bg-[#F6FAF8] px-3 py-2 font-mono dark:border-[#1E332B] dark:bg-[#0B1411]"
             />
           </div>
+
+          <!-- Gene - Dec 30, 2026: Optional cross-codebase folders for Where Used tracing during scans -->
+          <div class="space-y-2.5 rounded-xl border border-[#E2EDE7] bg-[#F8FCFA] p-3 dark:border-[#1E332B] dark:bg-[#0D1814]">
+            <div class="font-bold text-[11px] text-[#10221B] dark:text-[#EDF5F0]">
+              Where Used Cross-Reference Folders (Optional)
+            </div>
+            <div class="space-y-1">
+              <label class="text-[11px] font-semibold text-[#4B6359] dark:text-[#98B3A7]">Chips Web Folder (HTML / JS)</label>
+              <input
+                v-model="scanForm.chips_dir"
+                type="text"
+                placeholder="C:\Data\Websites\Chips"
+                class="w-full rounded-lg border border-[#DCEAE2] bg-white px-2.5 py-1.5 font-mono text-[11px] dark:border-[#1E332B] dark:bg-[#0B1411]"
+              />
+            </div>
+            <div class="space-y-1">
+              <label class="text-[11px] font-semibold text-[#4B6359] dark:text-[#98B3A7]">uniPaaS Source Folder</label>
+              <input
+                v-model="scanForm.unipaas_dir"
+                type="text"
+                placeholder="C:\Data\MV101Apps\MyFlo\source"
+                class="w-full rounded-lg border border-[#DCEAE2] bg-white px-2.5 py-1.5 font-mono text-[11px] dark:border-[#1E332B] dark:bg-[#0B1411]"
+              />
+            </div>
+            <div class="space-y-1">
+              <label class="text-[11px] font-semibold text-[#4B6359] dark:text-[#98B3A7]">Offline / Mobile App Folder (Flutter)</label>
+              <input
+                v-model="scanForm.offline_app_dir"
+                type="text"
+                placeholder="C:\Users\developer1\Documents\Documentation\offlineapp"
+                class="w-full rounded-lg border border-[#DCEAE2] bg-white px-2.5 py-1.5 font-mono text-[11px] dark:border-[#1E332B] dark:bg-[#0B1411]"
+              />
+            </div>
+          </div>
+
           <label class="inline-flex items-center gap-2 text-[#10221B] dark:text-[#EDF5F0]">
             <input v-model="scanForm.overwrite_custom_edits" type="checkbox" class="accent-[#0A8F5C]" />
             Overwrite manually edited summaries and usage notes
           </label>
-          <div class="flex justify-end gap-2 pt-2">
+          <div class="flex flex-wrap justify-end gap-2 pt-2">
             <button type="button" @click="scanModalOpen = false" class="myflo-btn-secondary !text-xs">Cancel</button>
-            <button type="button" :disabled="scanning" @click="runScan" class="myflo-btn-primary !text-xs disabled:opacity-60">
+            <button
+              type="button"
+              :disabled="scanning || scanningUsages"
+              @click="runUsageScanOnly"
+              class="myflo-btn-secondary !text-xs disabled:opacity-60"
+              title="Refresh Where Used mappings on existing endpoints without re-scanning C# controllers"
+            >
+              <Compass class="h-3.5 w-3.5" />
+              {{ scanningUsages ? 'Scanning Where Used...' : 'Where Used Only' }}
+            </button>
+            <button type="button" :disabled="scanning || scanningUsages" @click="runScan" class="myflo-btn-primary !text-xs disabled:opacity-60">
               <FolderSearch class="h-3.5 w-3.5" />
-              {{ scanning ? 'Scanning...' : 'Run Scan' }}
+              {{ scanning ? 'Scanning...' : 'Run Full Scan' }}
             </button>
           </div>
         </div>
@@ -1060,6 +1216,15 @@
       :subtitle="historyEndpoint?.title || ''"
       @close="historyEndpoint = null"
     />
+
+    <!-- Gene - Dec 30, 2026: Cross-codebase Where Used Inspector Drawer -->
+    <ApiWhereUsedDrawer
+      :open="whereUsedOpen"
+      :endpoint="selectedDetail"
+      :can-manage="canManage"
+      @close="whereUsedOpen = false"
+      @edit="handleEditFromWhereUsed"
+    />
   </div>
 </template>
 
@@ -1074,6 +1239,7 @@ import {
   Check,
   ClipboardCheck,
   Code2,
+  Compass,
   Copy,
   Cpu,
   CreditCard,
@@ -1102,6 +1268,7 @@ import {
 import ActionIconButton from '@/components/shared/ActionIconButton.vue'
 import ConfirmDialog from '@/components/shared/ConfirmDialog.vue'
 import RecordHistoryDrawer from '@/components/shared/RecordHistoryDrawer.vue'
+import ApiWhereUsedDrawer from '@/components/studio/ApiWhereUsedDrawer.vue'
 import { apiRequest } from '@/services/api'
 import { useUiStore } from '@/stores/ui'
 
@@ -1111,6 +1278,7 @@ const loading = ref(false)
 const detailLoading = ref(false)
 const saving = ref(false)
 const scanning = ref(false)
+const scanningUsages = ref(false)
 const importing = ref(false)
 const reseeding = ref(false)
 
@@ -1120,13 +1288,18 @@ const categories = ref([])
 const groupCounts = ref({})
 const methodCounts = ref({})
 const authCounts = ref({})
+const usageSurfaceCounts = ref({})
 const controllers = ref([])
 const canManage = ref(false)
 const scanEnabled = ref(false)
 const defaultSourceDir = ref('C:\\myFloAPI')
+const defaultChipsDir = ref('C:\\Data\\Websites\\Chips')
+const defaultUnipaasDir = ref('C:\\Data\\MV101Apps\\MyFlo\\source')
+const defaultOfflineAppDir = ref('C:\\Users\\developer1\\Documents\\Documentation\\offlineapp')
 
 const selectedId = ref(null)
 const selectedDetail = ref(null)
+const whereUsedOpen = ref(false)
 const bodyViewMode = ref('table')
 const copiedKey = ref('')
 let copyTimer = null
@@ -1138,7 +1311,8 @@ const filters = reactive({
   api_group: 'all',
   method: 'all',
   auth_mode: 'all',
-  controller: 'all'
+  controller: 'all',
+  used_in: 'all'
 })
 
 // Modals & drawers
@@ -1148,7 +1322,13 @@ const editingVersion = ref(null)
 const pendingDelete = ref(null)
 const historyEndpoint = ref(null)
 const scanModalOpen = ref(false)
-const scanForm = reactive({ source_dir: 'C:\\myFloAPI', overwrite_custom_edits: false })
+const scanForm = reactive({
+  source_dir: 'C:\\myFloAPI',
+  chips_dir: 'C:\\Data\\Websites\\Chips',
+  unipaas_dir: 'C:\\Data\\MV101Apps\\MyFlo\\source',
+  offline_app_dir: 'C:\\Users\\developer1\\Documents\\Documentation\\offlineapp',
+  overwrite_custom_edits: false
+})
 const importModalOpen = ref(false)
 const importFile = ref(null)
 const importOverwrite = ref(false)
@@ -1173,6 +1353,7 @@ const form = reactive({
   status_codes_text: '200',
   curl_example: '',
   tags_text: '',
+  usages: [],
   is_deprecated: false
 })
 
@@ -1231,7 +1412,8 @@ const hasActiveFilters = computed(() => {
     filters.api_group !== 'all' ||
     filters.method !== 'all' ||
     filters.auth_mode !== 'all' ||
-    filters.controller !== 'all'
+    filters.controller !== 'all' ||
+    filters.used_in !== 'all'
   )
 })
 
@@ -1341,6 +1523,29 @@ function authLabel(mode) {
   return 'Public / No [Authorize]'
 }
 
+// Gene - Dec 30, 2026: Compact label and styling helpers for Where Used surface pills
+function usageSurfaceShortLabel(surf) {
+  const map = {
+    unipaas: 'uniPaaS',
+    chips_html: 'HTML',
+    chips_js: 'JS',
+    offline_app: 'Offline App',
+    mobile_app: 'Mobile App',
+    external: 'External'
+  }
+  return map[surf] || surf
+}
+
+function usageSurfaceChipClass(surf) {
+  const base = 'rounded px-1.5 py-0.2 text-[9px] font-bold uppercase tracking-wide'
+  if (surf === 'unipaas') return `${base} bg-purple-100 text-purple-800 dark:bg-purple-950/60 dark:text-purple-300`
+  if (surf === 'chips_html') return `${base} bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300`
+  if (surf === 'chips_js') return `${base} bg-teal-100 text-teal-800 dark:bg-teal-950/60 dark:text-teal-300`
+  if (surf === 'offline_app') return `${base} bg-violet-100 text-violet-800 dark:bg-violet-950/60 dark:text-violet-300`
+  if (surf === 'mobile_app') return `${base} bg-sky-100 text-sky-800 dark:bg-sky-950/60 dark:text-sky-300`
+  return `${base} bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300`
+}
+
 function resetFilters() {
   filters.q = ''
   filters.category = 'all'
@@ -1348,6 +1553,7 @@ function resetFilters() {
   filters.method = 'all'
   filters.auth_mode = 'all'
   filters.controller = 'all'
+  filters.used_in = 'all'
   loadCatalog()
 }
 
@@ -1368,6 +1574,7 @@ async function loadCatalog() {
     if (filters.method !== 'all') params.set('method', filters.method)
     if (filters.auth_mode !== 'all') params.set('auth_mode', filters.auth_mode)
     if (filters.controller !== 'all') params.set('controller', filters.controller)
+    if (filters.used_in !== 'all') params.set('used_in', filters.used_in)
 
     const qs = params.toString()
     const res = await apiRequest(`/api/v1/api-catalog${qs ? `?${qs}` : ''}`)
@@ -1377,11 +1584,21 @@ async function loadCatalog() {
     groupCounts.value = res.group_counts || {}
     methodCounts.value = res.method_counts || {}
     authCounts.value = res.auth_counts || {}
+    usageSurfaceCounts.value = res.usage_surface_counts || {}
     controllers.value = res.controllers || []
     canManage.value = Boolean(res.can_manage)
     scanEnabled.value = Boolean(res.scan_enabled)
     if (res.default_source_dir) {
       defaultSourceDir.value = res.default_source_dir
+    }
+    if (res.default_chips_dir) {
+      defaultChipsDir.value = res.default_chips_dir
+    }
+    if (res.default_unipaas_dir) {
+      defaultUnipaasDir.value = res.default_unipaas_dir
+    }
+    if (res.default_offline_app_dir) {
+      defaultOfflineAppDir.value = res.default_offline_app_dir
     }
 
     if (items.value.length > 0) {
@@ -1435,6 +1652,29 @@ function addBodyFieldRow() {
   form.body_fields.push({ name: '', cs_name: '', type: 'string', required: false, nullable: false, default: '', description: '' })
 }
 
+function addUsageRow() {
+  form.usages.push({
+    source_type: 'chips_html',
+    area: '',
+    target: '',
+    file: '',
+    symbol: '',
+    line: null,
+    program_id: null,
+    program_public: '',
+    program_folder: '',
+    relation: '',
+    via: '',
+    snippet: '',
+    inferred: false
+  })
+}
+
+function handleEditFromWhereUsed(detail) {
+  whereUsedOpen.value = false
+  if (detail) openEditModal(detail)
+}
+
 function openCreateModal() {
   editingId.value = null
   editingVersion.value = null
@@ -1461,6 +1701,7 @@ function openCreateModal() {
     status_codes_text: '200',
     curl_example: '',
     tags_text: '',
+    usages: [],
     is_deprecated: false
   })
   editModalOpen.value = true
@@ -1505,6 +1746,21 @@ function openEditModal(detail) {
     status_codes_text: (detail.status_codes || [200]).join(', '),
     curl_example: detail.curl_example || '',
     tags_text: (detail.tags || []).join(', '),
+    usages: (detail.usages || []).map((u) => ({
+      source_type: u.source_type || 'external',
+      area: u.area || '',
+      target: u.target || '',
+      file: u.file || '',
+      symbol: u.symbol || '',
+      line: u.line ?? null,
+      program_id: u.program_id ?? null,
+      program_public: u.program_public || '',
+      program_folder: u.program_folder || '',
+      relation: u.relation || '',
+      via: u.via || '',
+      snippet: u.snippet || '',
+      inferred: Boolean(u.inferred)
+    })),
     is_deprecated: Boolean(detail.is_deprecated)
   })
   editModalOpen.value = true
@@ -1544,6 +1800,24 @@ async function saveEndpoint() {
         fields: Array.isArray(bf.fields) ? bf.fields : []
       }))
 
+    const cleanUsages = form.usages
+      .filter((u) => u.target && u.target.trim())
+      .map((u) => ({
+        source_type: u.source_type || 'external',
+        area: String(u.area || '').trim(),
+        target: u.target.trim(),
+        file: String(u.file || '').trim(),
+        symbol: String(u.symbol || '').trim(),
+        line: u.line ? Number(u.line) : null,
+        program_id: u.program_id ? Number(u.program_id) : null,
+        program_public: String(u.program_public || '').trim(),
+        program_folder: String(u.program_folder || '').trim(),
+        relation: String(u.relation || '').trim(),
+        via: String(u.via || '').trim(),
+        snippet: String(u.snippet || '').trim(),
+        inferred: Boolean(u.inferred)
+      }))
+
     const payload = {
       http_method: form.http_method,
       route: form.route.trim(),
@@ -1564,6 +1838,7 @@ async function saveEndpoint() {
       status_codes: statusCodes.length ? statusCodes : [200],
       curl_example: form.curl_example,
       tags,
+      usages: cleanUsages,
       is_deprecated: Boolean(form.is_deprecated)
     }
 
@@ -1610,6 +1885,9 @@ async function confirmDeleteEndpoint() {
 
 function openScanModal() {
   scanForm.source_dir = defaultSourceDir.value || 'C:\\myFloAPI'
+  scanForm.chips_dir = defaultChipsDir.value || ''
+  scanForm.unipaas_dir = defaultUnipaasDir.value || ''
+  scanForm.offline_app_dir = defaultOfflineAppDir.value || ''
   scanForm.overwrite_custom_edits = false
   scanModalOpen.value = true
 }
@@ -1625,20 +1903,56 @@ async function runScan() {
       method: 'POST',
       body: {
         source_dir: scanForm.source_dir.trim(),
+        chips_dir: scanForm.chips_dir.trim(),
+        unipaas_dir: scanForm.unipaas_dir.trim(),
+        offline_app_dir: scanForm.offline_app_dir.trim(),
         overwrite_custom_edits: Boolean(scanForm.overwrite_custom_edits)
       },
-      timeoutMs: 60000
+      timeoutMs: 120000
     })
     scanModalOpen.value = false
+    const verifiedU = res.usage_scan?.endpoints_with_verified_usages ?? 0
     ui.notify(
-      `Scanned ${res.controllers_scanned} controllers (${res.endpoints_discovered} endpoints): ${res.created} added, ${res.updated} updated, ${res.preserved_custom_edits} custom edits preserved.`,
+      `Scanned ${res.controllers_scanned} controllers (${res.endpoints_discovered} endpoints, ${verifiedU} with Where Used matches): ${res.created} added, ${res.updated} updated, ${res.preserved_custom_edits} custom edits preserved.`,
       'success'
     )
     await loadCatalog()
+    if (selectedId.value) {
+      await selectEndpoint(selectedId.value)
+    }
   } catch (err) {
     ui.notify(err.message || 'C# API scan failed.', 'error')
   } finally {
     scanning.value = false
+  }
+}
+
+async function runUsageScanOnly() {
+  scanningUsages.value = true
+  try {
+    const res = await apiRequest('/api/v1/api-catalog/scan-usages', {
+      method: 'POST',
+      body: {
+        chips_dir: scanForm.chips_dir.trim(),
+        unipaas_dir: scanForm.unipaas_dir.trim(),
+        offline_app_dir: scanForm.offline_app_dir.trim(),
+        overwrite_custom_usages: Boolean(scanForm.overwrite_custom_edits)
+      },
+      timeoutMs: 120000
+    })
+    scanModalOpen.value = false
+    ui.notify(
+      `Refreshed Where Used across ${res.updated} endpoints (${res.endpoints_with_verified_usages || 0} verified: ${res.endpoints_in_unipaas || 0} uniPaaS, ${res.endpoints_in_chips || 0} HTML/JS, ${res.endpoints_in_mobile_app || 0} Mobile/Offline App).`,
+      'success'
+    )
+    await loadCatalog()
+    if (selectedId.value) {
+      await selectEndpoint(selectedId.value)
+    }
+  } catch (err) {
+    ui.notify(err.message || 'Where Used scan failed.', 'error')
+  } finally {
+    scanningUsages.value = false
   }
 }
 

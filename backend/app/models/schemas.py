@@ -439,6 +439,24 @@ ApiHttpMethodType = Literal["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OP
 ApiGroupType = Literal["v1", "v2", "v2-offline", "v2-scheduler", "signalr", "custom"]
 ApiAuthModeType = Literal["jwt", "custom_auth", "anonymous"]
 ApiParamInType = Literal["header", "route", "query", "body", "form", "hub_arg"]
+# Gene - Dec 30, 2026: Source surface categories for API Reference Where Used entries
+ApiUsageSourceType = Literal["unipaas", "chips_html", "chips_js", "offline_app", "mobile_app", "external"]
+
+
+class ApiUsageInput(BaseModel):
+    source_type: ApiUsageSourceType = "external"
+    area: str = Field(default="", max_length=200)
+    target: str = Field(min_length=1, max_length=220)
+    file: str = Field(default="", max_length=300)
+    symbol: str = Field(default="", max_length=160)
+    line: int | None = None
+    program_id: int | None = None
+    program_public: str = Field(default="", max_length=120)
+    program_folder: str = Field(default="", max_length=160)
+    relation: str = Field(default="", max_length=300)
+    via: str = Field(default="", max_length=240)
+    snippet: str = Field(default="", max_length=260)
+    inferred: bool = False
 
 
 class ApiParamInput(BaseModel):
@@ -484,6 +502,8 @@ class ApiCatalogCreateRequest(BaseModel):
     status_codes: list[int] = Field(default_factory=lambda: [200])
     curl_example: str = Field(default="", max_length=12000)
     tags: list[str] = Field(default_factory=list)
+    usage_areas: list[str] = Field(default_factory=list)
+    usages: list[ApiUsageInput] = Field(default_factory=list)
     is_deprecated: bool = False
 
 
@@ -508,6 +528,8 @@ class ApiCatalogUpdateRequest(BaseModel):
     status_codes: list[int] | None = None
     curl_example: str | None = Field(default=None, max_length=12000)
     tags: list[str] | None = None
+    usage_areas: list[str] | None = None
+    usages: list[ApiUsageInput] | None = None
     is_deprecated: bool | None = None
     expected_version: int | None = None
 
@@ -515,3 +537,14 @@ class ApiCatalogUpdateRequest(BaseModel):
 class ApiCatalogScanRequest(BaseModel):
     source_dir: str = Field(min_length=1, max_length=500)
     overwrite_custom_edits: bool = False
+    # Gene - Dec 30, 2026: Optional source folders to cross-reference Where Used during API scans
+    chips_dir: str = Field(default="", max_length=500)
+    unipaas_dir: str = Field(default="", max_length=500)
+    offline_app_dir: str = Field(default="", max_length=500)
+
+
+class ApiCatalogUsageScanRequest(BaseModel):
+    chips_dir: str = Field(default="", max_length=500)
+    unipaas_dir: str = Field(default="", max_length=500)
+    offline_app_dir: str = Field(default="", max_length=500)
+    overwrite_custom_usages: bool = False
